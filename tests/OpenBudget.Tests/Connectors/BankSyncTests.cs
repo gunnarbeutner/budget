@@ -65,6 +65,19 @@ public sealed class BankSyncTests
     }
 
     [Fact]
+    public async Task A_sign_in_the_bank_accepts_clears_an_earlier_rejection()
+    {
+        await using var w = await BankWorld.CreateAsync();
+        var id = await w.AddLoginAsync(BankWorld.Alice);
+        await using (var db = await w.T.System.CreateDbContextAsync())
+            await db.BankLogins.Where(l => l.Id == id).ExecuteUpdateAsync(s => s.SetProperty(l => l.CredentialsInvalid, true));
+
+        Assert.True((await w.SyncAsync(BankWorld.Alice, id)).Succeeded);
+
+        Assert.False((await w.For(BankWorld.Alice).GetLoginAsync(id))!.CredentialsInvalid);
+    }
+
+    [Fact]
     public async Task Rejected_credentials_flag_the_login_and_stop_automatic_syncs()
     {
         await using var w = await BankWorld.CreateAsync();

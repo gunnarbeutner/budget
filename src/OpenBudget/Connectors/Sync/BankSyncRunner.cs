@@ -320,8 +320,8 @@ public sealed class BankSyncRunner
                 finalSession?.UserAgent = context.UserAgent;
             }
             var info = connector as IBackgroundRunInfo;
-            await FinishAsync(db, login, request, finalSession, http, errors, credentialsInvalid, attempted, needsUser, info?.ScaCompleted == true,
-                context.TanAsked, capability != SilentCapability.None);
+            await FinishAsync(db, login, request, finalSession, http, errors, credentialsInvalid, loggedIn, attempted, needsUser,
+                info?.ScaCompleted == true, context.TanAsked, capability != SilentCapability.None);
             await LogRunAsync(db, login, request, attempted, errors, needsUser, info?.FinTsCodes, blz);
         }
 
@@ -381,7 +381,7 @@ public sealed class BankSyncRunner
 
     private async Task FinishAsync(
         BudgetDbContext db, BankLogin login, SyncRequest request, ConnectorSession? session, BankHttpClient http,
-        List<string> errors, bool credentialsInvalid, DateTime attempted, string? needsUser, bool scaCompleted,
+        List<string> errors, bool credentialsInvalid, bool loggedIn, DateTime attempted, string? needsUser, bool scaCompleted,
         bool tanAsked, bool backgroundCapable)
     {
         try
@@ -430,7 +430,10 @@ public sealed class BankSyncRunner
             // A run that only fetched statements leaves a transaction error in place, but not a mere interruption.
             if (request.Transactions || errors.Count > 0 || login.LastError == CancelledMessage)
                 login.LastError = errors.Count == 0 ? null : Truncate(string.Join(" ", errors), 1000);
+            // A sign-in the bank accepted disproves an earlier rejection (a bank alert misread as "wrong PIN"), so the
+            // warning goes and the automatic rule may switch background syncs on again.
             if (credentialsInvalid) login.CredentialsInvalid = true;
+            else if (loggedIn) login.CredentialsInvalid = false;
             var result = tanAsked || scaCompleted ? BackgroundDefaults.SyncResult.AskedTan
                 : errors.Count == 0 ? BackgroundDefaults.SyncResult.Clean
                 : BackgroundDefaults.SyncResult.Failed;
