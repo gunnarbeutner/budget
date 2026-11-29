@@ -80,7 +80,9 @@ public sealed class FakeSeafile : HttpMessageHandler
         switch (segments.Length > 3 ? string.Join('/', segments[3..]) : "")
         {
             case "":
-                return Json(new { id = repo.Id, name = repo.Name, owner = repo.Owner, owner_contact_email = repo.OwnerContactEmail });
+                // Like Seafile 14 for a library shared with the requesting account: the detail names no real
+                // owner ("share") and has no owner_contact_email; only the list (/api2/repos/) does.
+                return Json(new { type = "repo", id = repo.Id, name = repo.Name, owner = "share", permission = "r" });
             case "dir":
                 if (!repo.Folders.Contains(path)) return Status(HttpStatusCode.NotFound);
                 var prefix = path == "/" ? "/" : path + "/";

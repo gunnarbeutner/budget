@@ -101,18 +101,13 @@ public sealed class SeafileApi : ISeafileApi
             : [];
     }
 
-    public async Task<SeafileRepo?> GetRepoAsync(string repoId, CancellationToken ct)
-    {
-        try
-        {
-            using var doc = await GetJsonAsync($"/api2/repos/{Uri.EscapeDataString(repoId)}/", ct);
-            return ToRepo(doc.RootElement);
-        }
-        catch (SeafileNotFoundException)
-        {
-            return null;
-        }
-    }
+    /// <summary>
+    /// The library from the service account's library list. The detail endpoint (/api2/repos/{id}/) is not used:
+    /// for a library shared with the requesting account Seafile 14 reports its owner as "share" there, without the
+    /// owner id or contact e-mail that the ownership check needs.
+    /// </summary>
+    public async Task<SeafileRepo?> GetRepoAsync(string repoId, CancellationToken ct) =>
+        (await ListReposAsync(ct)).FirstOrDefault(r => string.Equals(r.Id, repoId, StringComparison.Ordinal));
 
     public async Task<IReadOnlyList<SeafileDirEntry>> ListDirAsync(string repoId, string path, CancellationToken ct)
     {
