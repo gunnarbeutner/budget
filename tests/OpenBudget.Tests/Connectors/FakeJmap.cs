@@ -111,10 +111,13 @@ public sealed class FakeJmap : HttpMessageHandler
             {
                 "Mailbox/query" => new JsonObject { ["ids"] = new JsonArray("inbox-" + accountId) },
                 // Folders like Stalwart's: Inbox and Trash have roles, a rule-filled "REWE" folder has none.
-                "Mailbox/get" => new JsonObject { ["list"] = new JsonArray(
+                "Mailbox/get" => new JsonObject
+                {
+                    ["list"] = new JsonArray(
                     new JsonObject { ["id"] = "inbox-" + accountId, ["role"] = "inbox" },
                     new JsonObject { ["id"] = "rewe-" + accountId, ["role"] = null },
-                    new JsonObject { ["id"] = "trash-" + accountId, ["role"] = "trash" }) },
+                    new JsonObject { ["id"] = "trash-" + accountId, ["role"] = "trash" })
+                },
                 "Email/query" => Query(mails, accountId, args),
                 "Email/get" => Get(mails, args, results),
                 _ => throw new InvalidOperationException(name),

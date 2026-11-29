@@ -155,13 +155,23 @@ public sealed class MailReceiptTests
         Assert.DoesNotContain(x.Fake.Requests, r => r.Contains("evil", StringComparison.Ordinal));
 
         // The service account's own (personal) mailbox is never selected, even when mapped.
-        await using var self = await World.CreateAsync(new JmapOptions { Url = FakeJmap.BaseUrl, Username = FakeJmap.Username, Password = FakeJmap.Password,
-            Accounts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alice"] = FakeJmap.Username + "@example.test" } });
+        await using var self = await World.CreateAsync(new JmapOptions
+        {
+            Url = FakeJmap.BaseUrl,
+            Username = FakeJmap.Username,
+            Password = FakeJmap.Password,
+            Accounts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alice"] = FakeJmap.Username + "@example.test" }
+        });
         Assert.Contains("not shared", (await self.Sync.CheckNowAsync(Alice)).Error, StringComparison.Ordinal);
 
         // A /.well-known/jmap redirect is followed on the same host only.
-        await using var wellKnown = await World.CreateAsync(new JmapOptions { Url = FakeJmap.BaseUrl + "/.well-known/jmap", Username = FakeJmap.Username, Password = FakeJmap.Password,
-            Accounts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alice"] = AliceMailbox } });
+        await using var wellKnown = await World.CreateAsync(new JmapOptions
+        {
+            Url = FakeJmap.BaseUrl + "/.well-known/jmap",
+            Username = FakeJmap.Username,
+            Password = FakeJmap.Password,
+            Accounts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alice"] = AliceMailbox }
+        });
         wellKnown.Fake.AddMail(AliceMailbox, InvoiceMail("m1", SyntheticInvoice.Pdf(SyntheticInvoice.StandardLines())));
         Assert.Null((await wellKnown.Sync.CheckNowAsync(Alice)).Error);
         Assert.False(new JmapOptions { Url = "http://mail.test", Username = "u", Password = "p" }.IsConfigured); // https only
@@ -206,8 +216,13 @@ public sealed class MailReceiptTests
         Assert.Equal(0, await x.Sync.TickAsync(default));
         Assert.False((await x.ServiceFor(Alice).GetSettingsAsync()).MailAvailable);
 
-        await using var wrong = await World.CreateAsync(new JmapOptions { Url = FakeJmap.BaseUrl, Username = FakeJmap.Username, Password = "wrong",
-            Accounts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alice"] = AliceMailbox } });
+        await using var wrong = await World.CreateAsync(new JmapOptions
+        {
+            Url = FakeJmap.BaseUrl,
+            Username = FakeJmap.Username,
+            Password = "wrong",
+            Accounts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["alice"] = AliceMailbox }
+        });
         wrong.Fake.Share(AliceMailbox);
         Assert.Contains("Mail:Jmap", (await wrong.Sync.CheckNowAsync(Alice)).Error, StringComparison.Ordinal);
     }
@@ -331,8 +346,8 @@ public sealed class MailReceiptTests
     public async Task Reads_ebon_mails_too()
     {
         await using var x = await World.CreateAsync();
-                x.Fake.AddMail(AliceMailbox, new("e1", "Dein REWE eBon vom 03.11.2026", new DateTime(2026, 11, 9, 18, 0, 0, DateTimeKind.Utc),
-            [("e1-pdf", "REWE-eBon.pdf", ReweEbonTests.Pdf()), ("e1-ad", "Angebote.pdf", [1, 2])]));
+        x.Fake.AddMail(AliceMailbox, new("e1", "Dein REWE eBon vom 03.11.2026", new DateTime(2026, 11, 9, 18, 0, 0, DateTimeKind.Utc),
+    [("e1-pdf", "REWE-eBon.pdf", ReweEbonTests.Pdf()), ("e1-ad", "Angebote.pdf", [1, 2])]));
 
         Assert.Equal(new MailCheckResult(1, 1, 0, null), await x.Sync.CheckNowAsync(Alice));
         Assert.Equal(1, x.Fake.AttachmentDownloads);
