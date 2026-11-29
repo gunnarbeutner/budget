@@ -32,9 +32,9 @@ account** and shared with the service account (`/api2/repos/`, `owner` or `owner
 | `Mail:Jmap:Password` (`Mail__Jmap__Password`) | Its app password. |
 | `Mail:Accounts:<user name>` (`Mail__Accounts__<user name>`) | The shared mailbox's account name as listed in the service account's JMAP session (Stalwart: the e-mail address, e.g. `gunnar@beutner.name`). Only shared accounts (`isPersonal: false`) with mail capability are used. |
 
-- **Admin:** in Stalwart share each user's *Inbox* read-only with `services`; it then appears as an extra account in
+- **Admin:** in Stalwart share each user's *Inbox* (and any folder mail rules file receipts into, e.g. *REWE*) read-only with `services`; it then appears as an extra account in
   the session.
-- OpenBudget finds the Inbox (`Mailbox/query`, role `inbox`), asks for mails with attachments since the last read
+- OpenBudget searches every shared folder except Trash and Junk (`Mailbox/get` roles, `inMailboxOtherThan`), asks for mails with attachments since the last read
   (minus three days; the first read takes the whole Inbox; a read that hits the 10 000-message cap does not move the
   window forward) whose subject matches a receipt mail (`Email/query`,
   `Email/get`), and downloads only the invoice / eBon PDFs through the session's download URL. Reads run in the

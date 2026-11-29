@@ -110,6 +110,6 @@
     <value>Postfach: {0}</value>
   </data>
   <data name="Help" xml:space="preserve">
-    <value>OpenBudget liest deinen Posteingang auf dem Mailserver über ein eigenes Konto (der Administrator gibt den Posteingang dafür lesend frei). Es sieht nur REWE-Rechnungsmails an und lädt nur deren PDF.</value>
+    <value>OpenBudget liest auf dem Mailserver über ein eigenes Konto die Ordner, die der Administrator dafür freigibt (außer Papierkorb und Spam), also auch Rechnungen, die eine Mailregel in einen anderen Ordner verschiebt. Es sieht nur REWE-Rechnungsmails an und lädt nur deren PDF.</value>
   </data>
 </root>

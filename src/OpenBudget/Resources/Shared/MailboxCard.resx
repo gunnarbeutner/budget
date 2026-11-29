@@ -110,6 +110,6 @@
     <value>Mailbox: {0}</value>
   </data>
   <data name="Help" xml:space="preserve">
-    <value>OpenBudget reads your Inbox on the mail server through its own account (the administrator shares the Inbox read-only with it). It only looks at REWE invoice mails and downloads only their PDF.</value>
+    <value>OpenBudget reads the folders the administrator shares with its own account on the mail server (except Trash and Junk), so receipts that a mail rule files into another folder are found too. It only looks at REWE invoice mails and downloads only their PDF.</value>
   </data>
 </root>
