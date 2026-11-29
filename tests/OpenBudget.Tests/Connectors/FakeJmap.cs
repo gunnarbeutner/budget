@@ -7,7 +7,7 @@ namespace OpenBudget.Tests.Connectors;
 
 /// <summary>
 /// A stand-in for a JMAP mail server (RFC 8620 / 8621) as seen by OpenBudget's service account: a session listing
-/// the accounts shared with it, Mailbox/query (role inbox), Email/query (inMailbox, hasAttachment, after, subject
+/// the accounts shared with it, Mailbox/get (Inbox, REWE, Trash), Email/query (inMailbox, inMailboxOtherThan, hasAttachment, after, subject
 /// contains, OR/AND), Email/get (with result references) and blob downloads.
 /// </summary>
 #pragma warning disable CA1034, CA2000 // test fake: nested record types; responses are owned by the caller
@@ -17,7 +17,7 @@ public sealed class FakeJmap : HttpMessageHandler
     public const string Username = "services";
     public const string Password = "test-app-password";
 
-    public sealed record FakeMail(string Id, string Subject, DateTime Received, IReadOnlyList<(string BlobId, string Name, byte[] Content)> Attachments, bool InInbox = true);
+    public sealed record FakeMail(string Id, string Subject, DateTime Received, IReadOnlyList<(string BlobId, string Name, byte[] Content)> Attachments, string Folder = "inbox");
 
     private readonly Lock _lock = new();
     private readonly ConcurrentDictionary<string, (string Id, List<FakeMail> Mails)> _accounts = new(StringComparer.OrdinalIgnoreCase);
@@ -110,7 +110,12 @@ public sealed class FakeJmap : HttpMessageHandler
             JsonObject result = name switch
             {
                 "Mailbox/query" => new JsonObject { ["ids"] = new JsonArray("inbox-" + accountId) },
-                "Email/query" => Query(mails, "inbox-" + accountId, args),
+                // Folders like Stalwart's: Inbox and Trash have roles, a rule-filled "REWE" folder has none.
+                "Mailbox/get" => new JsonObject { ["list"] = new JsonArray(
+                    new JsonObject { ["id"] = "inbox-" + accountId, ["role"] = "inbox" },
+                    new JsonObject { ["id"] = "rewe-" + accountId, ["role"] = null },
+                    new JsonObject { ["id"] = "trash-" + accountId, ["role"] = "trash" }) },
+                "Email/query" => Query(mails, accountId, args),
                 "Email/get" => Get(mails, args, results),
                 _ => throw new InvalidOperationException(name),
             };
@@ -120,23 +125,25 @@ public sealed class FakeJmap : HttpMessageHandler
         return Json(new JsonObject { ["methodResponses"] = responses });
     }
 
-    private static JsonObject Query(List<FakeMail> mails, string inbox, JsonObject args)
+    private static JsonObject Query(List<FakeMail> mails, string accountId, JsonObject args)
     {
-        var matching = mails.Where(m => Matches(m, inbox, args["filter"])).OrderByDescending(m => m.Received).ToList();
+        var matching = mails.Where(m => Matches(m, accountId, args["filter"])).OrderByDescending(m => m.Received).ToList();
         var position = args["position"]?.GetValue<int>() ?? 0;
         var limit = args["limit"]?.GetValue<int>() ?? 100;
         return new JsonObject { ["ids"] = new JsonArray(matching.Skip(position).Take(limit).Select(m => (JsonNode)m.Id).ToArray()) };
     }
 
-    private static bool Matches(FakeMail m, string inbox, JsonNode? filter)
+    private static bool Matches(FakeMail m, string accountId, JsonNode? filter)
     {
         if (filter is not JsonObject f) return true;
         if (f["operator"]?.GetValue<string>() is { } op)
         {
-            var parts = f["conditions"]!.AsArray().Select(c => Matches(m, inbox, c)).ToList();
+            var parts = f["conditions"]!.AsArray().Select(c => Matches(m, accountId, c)).ToList();
             return op == "OR" ? parts.Any(x => x) : parts.All(x => x);
         }
-        if (f["inMailbox"]?.GetValue<string>() is { } mailbox && (mailbox != inbox || !m.InInbox)) return false;
+        var folder = m.Folder + "-" + accountId;
+        if (f["inMailbox"]?.GetValue<string>() is { } mailbox && mailbox != folder) return false;
+        if (f["inMailboxOtherThan"] is JsonArray others && others.Any(o => o!.GetValue<string>() == folder)) return false;
         if (f["hasAttachment"]?.GetValue<bool>() == true && m.Attachments.Count == 0) return false;
         if (f["after"]?.GetValue<string>() is { } after && m.Received <= DateTime.Parse(after, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal)) return false;
         if (f["subject"]?.GetValue<string>() is { } subject && !m.Subject.Contains(subject, StringComparison.OrdinalIgnoreCase)) return false;

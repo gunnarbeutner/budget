@@ -134,12 +134,12 @@ public sealed class JmapMailbox : IMailbox, IDisposable
 
     public async Task<IReadOnlyList<MailMessage>> QueryAsync(string accountId, DateTime? since, IReadOnlyList<string> subjects, int max, CancellationToken ct)
     {
-        var inbox = await InboxAsync(accountId, ct);
-        var conditions = new JsonArray
-        {
-            new JsonObject { ["inMailbox"] = inbox },
-            new JsonObject { ["hasAttachment"] = true },
-        };
+        // All folders the member shares with the service account except Trash and Junk: mail rules may file
+        // receipts elsewhere (e.g. a "REWE" folder).
+        var excluded = await TrashAndJunkAsync(accountId, ct);
+        var conditions = new JsonArray { new JsonObject { ["hasAttachment"] = true } };
+        if (excluded.Count > 0)
+            conditions.Add(new JsonObject { ["inMailboxOtherThan"] = new JsonArray(excluded.Select(id => (JsonNode)id).ToArray()) });
         if (since is { } from) conditions.Add(new JsonObject { ["after"] = from.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture) });
         if (subjects.Count > 0)
             conditions.Add(new JsonObject { ["operator"] = "OR", ["conditions"] = new JsonArray(subjects.Select(s => (JsonNode)new JsonObject { ["subject"] = s }).ToArray()) });
@@ -219,14 +219,15 @@ public sealed class JmapMailbox : IMailbox, IDisposable
         return buffer.ToArray();
     }
 
-    private async Task<string> InboxAsync(string accountId, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> TrashAndJunkAsync(string accountId, CancellationToken ct)
     {
         var responses = await CallAsync(
         [
-            ["Mailbox/query", new JsonObject { ["accountId"] = accountId, ["filter"] = new JsonObject { ["role"] = "inbox" } }, "m"],
+            ["Mailbox/get", new JsonObject { ["accountId"] = accountId, ["properties"] = new JsonArray("role") }, "m"],
         ], ct);
-        return Result(responses, "m", "Mailbox/query")["ids"]?.AsArray().FirstOrDefault()?.GetValue<string>()
-            ?? throw new MailSourceException("The shared mailbox has no Inbox.");
+        return (Result(responses, "m", "Mailbox/get")["list"]?.AsArray() ?? [])
+            .Where(m => m?["role"]?.GetValue<string>() is "trash" or "junk")
+            .Select(m => m!["id"]!.GetValue<string>()).ToList();
     }
 
     private async Task<Session> GetSessionAsync(CancellationToken ct)

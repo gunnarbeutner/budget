@@ -80,7 +80,7 @@ public sealed class MailReceiptTests
         x.Fake.AddMail(AliceMailbox, InvoiceMail("m1", pdf));
         x.Fake.AddMail(AliceMailbox, new("m2", "Dein Newsletter", new DateTime(2026, 11, 9, 8, 0, 0, DateTimeKind.Utc), [("a", "Rechnung_PN1.pdf", pdf)]));
         x.Fake.AddMail(AliceMailbox, new("m3", "Deine Rechnung zu B-AAA-BBB-CC2", new DateTime(2026, 11, 9, 8, 0, 0, DateTimeKind.Utc), [("b", "Info.pdf", pdf)]));
-        x.Fake.AddMail(AliceMailbox, new("m4", "Deine Rechnung zu B-AAA-BBB-CC4", new DateTime(2026, 11, 9, 8, 0, 0, DateTimeKind.Utc), [("c", "Rechnung_PN4.pdf", pdf)], InInbox: false));
+        x.Fake.AddMail(AliceMailbox, new("m4", "Deine Rechnung zu B-AAA-BBB-CC4", new DateTime(2026, 11, 9, 8, 0, 0, DateTimeKind.Utc), [("c", "Rechnung_PN4.pdf", pdf)], Folder: "trash"));
         x.Fake.AddMail("bob@example.org", InvoiceMail("b1", pdf));
 
         var result = await x.Sync.CheckNowAsync(Alice);
@@ -103,6 +103,18 @@ public sealed class MailReceiptTests
         // Nothing of the mail, the invoice or the password reaches the log.
         Assert.DoesNotContain(x.W.Logged, l => l.Contains("Gouda", StringComparison.Ordinal) || l.Contains("Rechnung zu", StringComparison.Ordinal)
             || l.Contains(FakeJmap.Password, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Invoices_filed_into_another_folder_by_a_mail_rule_are_found()
+    {
+        await using var x = await World.CreateAsync();
+        await ReceiptWorld.AddDebitAsync(x.W.T, Debit, -1428);
+        var pdf = SyntheticInvoice.Pdf(SyntheticInvoice.StandardLines(), bonus: -1.00m);
+        x.Fake.AddMail(AliceMailbox, InvoiceMail("m1", pdf) with { Folder = "rewe" });
+
+        var result = await x.Sync.CheckNowAsync(Alice);
+        Assert.Equal(new MailCheckResult(1, 1, 0, null), result);
     }
 
     [Fact]
