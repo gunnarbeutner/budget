@@ -9,7 +9,7 @@ using OpenBudget.Browser;
 using OpenBudget.Cli;
 using OpenBudget.Connectors;
 using OpenBudget.Connectors.Sync;
-using OpenBudget.Connectors.OneDrive;
+using OpenBudget.Connectors.CloudFiles;
 using OpenBudget.Connectors.Receipts;
 using System.Security.Claims;
 using OpenBudget.Importers;
@@ -143,7 +143,7 @@ builder.Services.AddSingleton(new OpenBudget.Importers.MoneyMoney.MoneyMoneyStag
 builder.Services.AddOpenBudgetDatabase(budgetDbPath);
 builder.Services.AddOpenBudgetAuth(builder.Environment, builder.Environment.ContentRootPath);
 builder.Services.AddBankConnectors(builder.Environment, builder.Environment.ContentRootPath);
-builder.Services.AddOneDrive(builder.Environment.ContentRootPath);
+builder.Services.AddCloudFiles(builder.Environment.ContentRootPath);
 builder.Services.AddReceipts();
 
 // PortfolioPerformance portfolios as accounts: recomputed from each user's current file, which is the uploaded one.
@@ -171,16 +171,16 @@ builder.Services.AddSingleton(sp => new OpenBudget.Services.Quotes.QuoteRefreshO
 builder.Services.AddHostedService<OpenBudget.Services.Quotes.QuoteRefreshScheduler>();
 
 var app = builder.Build();
-// Microsoft sign-in / MCP Entra tokens: refuse to start when turned on without their settings.
-MicrosoftSignIn.ValidateConfiguration(app.Configuration);
+// OIDC sign-in / MCP OIDC tokens: refuse to start when turned on without their settings.
+OidcSignIn.ValidateConfiguration(app.Configuration);
 
 // Initialize budget database (apply migrations on startup so Docker volumes stay in sync).
 await using (var budgetDb = await app.Services.GetRequiredService<SystemDbContextFactory>().CreateDbContextAsync())
 {
     await budgetDb.Database.MigrateAsync();
     // One-off repairs of existing data, each once per database (see DataFixList).
-    // Operator-configured Microsoft account links (Auth:Microsoft:Links), applied idempotently.
-    await MicrosoftSignIn.SeedLinksAsync(app.Services);
+    // Operator-configured OIDC account links (Auth:Oidc:Links), applied idempotently.
+    await OidcSignIn.SeedLinksAsync(app.Services);
     await app.Services.GetRequiredService<OpenBudget.Services.DataFixes.DataFixRunner>().RunAsync(OpenBudget.Services.DataFixes.DataFixList.All);
     var ruleLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBudget.Rules");
     OpenBudget.Services.RuleExpression.UnknownFieldLog = field => ruleLog.LogWarning("Rule expression uses unknown field '{Field}'; such terms never match", field);
@@ -230,8 +230,7 @@ app.MapFallbackToPage("/_Host");
 // Lightweight liveness probe for the container HEALTHCHECK. Deliberately doesn't touch the
 // database — it answers "is the process up and serving HTTP", which is what a restart fixes.
 app.MapWebLoginEndpoints();
-app.MapOneDriveEndpoints();
-app.MapMicrosoftSignInEndpoints();
+app.MapOidcSignInEndpoints();
 
 // The connections page's former address keeps working.
 app.MapGet("/banklogins", (HttpContext ctx) => Results.Redirect("/connections" + ctx.Request.QueryString.Value, permanent: true)).AllowAnonymous();

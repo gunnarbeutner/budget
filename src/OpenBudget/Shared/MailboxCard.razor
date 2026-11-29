@@ -1,15 +1,13 @@
 @inherits DataChangeAwareComponent
-@using OpenBudget.Connectors.OneDrive
 @using OpenBudget.Connectors.Receipts
 @using OpenBudget.Models
 @using OpenBudget.Services
 @inject ReceiptService Service
-@inject NavigationManager Navigation
 @inject ClockService Clock
 @inject IStringLocalizer<MailboxCard> L
 
-@* The mailbox as a receipt source on the connections page, like the shop logins: mail access through the user's
-   Microsoft connection (grant, check now, stop), the formats it recognises, its receipts (read, matched, waiting for
+@* The mailbox as a receipt source on the connections page, like the shop logins: the user's Inbox on the mail server
+   as set up by the administrator (status, check now), the formats it recognises, its receipts (read, matched, waiting for
    a booking, unreadable) and the source's item categories. Everything is the signed-in user's own. *@
 
 <div class="card bank-login-card" data-testid="mailbox-card">
@@ -26,41 +24,31 @@
                     {
                         <span class="badge rounded-pill bank-pill-info" data-testid="mailbox-status">@L["Checking"]</span>
                     }
-                    else if (settings.MailLastError != null || settings.Connection is { NeedsReconnect: true })
+                    else if (settings.MailLastError != null)
                     {
                         <span class="badge rounded-pill bank-pill-error" data-testid="mailbox-status">@L["Pill_Error"]</span>
                     }
-                    else if (settings.Connection is { MailAccess: true } && settings.MailCheckedAt != null)
+                    else if (settings.MailAccount != null && settings.MailCheckedAt != null)
                     {
                         <span class="badge rounded-pill bank-pill-ok" data-testid="mailbox-status">@L["Pill_Ok"]</span>
                     }
                 }
             </div>
         </div>
-        @if (settings is { MicrosoftAvailable: true })
+        @if (settings is { MailAvailable: true, MailAccount: not null })
         {
             <div class="bank-login-actions">
-                @if (settings.Connection is { MailAccess: true } connection)
-                {
-                    <button type="button" class="btn btn-sm btn-primary" data-testid="receipts-mail-check" disabled="@(Checking || connection.NeedsReconnect)" @onclick="CheckAsync">
-                        @if (Checking)
-                        {
-                            <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
-                        }
-                        else
-                        {
-                            <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>
-                        }
-                        @L["CheckNow"]
-                    </button>
-                    <button type="button" class="btn btn-sm btn-outline-danger" data-testid="receipts-mail-stop" @onclick="StopAsync">@L["Stop"]</button>
-                }
-                else
-                {
-                    <a class="btn btn-sm btn-primary" href="@GrantHref" target="_top" data-testid="receipts-mail-grant">
-                        <i class="bi bi-microsoft me-1" aria-hidden="true"></i>@L["Grant"]
-                    </a>
-                }
+                <button type="button" class="btn btn-sm btn-primary" data-testid="receipts-mail-check" disabled="@Checking" @onclick="CheckAsync">
+                    @if (Checking)
+                    {
+                        <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+                    }
+                    else
+                    {
+                        <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>
+                    }
+                    @L["CheckNow"]
+                </button>
             </div>
         }
     </div>
@@ -73,27 +61,20 @@
         {
             <div class="skeleton skeleton-line" style="width: 40%;"></div>
         }
-        else if (!settings.MicrosoftAvailable)
+        else if (!settings.MailAvailable)
         {
             <p class="text-body-secondary small mb-0" data-testid="receipts-mail-unavailable">@L["Unavailable"]</p>
         }
         else
         {
-            @if (settings.Connection is not { MailAccess: true })
+            @if (settings.MailAccount is not { } account)
             {
-                <p class="small mb-2" data-testid="receipts-mail-status"><i class="bi bi-envelope-x me-1" aria-hidden="true"></i>@L["NotGranted"]</p>
-                <p class="small text-body-secondary">@L["GrantHelp"]</p>
+                <p class="small mb-2" data-testid="receipts-mail-status"><i class="bi bi-envelope-x me-1" aria-hidden="true"></i>@L["NotConfiguredForUser"]</p>
             }
             else
             {
-                <p class="small mb-2" data-testid="receipts-mail-status"><i class="bi bi-envelope-check me-1" aria-hidden="true"></i>@L["Granted", settings.Connection.AccountName ?? ""]</p>
-                @if (settings.Connection.NeedsReconnect)
-                {
-                    <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 py-2" role="alert" data-testid="receipts-mail-reconnect">
-                        <span>@(settings.Connection.LastError ?? L["Reconnect"].Value)</span>
-                        <a class="btn btn-sm btn-warning" href="@GrantHref" target="_top">@L["Reconnect"]</a>
-                    </div>
-                }
+                <p class="small mb-2" data-testid="receipts-mail-status"><i class="bi bi-envelope-check me-1" aria-hidden="true"></i>@L["Account", account]</p>
+                <p class="small text-body-secondary">@L["Help"]</p>
                 @if (settings.MailLastError is { } err)
                 {
                     <div class="alert alert-danger py-2" role="alert" data-testid="receipts-mail-error">@err</div>
@@ -129,16 +110,9 @@
     // A read started elsewhere (the schedule, or this page before it was left) shows as running too.
     private bool Checking => checking || (userId != null && Service.IsReadingMail(userId));
 
-    private static string GrantHref => $"{OneDriveOptions.ConnectPath}?return={OneDriveRegistration.ReceiptsReturn}";
-
     protected override async Task OnInitializedAsync()
     {
-        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(Navigation.ToAbsoluteUri(Navigation.Uri).Query);
-        if (query.TryGetValue("onedrive", out var outcome))
-            notice = outcome.ToString() == "connected" ? new Notice(true, L["Outcome_Connected"]) : new Notice(false, L["Outcome_Failed"]);
         await LoadAsync();
-        if (notice is { Ok: true } && settings?.Connection is { MailAccess: false })
-            notice = new Notice(false, L["Outcome_NoMail"]);
     }
 
     protected override bool IsRelevantChange(DataChange change) =>
@@ -168,13 +142,6 @@
         {
             checking = false;
         }
-        await LoadAsync();
-    }
-
-    private async Task StopAsync()
-    {
-        await Service.StopMailAsync();
-        notice = null;
         await LoadAsync();
     }
 }

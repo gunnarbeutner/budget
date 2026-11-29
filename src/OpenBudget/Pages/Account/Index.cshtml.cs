@@ -53,21 +53,22 @@ public class AccountIndexModel : PageModel
     public string? DisplayName { get; private set; }
     public bool IsAdmin { get; private set; }
     public List<PasskeyRow> Passkeys { get; private set; } = new();
-    public List<ExternalLogin> MicrosoftLinks { get; private set; } = new();
-    public bool LocalLoginEnabled => OpenBudget.Auth.MicrosoftSignIn.LocalLoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
-    public bool MicrosoftEnabled => OpenBudget.Auth.MicrosoftSignIn.LoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+    public List<ExternalLogin> SsoLinks { get; private set; } = new();
+    public bool LocalLoginEnabled => OpenBudget.Auth.OidcSignIn.LocalLoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+    public bool SsoEnabled => OpenBudget.Auth.OidcSignIn.LoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+    public string SsoDisplayName => OpenBudget.Auth.OidcSignIn.DisplayName(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
     public List<string> Errors { get; } = new();
 
     [TempData]
     public string? Message { get; set; }
 
-    public async Task<IActionResult> OnGetAsync(string? microsoft = null)
+    public async Task<IActionResult> OnGetAsync(string? sso = null)
     {
         var user = await _users.GetUserAsync(User);
         if (user == null) return RedirectToPage("/Account/Login");
         if (TempData["UnlinkRefused"] is string refused) Errors.Add(refused);
-        if (microsoft == "linked") Message = _l["MicrosoftLinks_Linked"].Value;
-        else if (microsoft == "taken") Errors.Add(_l["MicrosoftLinks_Taken"].Value);
+        if (sso == "linked") Message = _l["SsoLinks_Linked", SsoDisplayName].Value;
+        else if (sso == "taken") Errors.Add(_l["SsoLinks_Taken", SsoDisplayName].Value);
         await LoadAsync(user);
         return Page();
     }
@@ -183,28 +184,28 @@ public class AccountIndexModel : PageModel
         return RedirectToPage();
     }
 
-    /// <summary>Removes one of the signed-in user's own Microsoft links.</summary>
-    public async Task<IActionResult> OnPostUnlinkMicrosoftAsync(int linkId)
+    /// <summary>Removes one of the signed-in user's own single sign-on links.</summary>
+    public async Task<IActionResult> OnPostUnlinkSsoAsync(int linkId)
     {
         var user = await _users.GetUserAsync(User);
         if (user == null) return RedirectToPage("/Account/Login");
         await using var db = await _db.CreateDbContextAsync();
         // Without local sign-in the last link is the only way back in: keep it.
-        if (!LocalLoginEnabled && await db.ExternalLogins.CountAsync(l => l.OwnerUserId == user.Id) <= 1)
+        if (!LocalLoginEnabled && await db.ExternalLogins.CountAsync(l => l.OwnerUserId == user.Id && l.Provider == ExternalLogin.OidcProvider) <= 1)
         {
             Message = null;
-            TempData["UnlinkRefused"] = _l["MicrosoftLinks_LastRefused"].Value;
+            TempData["UnlinkRefused"] = _l["SsoLinks_LastRefused", SsoDisplayName].Value;
             return RedirectToPage();
         }
         var removed = await db.ExternalLogins.Where(l => l.Id == linkId && l.OwnerUserId == user.Id).ExecuteDeleteAsync();
-        if (removed > 0) Message = _l["MicrosoftLinks_Unlinked"].Value;
+        if (removed > 0) Message = _l["SsoLinks_Unlinked", SsoDisplayName].Value;
         return RedirectToPage();
     }
 
     private async Task LoadAsync(AppUser user)
     {
         await using (var db = await _db.CreateDbContextAsync())
-            MicrosoftLinks = await db.ExternalLogins.AsNoTracking().Where(l => l.OwnerUserId == user.Id).OrderBy(l => l.CreatedAt).ToListAsync();
+            SsoLinks = await db.ExternalLogins.AsNoTracking().Where(l => l.OwnerUserId == user.Id && l.Provider == ExternalLogin.OidcProvider).OrderBy(l => l.CreatedAt).ToListAsync();
         UserName = user.UserName ?? "";
         DisplayName = user.DisplayName;
         IsAdmin = user.IsAdmin;

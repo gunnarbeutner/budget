@@ -1,13 +1,15 @@
 using Microsoft.EntityFrameworkCore;
-using OpenBudget.Connectors.OneDrive;
 using OpenBudget.Models;
 using OpenBudget.Services;
 
 namespace OpenBudget.Connectors.Receipts;
 
-/// <summary>The signed-in user's receipt settings and mailbox state.</summary>
+/// <summary>
+/// The signed-in user's receipt settings and mailbox state: whether the server reads mail at all, and the user's
+/// mailbox (null when none is configured for them).
+/// </summary>
 public sealed record ReceiptSettingsView(
-    bool MicrosoftAvailable, CloudConnectionView? Connection, DateTime? MailCheckedAt, DateTime? MailAttemptAt, string? MailLastError, int MailUnreadable = 0);
+    bool MailAvailable, string? MailAccount, DateTime? MailCheckedAt, DateTime? MailAttemptAt, string? MailLastError, int MailUnreadable = 0);
 
 /// <summary>A stored receipt as the list shows it.</summary>
 public sealed record ReceiptView(
@@ -132,7 +134,6 @@ public sealed class ReceiptService
     private readonly IDbContextFactory<BudgetDbContext> _dbFactory;
     private readonly SystemDbContextFactory _system;
     private readonly AccessScopeProvider _access;
-    private readonly OneDriveService _oneDrive;
     private readonly ReceiptStore _store;
     private readonly MailReceiptSync _mail;
     private readonly ChangeNotificationService _notifier;
@@ -142,14 +143,13 @@ public sealed class ReceiptService
     private readonly ConnectorRegistry _registry;
 
     public ReceiptService(
-        IDbContextFactory<BudgetDbContext> dbFactory, SystemDbContextFactory system, AccessScopeProvider access, OneDriveService oneDrive,
+        IDbContextFactory<BudgetDbContext> dbFactory, SystemDbContextFactory system, AccessScopeProvider access,
         ReceiptStore store, MailReceiptSync mail, ChangeNotificationService notifier, ChangeOrigin origin, TimeProvider clock, ConnectorRegistry registry)
     {
         _registry = registry;
         _dbFactory = dbFactory;
         _system = system;
         _access = access;
-        _oneDrive = oneDrive;
         _store = store;
         _mail = mail;
         _notifier = notifier;
@@ -171,8 +171,8 @@ public sealed class ReceiptService
         var user = await UserAsync();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var s = await db.ReceiptSettings.AsNoTracking().FirstOrDefaultAsync(x => x.OwnerUserId == user, ct);
-        var connection = _oneDrive.IsEnabled ? await _oneDrive.GetConnectionAsync(user, ct) : null;
-        return new ReceiptSettingsView(_oneDrive.IsEnabled, connection, s?.MailCheckedAt, s?.MailAttemptAt, s?.MailLastError, s?.MailUnreadable ?? 0);
+        var account = _mail.IsEnabled ? await _mail.AccountForAsync(user, ct) : null;
+        return new ReceiptSettingsView(_mail.IsEnabled, account, s?.MailCheckedAt, s?.MailAttemptAt, s?.MailLastError, s?.MailUnreadable ?? 0);
     }
 
     /// <summary>The signed-in user's projects with their receipt item categories, in the projects' order.</summary>
@@ -412,9 +412,6 @@ public sealed class ReceiptService
 
     /// <summary>Whether the signed-in user's mailbox is being read right now.</summary>
     public bool IsReadingMail(string userId) => _mail.IsReading(userId);
-
-    /// <summary>Stops reading the signed-in user's mailbox.</summary>
-    public async Task StopMailAsync(CancellationToken ct = default) => await _oneDrive.StopMailAccessAsync(await UserAsync(), ct);
 
     /// <summary>The user's receipts, newest first.</summary>
     public async Task<List<ReceiptView>> ListAsync(int take = 50, CancellationToken ct = default)

@@ -59,25 +59,10 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="Unavailable" xml:space="preserve">
-    <value>Microsoft is not set up on this server, so the mailbox cannot be read.</value>
-  </data>
-  <data name="NotGranted" xml:space="preserve">
-    <value>Mail access: not granted</value>
-  </data>
-  <data name="Grant" xml:space="preserve">
-    <value>Grant</value>
-  </data>
-  <data name="Granted" xml:space="preserve">
-    <value>Mail access: granted ({0})</value>
+    <value>No mail server is set up on this server, so the mailbox cannot be read.</value>
   </data>
   <data name="CheckNow" xml:space="preserve">
     <value>Check mail now</value>
-  </data>
-  <data name="Stop" xml:space="preserve">
-    <value>Stop reading mail</value>
-  </data>
-  <data name="Reconnect" xml:space="preserve">
-    <value>Reconnect</value>
   </data>
   <data name="Never" xml:space="preserve">
     <value>never</value>
@@ -88,17 +73,8 @@
   <data name="Checked_Unreadable" xml:space="preserve">
     <value>{0} PDFs could not be read.</value>
   </data>
-  <data name="Outcome_Connected" xml:space="preserve">
-    <value>Mail access granted.</value>
-  </data>
-  <data name="Outcome_NoMail" xml:space="preserve">
-    <value>Signed in, but Microsoft did not grant mail access. Check that the app registration has the Mail.Read permission.</value>
-  </data>
-  <data name="Outcome_Failed" xml:space="preserve">
-    <value>Mail access was not granted.</value>
-  </data>
   <data name="Title" xml:space="preserve">
-    <value>Mailbox (Microsoft 365)</value>
+    <value>Mailbox</value>
   </data>
   <data name="Formats" xml:space="preserve">
     <value>Recognises: REWE online invoice, REWE eBon</value>
@@ -127,7 +103,13 @@
   <data name="Receipts_Link" xml:space="preserve">
     <value>Review receipts</value>
   </data>
-  <data name="GrantHelp" xml:space="preserve">
-    <value>You sign in with Microsoft and allow OpenBudget to read your mail (it only looks at REWE invoice mails and downloads only their PDF). This uses your OneDrive connection, or creates it. The server's Entra app registration needs the delegated Microsoft Graph permission Mail.Read.</value>
+  <data name="NotConfiguredForUser" xml:space="preserve">
+    <value>No mailbox is set up for you on this server; ask the administrator.</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Mailbox: {0}</value>
+  </data>
+  <data name="Help" xml:space="preserve">
+    <value>OpenBudget reads your Inbox on the mail server through its own account (the administrator shares the Inbox read-only with it). It only looks at REWE invoice mails and downloads only their PDF.</value>
   </data>
 </root>

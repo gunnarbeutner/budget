@@ -56,3 +56,6 @@ data/
 exporter/OpenBudgetImporter.app/
 exporter/.DS_Store
 exporter/.build/
+
+# Python bytecode of the browser sidecar helpers
+docker/browser/__pycache__/

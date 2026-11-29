@@ -5,7 +5,8 @@
 @inject AccessScopeProvider AccessProvider
 @inject OpenBudget.Assist.AssistSettingsService Assist
 @inject IConfiguration Configuration
-@inject OpenBudget.Connectors.OneDrive.OneDriveOptions OneDrive
+@inject OpenBudget.Connectors.CloudFiles.SeafileOptions Seafile
+@inject OpenBudget.Connectors.Receipts.JmapOptions Jmap
 @inject IStringLocalizer<About> L
 
 @* Which build is running (the image passes its version, commit and date), where the code and docs live, the license,
@@ -59,8 +60,10 @@
         <dd><code>@(schema ?? "–")</code></dd>
         <dt>@L["Label_OpenAi"]</dt>
         <dd>@(Assist.Available ? L["Configured"] : L["NotConfigured"])</dd>
-        <dt>@L["Label_Microsoft365"]</dt>
-        <dd>@(OneDrive.IsConfigured ? L["Configured"] : L["NotConfigured"])</dd>
+        <dt>@L["Label_Seafile"]</dt>
+        <dd>@(Seafile.IsConfigured ? L["Configured"] : L["NotConfigured"])</dd>
+        <dt>@L["Label_Mail"]</dt>
+        <dd>@(Jmap.IsConfigured ? L["Configured"] : L["NotConfigured"])</dd>
         <dt>@L["Label_FinTs"]</dt>
         <dd>@(OpenBudget.Connectors.FinTs.FinTsOptions.FromConfiguration(Configuration).IsConfigured ? L["Configured"] : L["NotConfigured"])</dd>
     </dl>

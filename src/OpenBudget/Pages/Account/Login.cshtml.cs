@@ -42,19 +42,22 @@ public class LoginModel : PageModel
 
     public string? Error { get; private set; }
 
-    /// <summary>Whether "Sign in with Microsoft" is offered.</summary>
-    public bool MicrosoftEnabled => OpenBudget.Auth.MicrosoftSignIn.LoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+    /// <summary>Whether single sign-on (OIDC) is offered.</summary>
+    public bool SsoEnabled => OpenBudget.Auth.OidcSignIn.LoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
 
-    /// <summary>The outcome of a Microsoft sign-in that came back here (?microsoft=not_linked|failed).</summary>
-    public string? MicrosoftMessage => Request.Query["microsoft"].ToString() switch
+    /// <summary>The provider's name on the button (Auth:Oidc:DisplayName).</summary>
+    public string SsoDisplayName => OpenBudget.Auth.OidcSignIn.DisplayName(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+
+    /// <summary>The outcome of a single sign-on that came back here (?sso=not_linked|failed).</summary>
+    public string? SsoMessage => Request.Query[OpenBudget.Auth.OidcSignIn.OutcomeQuery].ToString() switch
     {
-        "not_linked" => _l["Microsoft_NotLinked"].Value,
-        "failed" => _l["Microsoft_Failed"].Value,
+        "not_linked" => _l["Sso_NotLinked", SsoDisplayName].Value,
+        "failed" => _l["Sso_Failed", SsoDisplayName].Value,
         _ => null,
     };
 
     /// <summary>Whether password and passkey sign-in are offered (Auth:LocalLogin:Enabled).</summary>
-    public bool LocalLoginEnabled => OpenBudget.Auth.MicrosoftSignIn.LocalLoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+    public bool LocalLoginEnabled => OpenBudget.Auth.OidcSignIn.LocalLoginEnabled(HttpContext.RequestServices.GetRequiredService<IConfiguration>());
 
     /// <summary>With local sign-in off, every password and passkey handler is refused (not only hidden).</summary>
     public override async Task OnPageHandlerExecutionAsync(
@@ -71,9 +74,9 @@ public class LoginModel : PageModel
     public IActionResult OnGet()
     {
         if (User.Identity?.IsAuthenticated == true) return LocalRedirect(SafeReturnUrl());
-        // Microsoft is the only way in: go there directly, unless the page has to show how a Microsoft sign-in ended.
-        if (!LocalLoginEnabled && MicrosoftEnabled && string.IsNullOrEmpty(Request.Query["microsoft"]))
-            return Redirect(OpenBudget.Auth.MicrosoftSignIn.LoginPath + (string.IsNullOrEmpty(ReturnUrl) || !Url.IsLocalUrl(ReturnUrl) ? "" : "?returnUrl=" + Uri.EscapeDataString(ReturnUrl)));
+        // Single sign-on is the only way in: go there directly, unless the page has to show how a sign-in ended.
+        if (!LocalLoginEnabled && SsoEnabled && string.IsNullOrEmpty(Request.Query[OpenBudget.Auth.OidcSignIn.OutcomeQuery]))
+            return Redirect(OpenBudget.Auth.OidcSignIn.LoginPath + (string.IsNullOrEmpty(ReturnUrl) || !Url.IsLocalUrl(ReturnUrl) ? "" : "?returnUrl=" + Uri.EscapeDataString(ReturnUrl)));
         return Page();
     }
 

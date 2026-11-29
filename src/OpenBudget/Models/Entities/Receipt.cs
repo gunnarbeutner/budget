@@ -147,7 +147,7 @@ public class ReceiptInvoice
     /// <summary>What was charged ("Zahlungsbetrag") in cents (positive; an Amazon refund negative): <see cref="TotalCents"/> plus <see cref="BonusCents"/>.</summary>
     public long PaymentCents { get; set; }
 
-    /// <summary>The mail it came with (Microsoft Graph message id).</summary>
+    /// <summary>The mail it came with (JMAP email id).</summary>
     [MaxLength(500)]
     public string? MessageId { get; set; }
 

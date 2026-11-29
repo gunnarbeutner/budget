@@ -26,8 +26,14 @@ public sealed class KestrelWebApplicationFactory : WebApplicationFactory<Program
     /// <summary>Starts from a copy of a migrated database (the hosts of a parallel run don't each apply every migration).</summary>
     public KestrelWebApplicationFactory() => OpenBudget.Tests.MigratedDatabase.CopyTo(_dbPath);
 
-    /// <summary>The fake Microsoft identity platform and Graph every host of this factory talks to.</summary>
-    internal OpenBudget.Tests.Connectors.FakeMicrosoftCloud Microsoft { get; } = new();
+    /// <summary>The fake Seafile server every host of this factory talks to (the owner is mapped to <see cref="SeafileAccount"/>).</summary>
+    internal OpenBudget.Tests.Connectors.FakeSeafile Seafile { get; } = new();
+
+    /// <summary>The fake JMAP mail server every host of this factory talks to (the owner's mailbox is <see cref="MailAccount"/>).</summary>
+    internal OpenBudget.Tests.Connectors.FakeJmap Mail { get; } = new();
+
+    internal const string SeafileAccount = "e2e@example.org";
+    internal const string MailAccount = "e2e@example.org";
 
     /// <summary>The http://127.0.0.1:&lt;port&gt; address Playwright should navigate to.</summary>
     public string BaseUrl { get; private set; } = string.Empty;
@@ -45,13 +51,20 @@ public sealed class KestrelWebApplicationFactory : WebApplicationFactory<Program
         // upload of an import running in another host.
         builder.UseSetting("OPENBUDGET_UPLOAD_STAGING_DIR", Path.Combine(Path.GetTempPath(), $"mmb-e2e-uploads-{Guid.NewGuid():N}"));
         builder.UseSetting("OPENBUDGET_STATEMENTS_DIR", Path.Combine(Path.GetTempPath(), $"mmb-e2e-stmts-{Guid.NewGuid():N}"));
-        // OneDrive against the fake Microsoft (see Microsoft).
-        builder.UseSetting(OpenBudget.Connectors.OneDrive.OneDriveOptions.ClientIdVariable, OpenBudget.Tests.Connectors.FakeMicrosoftCloud.ClientId);
-        builder.UseSetting(OpenBudget.Connectors.OneDrive.OneDriveOptions.ClientSecretVariable, OpenBudget.Tests.Connectors.FakeMicrosoftCloud.ClientSecret);
+        // Seafile and the mail server against the fakes (see Seafile, Mail).
+        builder.UseSetting(OpenBudget.Connectors.CloudFiles.SeafileOptions.BaseUrlSetting, OpenBudget.Tests.Connectors.FakeSeafile.BaseUrl);
+        builder.UseSetting(OpenBudget.Connectors.CloudFiles.SeafileOptions.TokenSetting, OpenBudget.Tests.Connectors.FakeSeafile.Token);
+        builder.UseSetting($"{OpenBudget.Connectors.CloudFiles.SeafileOptions.AccountsSection}:{E2ESeed.UserName}", SeafileAccount);
+        builder.UseSetting(OpenBudget.Connectors.Receipts.JmapOptions.UrlSetting, OpenBudget.Tests.Connectors.FakeJmap.BaseUrl);
+        builder.UseSetting(OpenBudget.Connectors.Receipts.JmapOptions.UsernameSetting, OpenBudget.Tests.Connectors.FakeJmap.Username);
+        builder.UseSetting(OpenBudget.Connectors.Receipts.JmapOptions.PasswordSetting, OpenBudget.Tests.Connectors.FakeJmap.Password);
+        builder.UseSetting($"{OpenBudget.Connectors.Receipts.JmapOptions.AccountsSection}:{E2ESeed.UserName}", MailAccount);
         builder.ConfigureServices(services =>
         {
-            services.AddHttpClient(OpenBudget.Connectors.OneDrive.OneDriveOptions.HttpClientName)
-                .ConfigurePrimaryHttpMessageHandler(() => Microsoft);
+            services.AddHttpClient(OpenBudget.Connectors.CloudFiles.SeafileOptions.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => Seafile);
+            services.AddHttpClient(OpenBudget.Connectors.Receipts.JmapOptions.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => Mail);
             // Surface circuit-fatal exceptions to the browser console so E2E failures point at the
             // real server error instead of a bare "circuit terminated".
             services.Configure<Microsoft.AspNetCore.Components.Server.CircuitOptions>(
@@ -111,7 +124,8 @@ public sealed class KestrelWebApplicationFactory : WebApplicationFactory<Program
     {
         var factory = Services.GetRequiredService<SystemDbContextFactory>();
         await E2ESeed.ResetAsync(factory);
-        Microsoft.Reset();
+        Seafile.Reset();
+        Mail.Reset();
         // The browser talks to the Kestrel host, whose singletons are not this factory's Services: clear its caches.
         BrowserHostServices.GetRequiredService<RecurringPaymentCache>().Clear();
         // The login every test uses (owns the baseline world) and a second user to share with.

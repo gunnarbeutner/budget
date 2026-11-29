@@ -10,17 +10,17 @@ using Xunit;
 namespace OpenBudget.Tests;
 
 /// <summary>
-/// Auth:LocalLogin:Enabled=false: Microsoft is the only way in. Password and passkey sign-in and their management are
-/// refused on the server, not only hidden; Microsoft sign-in, linking and the MCP credentials keep working.
+/// Auth:LocalLogin:Enabled=false: single sign-on (OIDC) is the only way in. Password and passkey sign-in and their management are
+/// refused on the server, not only hidden; sign-on, linking and the MCP credentials keep working.
 /// </summary>
 public sealed class LocalLoginDisabledTests : IDisposable
 {
-    private readonly FakeEntra _idp = new();
+    private readonly FakeIdp _idp = new();
     private readonly AppTestHost _host;
 
     public LocalLoginDisabledTests()
     {
-        _host = new AppTestHost(_idp.Configure, FakeEntra.Settings(true, true, (MicrosoftSignIn.LocalLoginSetting, "false")));
+        _host = new AppTestHost(_idp.Configure, FakeIdp.Settings(true, true, (OidcSignIn.LocalLoginSetting, "false")));
     }
 
     public void Dispose()
@@ -35,34 +35,34 @@ public sealed class LocalLoginDisabledTests : IDisposable
         return await db.Users.Where(u => u.UserName == name).Select(u => u.Id).SingleAsync();
     }
 
-    private async Task LinkAsync(string userName, string oid)
+    private async Task LinkAsync(string userName, string sub)
     {
         await using var db = await _host.System.CreateDbContextAsync();
-        db.ExternalLogins.Add(new ExternalLogin { OwnerUserId = await UserIdAsync(userName), TenantId = FakeEntra.Tenant, ObjectId = oid });
+        db.ExternalLogins.Add(new ExternalLogin { OwnerUserId = await UserIdAsync(userName), TenantId = FakeIdp.Issuer, ObjectId = sub });
         await db.SaveChangesAsync();
     }
 
-    private async Task<HttpClient> MicrosoftClientAsync()
+    private async Task<HttpClient> SsoClientAsync()
     {
         var client = _host.CreateClient();
-        await _idp.RoundTripAsync(_host, client, MicrosoftSignIn.LoginPath);
+        await _idp.RoundTripAsync(_host, client, OidcSignIn.LoginPath);
         return client;
     }
 
     [Fact]
-    public async Task The_login_page_offers_only_microsoft_and_leads_there_directly()
+    public async Task The_login_page_offers_only_sso_and_leads_there_directly()
     {
         await _host.SeedWorldAsync();
         using var client = _host.CreateClient();
         using (var page = await client.GetAsync(new Uri("/Account/Login?ReturnUrl=%2Fabout", UriKind.Relative)))
         {
             Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
-            Assert.Equal(MicrosoftSignIn.LoginPath + "?returnUrl=%2Fabout", page.Headers.Location!.OriginalString);
+            Assert.Equal(OidcSignIn.LoginPath + "?returnUrl=%2Fabout", page.Headers.Location!.OriginalString);
         }
-        var (status, html) = await AppTestHost.GetAsync(client, "/Account/Login?microsoft=not_linked");
+        var (status, html) = await AppTestHost.GetAsync(client, "/Account/Login?sso=not_linked");
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Contains("microsoft-login", html, StringComparison.Ordinal);
-        Assert.Contains("microsoft-message", html, StringComparison.Ordinal);
+        Assert.Contains("sso-login", html, StringComparison.Ordinal);
+        Assert.Contains("sso-message", html, StringComparison.Ordinal);
         Assert.DoesNotContain("login-form", html, StringComparison.Ordinal);
         Assert.DoesNotContain("passkey-login", html, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"Password\"", html, StringComparison.Ordinal);
@@ -72,10 +72,10 @@ public sealed class LocalLoginDisabledTests : IDisposable
     public async Task Password_and_passkey_sign_in_are_refused_on_the_server()
     {
         await _host.SeedWorldAsync();
-        await LinkAsync("alice", FakeEntra.AliceOid);
-        // The page has no forms (so no antiforgery token) any more; a valid token comes from a Microsoft-signed-in
+        await LinkAsync("alice", FakeIdp.AliceSub);
+        // The page has no forms (so no antiforgery token) any more; a valid token comes from an SSO-signed-in
         // client, so the requests below reach the handlers and are refused there.
-        using var client = await MicrosoftClientAsync();
+        using var client = await SsoClientAsync();
         var token = await AppTestHost.FetchAntiforgeryTokenAsync(client, "/Account");
         var antiforgery = KeyValuePair.Create("__RequestVerificationToken", token);
 
@@ -98,17 +98,17 @@ public sealed class LocalLoginDisabledTests : IDisposable
     }
 
     [Fact]
-    public async Task Microsoft_sign_in_works_and_password_and_passkey_management_is_refused()
+    public async Task Sso_sign_in_works_and_password_and_passkey_management_is_refused()
     {
         await _host.SeedWorldAsync();
-        await LinkAsync("alice", FakeEntra.AliceOid);
-        using var alice = await MicrosoftClientAsync();
+        await LinkAsync("alice", FakeIdp.AliceSub);
+        using var alice = await SsoClientAsync();
 
         var (status, page) = await AppTestHost.GetAsync(alice, "/Account");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.DoesNotContain("currentPassword", page, StringComparison.Ordinal);
         Assert.DoesNotContain("passkey-register", page, StringComparison.Ordinal);
-        Assert.Contains("microsoft-links", page, StringComparison.Ordinal);
+        Assert.Contains("sso-links", page, StringComparison.Ordinal);
 
         var antiforgery = KeyValuePair.Create("__RequestVerificationToken", await AppTestHost.FetchAntiforgeryTokenAsync(alice, "/Account"));
         foreach (var (handler, fields) in new (string, KeyValuePair<string, string>[])[]
@@ -130,18 +130,18 @@ public sealed class LocalLoginDisabledTests : IDisposable
     }
 
     [Fact]
-    public async Task The_last_microsoft_link_cannot_be_unlinked()
+    public async Task The_last_sso_link_cannot_be_unlinked()
     {
         await _host.SeedWorldAsync();
-        await LinkAsync("alice", FakeEntra.AliceOid);
-        using var alice = await MicrosoftClientAsync();
+        await LinkAsync("alice", FakeIdp.AliceSub);
+        using var alice = await SsoClientAsync();
         int linkId;
         await using (var db = await _host.System.CreateDbContextAsync()) linkId = (await db.ExternalLogins.SingleAsync()).Id;
 
         async Task UnlinkAsync(int id)
         {
             var token = await AppTestHost.FetchAntiforgeryTokenAsync(alice, "/Account");
-            using var response = await AppTestHost.PostFormAsync(alice, "/Account?handler=UnlinkMicrosoft",
+            using var response = await AppTestHost.PostFormAsync(alice, "/Account?handler=UnlinkSso",
                 KeyValuePair.Create("linkId", id.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                 KeyValuePair.Create("__RequestVerificationToken", token));
             Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
@@ -153,21 +153,21 @@ public sealed class LocalLoginDisabledTests : IDisposable
         Assert.Contains("only way to sign in", page, StringComparison.Ordinal);
 
         // With a second link, one of them can go.
-        await LinkAsync("alice", FakeEntra.StrangerOid);
+        await LinkAsync("alice", FakeIdp.StrangerSub);
         await UnlinkAsync(linkId);
         await using (var db = await _host.System.CreateDbContextAsync()) Assert.Equal(1, await db.ExternalLogins.CountAsync());
     }
 
     [Fact]
-    public async Task Api_tokens_and_entra_tokens_still_open_the_mcp_api()
+    public async Task Api_tokens_and_oidc_tokens_still_open_the_mcp_api()
     {
         await _host.SeedWorldAsync();
-        await LinkAsync("alice", FakeEntra.AliceOid);
+        await LinkAsync("alice", FakeIdp.AliceSub);
         await using var scope = _host.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ActingUser>().Set(await UserIdAsync("alice"));
         var apiToken = await scope.ServiceProvider.GetRequiredService<ApiTokenService>().CreateAsync("t", null);
 
-        foreach (var token in new[] { apiToken.Token, _idp.AccessToken(FakeEntra.AliceOid) })
+        foreach (var token in new[] { apiToken.Token, _idp.AccessToken(FakeIdp.AliceSub) })
         {
             using var client = _host.CreateClient();
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -179,17 +179,17 @@ public sealed class LocalLoginDisabledTests : IDisposable
 public sealed class LocalLoginConfigurationTests
 {
     [Fact]
-    public async Task Turning_local_login_off_without_microsoft_sign_in_stops_the_start()
+    public async Task Turning_local_login_off_without_sso_stops_the_start()
     {
-        using var host = new AppTestHost((MicrosoftSignIn.LocalLoginSetting, "false"));
+        using var host = new AppTestHost((OidcSignIn.LocalLoginSetting, "false"));
         var e = await Assert.ThrowsAnyAsync<Exception>(host.StartAsync);
-        Assert.Contains(MicrosoftSignIn.LocalLoginSetting, e.ToString(), StringComparison.Ordinal);
+        Assert.Contains(OidcSignIn.LocalLoginSetting, e.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task With_local_login_on_password_login_and_the_forms_are_as_before()
     {
-        using var host = new AppTestHost((MicrosoftSignIn.LocalLoginSetting, "true"));
+        using var host = new AppTestHost((OidcSignIn.LocalLoginSetting, "true"));
         await host.SeedWorldAsync();
         using var anonymous = host.CreateClient();
         var (status, login) = await AppTestHost.GetAsync(anonymous, "/Account/Login");

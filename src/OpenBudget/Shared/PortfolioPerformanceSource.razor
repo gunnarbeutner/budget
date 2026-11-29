@@ -1,4 +1,4 @@
-@using OpenBudget.Connectors.OneDrive
+@using OpenBudget.Connectors.CloudFiles
 @using OpenBudget.Services
 @inject PortfolioPerformanceImportService PpImporter
 @inject CloudFileStaging Staging
@@ -6,10 +6,10 @@
 @inject ILogger<PortfolioPerformanceSource> Logger
 @inject IStringLocalizer<OpenBudget.Pages.PortfolioPerformanceSettings> L
 
-@* Where the user's Portfolio Performance data comes from: a linked OneDrive file (read on the server) or a one-off
+@* Where the user's Portfolio Performance data comes from: a linked Seafile file (read on the server) or a one-off
    upload. Shown by the Portfolio Performance settings page and inline in Get started. *@
 
-<OneDriveSettings FromGetStarted="FromGetStarted" />
+<CloudFileSettings FromGetStarted="FromGetStarted" />
 
 <section class="mt-4" data-testid="pp-upload">
     <h2 class="h5">@L["Upload_Heading"]</h2>
@@ -32,7 +32,7 @@
 
 
 @code {
-    /// <summary>Shown inside Get started: the OneDrive sign-in returns there.</summary>
+    /// <summary>Shown inside Get started.</summary>
     [Parameter] public bool FromGetStarted { get; set; }
     /// <summary>Raised after a file was imported.</summary>
     [Parameter] public EventCallback OnImported { get; set; }

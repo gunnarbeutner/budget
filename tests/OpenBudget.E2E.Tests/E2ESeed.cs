@@ -49,7 +49,6 @@ internal static class E2ESeed
         db.BankLoginAccounts.RemoveRange(db.BankLoginAccounts.IgnoreQueryFilters());
         db.BankLogins.RemoveRange(db.BankLogins.IgnoreQueryFilters());
         db.CloudFileLinks.RemoveRange(db.CloudFileLinks.IgnoreQueryFilters());
-        db.CloudConnections.RemoveRange(db.CloudConnections.IgnoreQueryFilters());
         db.ProjectShares.RemoveRange(db.ProjectShares.IgnoreQueryFilters());
         db.Set<Microsoft.AspNetCore.Identity.IdentityUserPasskey<string>>().RemoveRange(db.Set<Microsoft.AspNetCore.Identity.IdentityUserPasskey<string>>());
         db.Users.RemoveRange(db.Users.IgnoreQueryFilters());

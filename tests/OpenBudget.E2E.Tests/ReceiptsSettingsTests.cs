@@ -8,14 +8,14 @@ using OpenBudget.Tests.Receipts;
 namespace OpenBudget.E2E.Tests;
 
 /// <summary>
-/// The mailbox card on the connections page against the fake Microsoft: mail access starts as not granted, "Grant"
-/// signs in asking for Mail.Read, "Check mail now" reads a made-up invoice mail, and the project the mailbox pays from lists the
+/// The mailbox card on the connections page against the fake JMAP server: the owner's mailbox (set up by the operator,
+/// nothing to grant) is shown, "Check mail now" reads a made-up invoice mail, and the project the mailbox pays from lists the
 /// receipt until its booking arrives and opens it in the receipt panel.
 /// </summary>
 [TestFixture]
 public sealed class ReceiptsSettingsTests : EndToEndTestBase
 {
-    private FakeMicrosoftCloud Microsoft => Factory.Microsoft;
+    private FakeJmap Mail => Factory.Mail;
 
     [Test]
     public async Task The_mailbox_card_is_sorted_and_spaced_like_the_logins()
@@ -32,7 +32,7 @@ public sealed class ReceiptsSettingsTests : EndToEndTestBase
         await Expect(Page.GetByTestId("mailbox-card")).ToBeVisibleAsync();
         var titles = await Page.EvaluateAsync<string[]>(
             "() => [...document.querySelectorAll('.bank-login-list > .card')].map(c => c.querySelector('h5').textContent.trim())");
-        Assert.That(titles, Does.Contain("Mailbox (Microsoft 365)"));
+        Assert.That(titles, Does.Contain("Mailbox"));
         Assert.That(titles, Is.EqualTo(titles.Order(StringComparer.Ordinal).ToArray()));
         var smallestGap = await Page.EvaluateAsync<double>(
             "() => { const r = [...document.querySelectorAll('.bank-login-list > .card')].map(c => c.getBoundingClientRect()); return Math.min(...r.slice(1).map((b, i) => b.top - r[i].bottom)); }");
@@ -40,42 +40,19 @@ public sealed class ReceiptsSettingsTests : EndToEndTestBase
     }
 
     [Test]
-    public async Task Grant_mail_access_check_mail_and_list_the_receipt()
+    public async Task Check_mail_and_list_the_receipt()
     {
         await ReceiptsSeed.SeedAsync(Factory.Services.GetRequiredService<SystemDbContextFactory>(), ReceiptSources.Mail);
-        Microsoft.AccountName = "e2e@example.org";
-        Microsoft.AddMail(new("mail-99", "Deine Rechnung zu B-AAA-BBB-C99", DateTime.UtcNow.AddDays(-1),
+        Mail.AddMail(KestrelWebApplicationFactory.MailAccount, new("mail-99", "Deine Rechnung zu B-AAA-BBB-C99", DateTime.UtcNow.AddDays(-1),
             [("att-1", "Rechnung_PN10000000000099.pdf", SyntheticInvoice.Pdf(SyntheticInvoice.StandardLines(), invoice: "PN10000000000099", order: "B-AAA-BBB-C99"))]));
-        await Page.RouteAsync("**/connect/onedrive?return=receipts", async route =>
-        {
-            var response = await route.FetchAsync(new() { MaxRedirects = 0 });
-            var location = new Uri(response.Headers["location"]);
-            Assert.That(Uri.UnescapeDataString(location.Query), Does.Contain("Mail.Read"));
-            var (code, state, redirect) = Microsoft.Authorize(location);
-            await route.FulfillAsync(new()
-            {
-                Status = 302,
-                Headers = new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["Location"] = $"{redirect}?code={Uri.EscapeDataString(code)}&state={Uri.EscapeDataString(state)}",
-                },
-            });
-        });
 
         await GoToAsync("/connections");
-        await Expect(Page.GetByTestId("receipts-mail-status")).ToContainTextAsync("not granted");
-
-        await Page.GetByTestId("receipts-mail-grant").ClickAsync();
-        await Page.WaitForURLAsync(url => url.Contains("/connections?onedrive=connected", StringComparison.Ordinal));
-        await WaitForInteractiveAsync();
-        await Expect(Page.GetByTestId("receipts-notice")).ToContainTextAsync("Mail access granted");
-        await Expect(Page.GetByTestId("receipts-mail-status")).ToContainTextAsync("e2e@example.org");
+        await Expect(Page.GetByTestId("receipts-mail-status")).ToContainTextAsync(KestrelWebApplicationFactory.MailAccount);
+        await Expect(Page.GetByTestId("receipts-mail-grant")).ToHaveCountAsync(0);
 
         await Page.GetByTestId("receipts-mail-check").ClickAsync();
         await Expect(Page.GetByTestId("receipts-notice")).ToContainTextAsync("1 new receipts");
         await Expect(Page.GetByTestId("mailbox-summary")).ToContainTextAsync("receipts read");
-        await Page.GetByTestId("receipts-mail-stop").ClickAsync();
-        await Expect(Page.GetByTestId("receipts-mail-grant")).ToBeVisibleAsync();
 
         await GoToAsync(ReceiptsSeed.ReceiptsPath);
         // Other receipt tests may have added rows of their own: this test's row is found by its order number.

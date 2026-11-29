@@ -6,95 +6,113 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
-using OpenBudget.Connectors.OneDrive;
 using OpenBudget.Models;
 using OpenBudget.Services;
 
 namespace OpenBudget.Auth;
 
 /// <summary>
-/// Microsoft (Entra ID) sign-in and the MCP API's Entra access tokens (docs/microsoft-signin.md, docs/mcp-api.md).
-/// Both use OpenBudget's existing Entra registration (the one behind OneDrive and receipts mail: client id and secret
-/// from <see cref="OneDriveOptions.ClientIdVariable"/> / <see cref="OneDriveOptions.ClientSecretVariable"/>) in one
-/// configured tenant. A Microsoft account reaches OpenBudget only through an <see cref="ExternalLogin"/> link: it never
-/// creates or auto-links a user.
+/// Single sign-on through a generic OpenID Connect provider (in production Pocket ID) and the MCP API's access tokens
+/// from that provider (docs/oidc-signin.md, docs/mcp-api.md). A provider account reaches OpenBudget only through an
+/// <see cref="ExternalLogin"/> link identified by (issuer, sub): it never creates or auto-links a user.
 /// </summary>
-public static class MicrosoftSignIn
+public static class OidcSignIn
 {
-    public const string Scheme = "Microsoft";
-    public const string McpEntraScheme = "McpEntra";
-    /// <summary>The scheme the MCP API uses: picks the API-token or the Entra handler by the bearer's form.</summary>
+    public const string Scheme = "Oidc";
+    public const string McpJwtScheme = "McpOidc";
+    /// <summary>The scheme the MCP API uses: picks the API-token or the JWT handler by the bearer's form.</summary>
     public const string McpBearerScheme = "McpBearer";
 
-    public const string CallbackPath = "/signin-microsoft";
-    public const string LoginPath = "/Account/Microsoft/Login";
-    public const string LinkPath = "/Account/Microsoft/Link";
-    public const string CompletePath = "/Account/Microsoft/Complete";
+    public const string CallbackPath = "/signin-oidc";
+    public const string LoginPath = "/Account/Oidc/Login";
+    public const string LinkPath = "/Account/Oidc/Link";
+    public const string CompletePath = "/Account/Oidc/Complete";
+    /// <summary>The query flag carrying a sign-in or link outcome (not_linked, failed, linked, taken).</summary>
+    public const string OutcomeQuery = "sso";
 
-    public const string EnabledSetting = "Auth:Microsoft:Enabled";
-    public const string TenantSetting = "Auth:Microsoft:TenantId";
-    public const string LinksSection = "Auth:Microsoft:Links";
-    public const string McpEnabledSetting = "McpApi:Entra:Enabled";
-    public const string McpAudiencesSetting = "McpApi:Entra:Audiences";
+    public const string EnabledSetting = "Auth:Oidc:Enabled";
+    public const string AuthoritySetting = "Auth:Oidc:Authority";
+    public const string ClientIdSetting = "Auth:Oidc:ClientId";
+    public const string ClientSecretSetting = "Auth:Oidc:ClientSecret";
+    public const string DisplayNameSetting = "Auth:Oidc:DisplayName";
+    public const string LinksSection = "Auth:Oidc:Links";
+    public const string McpEnabledSetting = "McpApi:Oidc:Enabled";
+    public const string McpAudiencesSetting = "McpApi:Oidc:Audiences";
+    public const string McpRequiredScopeSetting = "McpApi:Oidc:RequiredScope";
     public const string McpAllowedClientSetting = "McpApi:AllowedClientId";
-    public const string McpScope = "mcp.access";
-
-    public const string AuthorityBase = "https://login.microsoftonline.com";
-    private const string ForbiddenItem = "OpenBudget.McpForbidden";
-
-    public static bool LoginEnabled(IConfiguration c) => c.GetValue<bool>(EnabledSetting);
+    public const string DefaultMcpScope = "mcp.access";
+    public const string DefaultDisplayName = "Pocket ID";
 
     /// <summary>Password and passkey sign-in (and their management); default on.</summary>
     public const string LocalLoginSetting = "Auth:LocalLogin:Enabled";
 
+    private const string ForbiddenItem = "OpenBudget.McpForbidden";
+
+    public static bool LoginEnabled(IConfiguration c) => c.GetValue<bool>(EnabledSetting);
     public static bool LocalLoginEnabled(IConfiguration c) => c.GetValue(LocalLoginSetting, true);
     public static bool McpEnabled(IConfiguration c) => c.GetValue<bool>(McpEnabledSetting);
 
-    /// <summary>The single tenant: <c>Auth:Microsoft:TenantId</c>, else the OneDrive tenant when that is a tenant id.</summary>
-    public static string? TenantId(IConfiguration c)
+    /// <summary>The issuer URL without a trailing slash (e.g. https://id.beutner.name), or null when unset/invalid.</summary>
+    public static string? Authority(IConfiguration c)
     {
-        var raw = c[TenantSetting] is { Length: > 0 } t ? t : c[OneDriveOptions.TenantVariable];
-        return Guid.TryParse(raw?.Trim(), out var g) ? g.ToString("D") : null;
+        var raw = c[AuthoritySetting]?.Trim();
+        if (string.IsNullOrEmpty(raw) || !Uri.TryCreate(raw, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
+            return null;
+        return NormalizeIssuer(raw);
     }
 
-    public static string? ClientId(IConfiguration c) => c[OneDriveOptions.ClientIdVariable]?.Trim() is { Length: > 0 } id ? id : null;
-    private static string? ClientSecret(IConfiguration c) => c[OneDriveOptions.ClientSecretVariable]?.Trim() is { Length: > 0 } s ? s : null;
+    public static string NormalizeIssuer(string issuer) => issuer.Trim().TrimEnd('/');
+
+    public static string? ClientId(IConfiguration c) => c[ClientIdSetting]?.Trim() is { Length: > 0 } id ? id : null;
+    private static string? ClientSecret(IConfiguration c) => c[ClientSecretSetting]?.Trim() is { Length: > 0 } s ? s : null;
+    public static string DisplayName(IConfiguration c) => c[DisplayNameSetting]?.Trim() is { Length: > 0 } n ? n : DefaultDisplayName;
 
     public static string[] McpAudiences(IConfiguration c)
     {
-        var configured = (c[McpAudiencesSetting] ?? "").Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (configured.Length > 0) return configured;
-        return ClientId(c) is { } id ? [id, "api://" + id] : [];
+        // Required, no fallback to the sign-in client id (its id tokens carry that audience).
+        return (c[McpAudiencesSetting] ?? "").Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     public static string? McpAllowedClient(IConfiguration c) => c[McpAllowedClientSetting]?.Trim() is { Length: > 0 } id ? id : null;
 
-    /// <summary>Refuses to start with Microsoft sign-in or the MCP Entra tokens turned on but not configured.</summary>
+    /// <summary>The scope an MCP token must carry; null (set to empty) skips the check.</summary>
+    public static string? McpRequiredScope(IConfiguration c)
+    {
+        var raw = c[McpRequiredScopeSetting];
+        if (raw == null) return DefaultMcpScope;
+        return raw.Trim() is { Length: > 0 } s ? s : null;
+    }
+
+    /// <summary>Refuses to start with OIDC sign-in or MCP OIDC tokens turned on but not configured.</summary>
     public static void ValidateConfiguration(IConfiguration c)
     {
         var problems = new List<string>();
         if (LoginEnabled(c) || McpEnabled(c))
         {
-            if (TenantId(c) == null) problems.Add($"{TenantSetting} (a tenant id GUID) is required");
-            if (ClientId(c) == null) problems.Add($"{OneDriveOptions.ClientIdVariable} is required");
+            if (Authority(c) == null) problems.Add($"{AuthoritySetting} (the issuer URL) is required");
+            else if (Authority(c)!.Length > ExternalLogin.MaxKeyLength) problems.Add($"{AuthoritySetting} must be at most {ExternalLogin.MaxKeyLength} characters");
         }
-        if (LoginEnabled(c) && ClientSecret(c) == null) problems.Add($"{OneDriveOptions.ClientSecretVariable} is required for Microsoft sign-in");
+        if (LoginEnabled(c))
+        {
+            if (ClientId(c) == null) problems.Add($"{ClientIdSetting} is required for OIDC sign-in");
+            if (ClientSecret(c) == null) problems.Add($"{ClientSecretSetting} is required for OIDC sign-in");
+        }
         if (McpEnabled(c))
         {
-            if (McpAllowedClient(c) == null) problems.Add($"{McpAllowedClientSetting} is required for MCP Entra tokens");
-            if (McpAudiences(c).Length == 0) problems.Add($"{McpAudiencesSetting} is required for MCP Entra tokens");
+            if (McpAllowedClient(c) == null) problems.Add($"{McpAllowedClientSetting} is required for MCP OIDC tokens");
+            if (McpAudiences(c).Length == 0) problems.Add($"{McpAudiencesSetting} is required for MCP OIDC tokens");
         }
         if (!LocalLoginEnabled(c) && !LoginEnabled(c))
             problems.Add($"{LocalLoginSetting}=false requires {EnabledSetting}=true (otherwise nobody could sign in)");
         foreach (var link in c.GetSection(LinksSection).GetChildren())
-            if (!Guid.TryParse(link.Key, out _) || string.IsNullOrWhiteSpace(link.Value))
-                problems.Add($"{LinksSection}: '{link.Key}' must be an object id GUID mapped to a user name");
+            if (string.IsNullOrWhiteSpace(link.Key) || link.Key.Trim().Length > ExternalLogin.MaxKeyLength || string.IsNullOrWhiteSpace(link.Value))
+                problems.Add($"{LinksSection}: '{link.Key}' must be a subject (sub) mapped to a user name");
         if (problems.Count > 0)
-            throw new InvalidOperationException("Microsoft sign-in configuration: " + string.Join("; ", problems) + ".");
+            throw new InvalidOperationException("OIDC sign-in configuration: " + string.Join("; ", problems) + ".");
     }
 
-    /// <summary>Registers the OpenID Connect sign-in, the MCP Entra bearer scheme and the MCP scheme selector.</summary>
-    public static AuthenticationBuilder AddMicrosoftSignIn(this AuthenticationBuilder auth)
+    /// <summary>Registers the OpenID Connect sign-in, the MCP JWT bearer scheme and the MCP scheme selector.</summary>
+    public static AuthenticationBuilder AddOidcSignIn(this AuthenticationBuilder auth)
     {
         auth.AddOpenIdConnect(Scheme, o =>
         {
@@ -112,21 +130,21 @@ public static class MicrosoftSignIn
             o.GetClaimsFromUserInfoEndpoint = false;
             o.Events.OnRemoteFailure = ctx =>
             {
-                ctx.Response.Redirect("/Account/Login?microsoft=failed");
+                ctx.Response.Redirect($"/Account/Login?{OutcomeQuery}=failed");
                 ctx.HandleResponse();
                 return Task.CompletedTask;
             };
         });
         auth.Services.AddOptions<OpenIdConnectOptions>(Scheme).Configure<IConfiguration>((o, c) =>
         {
-            var tenant = TenantId(c) ?? "invalid-tenant";
-            o.Authority = $"{AuthorityBase}/{tenant}/v2.0";
+            var issuer = Authority(c) ?? "https://invalid.invalid";
+            o.Authority = issuer;
             o.ClientId = ClientId(c) ?? "not-configured";
             o.ClientSecret = ClientSecret(c);
-            o.TokenValidationParameters.ValidIssuer = $"{AuthorityBase}/{tenant}/v2.0";
+            o.TokenValidationParameters.ValidIssuers = [issuer, issuer + "/"];
         });
 
-        auth.AddJwtBearer(McpEntraScheme, o =>
+        auth.AddJwtBearer(McpJwtScheme, o =>
         {
             o.MapInboundClaims = false;
             o.IncludeErrorDetails = false;
@@ -143,7 +161,7 @@ public static class MicrosoftSignIn
                 OnAuthenticationFailed = ctx =>
                 {
                     ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBudget.McpAuth")
-                        .LogInformation("MCP Entra token rejected ({Kind})", ctx.Exception.GetType().Name);
+                        .LogInformation("MCP OIDC token rejected ({Kind})", ctx.Exception.GetType().Name);
                     return Task.CompletedTask;
                 },
                 OnChallenge = async ctx =>
@@ -153,11 +171,11 @@ public static class MicrosoftSignIn
                 },
             };
         });
-        auth.Services.AddOptions<JwtBearerOptions>(McpEntraScheme).Configure<IConfiguration>((o, c) =>
+        auth.Services.AddOptions<JwtBearerOptions>(McpJwtScheme).Configure<IConfiguration>((o, c) =>
         {
-            var tenant = TenantId(c) ?? "invalid-tenant";
-            o.Authority = $"{AuthorityBase}/{tenant}/v2.0";
-            o.TokenValidationParameters.ValidIssuers = [$"{AuthorityBase}/{tenant}/v2.0", $"https://sts.windows.net/{tenant}/"];
+            var issuer = Authority(c) ?? "https://invalid.invalid";
+            o.Authority = issuer;
+            o.TokenValidationParameters.ValidIssuers = [issuer, issuer + "/"];
             o.TokenValidationParameters.ValidAudiences = McpAudiences(c);
             o.TokenValidationParameters.ClockSkew = TimeSpan.FromMinutes(2);
         });
@@ -167,13 +185,13 @@ public static class MicrosoftSignIn
             var header = ctx.Request.Headers.Authorization.ToString();
             var isApiToken = header.StartsWith("Bearer " + Services.ApiTokenService.TokenPrefix, StringComparison.OrdinalIgnoreCase);
             return !isApiToken && McpEnabled(ctx.RequestServices.GetRequiredService<IConfiguration>())
-                ? McpEntraScheme
+                ? McpJwtScheme
                 : ApiTokenAuthenticationHandler.SchemeName;
         });
         return auth;
     }
 
-    /// <summary>A validated Entra access token: right tenant, mcp.access scope, the MCP gateway as client, a linked user.</summary>
+    /// <summary>A validated access token: required scope, the MCP gateway as client, a linked user.</summary>
     private static async Task ValidateMcpTokenAsync(Microsoft.AspNetCore.Authentication.JwtBearer.TokenValidatedContext ctx)
     {
         var config = ctx.HttpContext.RequestServices.GetRequiredService<IConfiguration>();
@@ -183,38 +201,43 @@ public static class MicrosoftSignIn
 
         void Forbid(string code, string message)
         {
-            log.LogInformation("MCP Entra token refused: {Code}", code);
+            log.LogInformation("MCP OIDC token refused: {Code}", code);
             ctx.HttpContext.Items[ForbiddenItem] = (code, message);
             ctx.Fail(code);
         }
 
-        if (!string.Equals(Claim("tid"), TenantId(config), StringComparison.OrdinalIgnoreCase))
+        // An id token (it carries a nonce) is never an access token, whatever its audience.
+        if (Claim("nonce") != null)
         {
-            ctx.Fail("tenant");
+            ctx.Fail("id_token");
             return;
         }
-        var scopes = (Claim("scp") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (!scopes.Contains(McpScope, StringComparer.Ordinal))
+        if (McpRequiredScope(config) is { } required)
         {
-            Forbid("insufficient_scope", $"The token lacks the '{McpScope}' scope.");
-            return;
+            var scopes = principal.FindAll("scope").Concat(principal.FindAll("scp"))
+                .SelectMany(s => s.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            if (!scopes.Contains(required, StringComparer.Ordinal))
+            {
+                Forbid("insufficient_scope", $"The token lacks the '{required}' scope.");
+                return;
+            }
         }
-        var client = Claim("azp") ?? Claim("appid");
-        if (!string.Equals(client, McpAllowedClient(config), StringComparison.OrdinalIgnoreCase))
+        var client = Claim("azp") ?? Claim("client_id");
+        if (!string.Equals(client, McpAllowedClient(config), StringComparison.Ordinal))
         {
             Forbid("client_not_allowed", "The token was not issued to the allowed client.");
             return;
         }
         var userId = await FindLinkedUserAsync(ctx.HttpContext.RequestServices.GetRequiredService<SystemDbContextFactory>(),
-            Claim("tid"), Claim("oid"), ctx.HttpContext.RequestAborted);
+            Claim("iss"), Claim("sub"), ctx.HttpContext.RequestAborted);
         if (userId == null)
         {
-            Forbid("user_not_linked", "This Microsoft account is not linked to an OpenBudget user.");
+            Forbid("user_not_linked", "This account is not linked to an OpenBudget user.");
             return;
         }
-        log.LogInformation("MCP request authenticated via Entra access token");
+        log.LogInformation("MCP request authenticated via OIDC access token");
         ctx.Principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, userId), new Claim(ApiTokenAuthenticationHandler.MethodClaim, "entra")], McpEntraScheme));
+            [new Claim(ClaimTypes.NameIdentifier, userId), new Claim(ApiTokenAuthenticationHandler.MethodClaim, "oidc")], McpJwtScheme));
     }
 
     private static async Task WriteMcpChallengeAsync(HttpContext http)
@@ -231,15 +254,14 @@ public static class MicrosoftSignIn
             JsonSerializerOptions.Web, http.RequestAborted);
     }
 
-    /// <summary>The user a Microsoft account (tenant id, object id) is linked to, if that user still exists and isn't locked out.</summary>
-    public static async Task<string?> FindLinkedUserAsync(SystemDbContextFactory system, string? tenantId, string? objectId, CancellationToken ct)
+    /// <summary>The user a provider account (issuer, sub) is linked to, if that user still exists and isn't locked out.</summary>
+    public static async Task<string?> FindLinkedUserAsync(SystemDbContextFactory system, string? issuer, string? subject, CancellationToken ct)
     {
-        if (!Guid.TryParse(tenantId, out var tid) || !Guid.TryParse(objectId, out var oid)) return null;
-        var t = tid.ToString("D");
-        var o = oid.ToString("D");
+        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrEmpty(subject)) return null;
+        var iss = NormalizeIssuer(issuer);
         await using var db = await system.CreateDbContextAsync(ct);
         var user = await db.ExternalLogins.AsNoTracking()
-            .Where(l => l.Provider == ExternalLogin.MicrosoftProvider && l.TenantId == t && l.ObjectId == o)
+            .Where(l => l.Provider == ExternalLogin.OidcProvider && l.TenantId == iss && l.ObjectId == subject)
             .Join(db.Users, l => l.OwnerUserId, u => u.Id, (l, u) => new { u.Id, u.LockoutEnd })
             .FirstOrDefaultAsync(ct);
         if (user == null || (user.LockoutEnd is { } end && end > DateTimeOffset.UtcNow)) return null;
@@ -247,48 +269,48 @@ public static class MicrosoftSignIn
     }
 
     /// <summary>
-    /// Applies <c>Auth:Microsoft:Links</c> (object id → user name, in the configured tenant): adds the missing links,
-    /// leaves existing ones, never moves a link from one user to another. Idempotent; runs at startup.
+    /// Applies <c>Auth:Oidc:Links</c> (sub → user name, at the configured issuer): adds the missing links, leaves existing
+    /// ones, never moves a link from one user to another. Idempotent; runs at startup.
     /// </summary>
     public static async Task SeedLinksAsync(IServiceProvider services, CancellationToken ct = default)
     {
         var config = services.GetRequiredService<IConfiguration>();
         var links = config.GetSection(LinksSection).GetChildren().ToList();
         if (links.Count == 0) return;
-        var log = services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBudget.MicrosoftSignIn");
-        if (TenantId(config) is not { } tenant)
+        var log = services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBudget.OidcSignIn");
+        if (Authority(config) is not { } issuer)
         {
-            log.LogWarning("{Section} is set but no tenant id is configured; links not applied", LinksSection);
+            log.LogWarning("{Section} is set but no {Authority} is configured; links not applied", LinksSection, AuthoritySetting);
             return;
         }
         await using var db = await services.GetRequiredService<SystemDbContextFactory>().CreateDbContextAsync(ct);
         foreach (var link in links)
         {
-            if (!Guid.TryParse(link.Key, out var oidGuid) || string.IsNullOrWhiteSpace(link.Value)) continue;
-            var oid = oidGuid.ToString("D");
+            var sub = link.Key.Trim();
+            if (sub.Length == 0 || string.IsNullOrWhiteSpace(link.Value)) continue;
             var normalized = link.Value.Trim().ToUpperInvariant();
             var userId = await db.Users.Where(u => u.NormalizedUserName == normalized).Select(u => u.Id).FirstOrDefaultAsync(ct);
             if (userId == null)
             {
-                log.LogWarning("Microsoft link for object id {ObjectId}: user '{User}' does not exist", oid, link.Value.Trim());
+                log.LogWarning("OIDC link for subject {Subject}: user '{User}' does not exist", sub, link.Value.Trim());
                 continue;
             }
             var existing = await db.ExternalLogins.FirstOrDefaultAsync(
-                l => l.Provider == ExternalLogin.MicrosoftProvider && l.TenantId == tenant && l.ObjectId == oid, ct);
+                l => l.Provider == ExternalLogin.OidcProvider && l.TenantId == issuer && l.ObjectId == sub, ct);
             if (existing != null)
             {
                 if (existing.OwnerUserId != userId)
-                    log.LogWarning("Microsoft link for object id {ObjectId} belongs to another user; left unchanged", oid);
+                    log.LogWarning("OIDC link for subject {Subject} belongs to another user; left unchanged", sub);
                 continue;
             }
-            db.ExternalLogins.Add(new ExternalLogin { OwnerUserId = userId, TenantId = tenant, ObjectId = oid, DisplayName = "(configured)" });
-            log.LogInformation("Microsoft link for object id {ObjectId} added from configuration", oid);
+            db.ExternalLogins.Add(new ExternalLogin { OwnerUserId = userId, TenantId = issuer, ObjectId = sub, DisplayName = "(configured)" });
+            log.LogInformation("OIDC link for subject {Subject} added from configuration", sub);
         }
         await db.SaveChangesAsync(ct);
     }
 
     /// <summary>The sign-in and link endpoints (the account page unlinks).</summary>
-    public static void MapMicrosoftSignInEndpoints(this IEndpointRouteBuilder app)
+    public static void MapOidcSignInEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet(LoginPath, (HttpContext http, IConfiguration config, string? returnUrl) =>
         {
@@ -314,12 +336,15 @@ public static class MicrosoftSignIn
             if (!LoginEnabled(config)) return Results.NotFound();
             var external = await http.AuthenticateAsync(IdentityConstants.ExternalScheme);
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
-            if (!external.Succeeded || external.Principal is not { } p) return Results.Redirect("/Account/Login?microsoft=failed");
-            var tid = p.FindFirstValue("tid");
-            var oid = p.FindFirstValue("oid");
-            var tenant = TenantId(config);
-            if (!Guid.TryParse(tid, out var tidGuid) || !Guid.TryParse(oid, out var oidGuid) || tidGuid.ToString("D") != tenant)
-                return Results.Redirect("/Account/Login?microsoft=failed");
+            var failed = $"/Account/Login?{OutcomeQuery}=failed";
+            if (!external.Succeeded || external.Principal is not { } p) return Results.Redirect(failed);
+            var issuer = Authority(config);
+            // The handler validated the id token's issuer; it is kept as the claims' Issuer (the "iss" claim itself is removed).
+            var subClaim = p.FindFirst("sub");
+            var sub = subClaim?.Value;
+            var iss = subClaim?.Issuer;
+            if (issuer == null || iss == null || NormalizeIssuer(iss) != issuer || string.IsNullOrEmpty(sub) || sub.Length > ExternalLogin.MaxKeyLength)
+                return Results.Redirect(failed);
             var mode = external.Properties?.Items.TryGetValue("mode", out var m) == true ? m : "login";
 
             if (mode == "link")
@@ -328,27 +353,26 @@ public static class MicrosoftSignIn
                 var userId = current.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
                 if (userId == null || Item(external.Properties, "user") != userId)
                     return Results.Redirect("/Account/Login");
-                var oidText = oidGuid.ToString("D");
                 await using var db = await system.CreateDbContextAsync(ct);
                 var existing = await db.ExternalLogins.FirstOrDefaultAsync(
-                    l => l.Provider == ExternalLogin.MicrosoftProvider && l.TenantId == tenant && l.ObjectId == oidText, ct);
+                    l => l.Provider == ExternalLogin.OidcProvider && l.TenantId == issuer && l.ObjectId == sub, ct);
                 if (existing != null)
-                    return Results.Redirect(existing.OwnerUserId == userId ? "/Account?microsoft=linked" : "/Account?microsoft=taken");
+                    return Results.Redirect(existing.OwnerUserId == userId ? $"/Account?{OutcomeQuery}=linked" : $"/Account?{OutcomeQuery}=taken");
                 db.ExternalLogins.Add(new ExternalLogin
                 {
                     OwnerUserId = userId,
-                    TenantId = tenant!,
-                    ObjectId = oidText,
-                    DisplayName = p.FindFirstValue("preferred_username") ?? p.FindFirstValue("name"),
+                    TenantId = issuer,
+                    ObjectId = sub,
+                    DisplayName = p.FindFirstValue("preferred_username") ?? p.FindFirstValue("email") ?? p.FindFirstValue("name"),
                 });
                 await db.SaveChangesAsync(ct);
-                return Results.Redirect("/Account?microsoft=linked");
+                return Results.Redirect($"/Account?{OutcomeQuery}=linked");
             }
 
-            var linked = await FindLinkedUserAsync(system, tid, oid, ct);
-            if (linked == null) return Results.Redirect("/Account/Login?microsoft=not_linked");
+            var linked = await FindLinkedUserAsync(system, issuer, sub, ct);
+            if (linked == null) return Results.Redirect($"/Account/Login?{OutcomeQuery}=not_linked");
             var user = await signIn.UserManager.FindByIdAsync(linked);
-            if (user == null) return Results.Redirect("/Account/Login?microsoft=not_linked");
+            if (user == null) return Results.Redirect($"/Account/Login?{OutcomeQuery}=not_linked");
             await signIn.SignInAsync(user, isPersistent: true, authenticationMethod: Scheme);
             var back = Item(external.Properties, "returnUrl");
             return Results.Redirect(IsLocal(back) ? back! : "/");

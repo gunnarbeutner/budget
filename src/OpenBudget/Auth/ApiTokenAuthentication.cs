@@ -21,7 +21,7 @@ public sealed class ApiTokenAuthenticationHandler : AuthenticationHandler<Authen
     /// <summary>Claim carrying the id of the token a request used.</summary>
     public const string TokenIdClaim = "openbudget:api_token_id";
 
-    /// <summary>How an MCP request authenticated: "api_token" or "entra".</summary>
+    /// <summary>How an MCP request authenticated: "api_token" or "oidc".</summary>
     public const string MethodClaim = "openbudget:auth_method";
 
     // LastUsedAt is written at most this often per token, so a busy client doesn't write on every request.

@@ -77,36 +77,36 @@
 
 }
 
-@if (Model.MicrosoftEnabled)
+@if (Model.SsoEnabled)
 {
-    <div class="card mb-4" data-testid="microsoft-links">
+    <div class="card mb-4" data-testid="sso-links">
         <div class="card-body">
-            <h2 class="h6">@L["MicrosoftLinks_Heading"]</h2>
-            <p class="small text-body-secondary">@L["MicrosoftLinks_Intro"]</p>
-            @if (Model.MicrosoftLinks.Count == 0)
+            <h2 class="h6">@L["SsoLinks_Heading", Model.SsoDisplayName]</h2>
+            <p class="small text-body-secondary">@L["SsoLinks_Intro", Model.SsoDisplayName]</p>
+            @if (Model.SsoLinks.Count == 0)
             {
-                <p class="text-body-secondary">@L["MicrosoftLinks_None"]</p>
+                <p class="text-body-secondary">@L["SsoLinks_None", Model.SsoDisplayName]</p>
             }
             else
             {
                 <ul class="list-group mb-3">
-                    @foreach (var link in Model.MicrosoftLinks)
+                    @foreach (var link in Model.SsoLinks)
                     {
-                        <li class="list-group-item d-flex justify-content-between align-items-center" data-testid="microsoft-link-row">
+                        <li class="list-group-item d-flex justify-content-between align-items-center" data-testid="sso-link-row">
                             <span>
-                                <i class="bi bi-microsoft" aria-hidden="true"></i> @(link.DisplayName ?? link.ObjectId)
+                                <i class="bi bi-person-badge" aria-hidden="true"></i> @(link.DisplayName ?? link.ObjectId)
                                 <span class="text-body-secondary small">· @link.CreatedAt.ToString("yyyy-MM-dd")</span>
                             </span>
-                            <form method="post" asp-page-handler="UnlinkMicrosoft" class="m-0">
+                            <form method="post" asp-page-handler="UnlinkSso" class="m-0">
                                 <input type="hidden" name="linkId" value="@link.Id" />
-                                <button type="submit" class="btn btn-sm btn-outline-danger" data-testid="microsoft-unlink">@L["MicrosoftLinks_Unlink"]</button>
+                                <button type="submit" class="btn btn-sm btn-outline-danger" data-testid="sso-unlink">@L["SsoLinks_Unlink", Model.SsoDisplayName]</button>
                             </form>
                         </li>
                     }
                 </ul>
             }
-            <a href="@OpenBudget.Auth.MicrosoftSignIn.LinkPath" class="btn btn-primary" data-testid="microsoft-link">
-                <i class="bi bi-microsoft" aria-hidden="true"></i> @L["MicrosoftLinks_Link"]
+            <a href="@OpenBudget.Auth.OidcSignIn.LinkPath" class="btn btn-primary" data-testid="sso-link">
+                <i class="bi bi-person-badge" aria-hidden="true"></i> @L["SsoLinks_Link", Model.SsoDisplayName]
             </a>
         </div>
     </div>

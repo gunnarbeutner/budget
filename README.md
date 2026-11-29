@@ -57,18 +57,19 @@ dotnet run --project src/OpenBudget
 | `OPENBUDGET_FINTS_PRODUCT_ID` | FinTS product ID registered with the [Deutsche Kreditwirtschaft](https://www.fints.org/de/hersteller/produktregistrierung). Required for FinTS banks. |
 | `OPENBUDGET_RP_ID` | Pins the passkey relying-party id (default: the request host). Changing it invalidates registered passkeys. |
 | `Browser__Remote__LauncherUrl`, `__StreamUrl`, `__Token` | The browser sidecar web logins run on (see [docs/browser-sidecar.md](docs/browser-sidecar.md)); without them web logins fail and everything else works. |
-| `OPENBUDGET_ONEDRIVE_CLIENT_ID`, `_SECRET`, `_TENANT` | Entra ID app registration for reading PortfolioPerformance files from OneDrive and receipts from Microsoft 365 mail; the features are hidden without them. Delegated Microsoft Graph permissions: `Files.Read.All`, `offline_access`, `openid`, `profile`, and `Mail.Read` for receipts. |
+| `Seafile__BaseUrl`, `Seafile__Token`, `Seafile__Accounts__<user>` | Seafile server and service-account token for reading PortfolioPerformance files, and each user's Seafile account; hidden without them. See [docs/seafile-and-mail.md](docs/seafile-and-mail.md). |
+| `Mail__Jmap__Url`, `__Username`, `__Password`, `Mail__Accounts__<user>` | JMAP mail server (Stalwart) and service account for reading receipt mails, and each user's mailbox; hidden without them. See [docs/seafile-and-mail.md](docs/seafile-and-mail.md). |
 | `OPENBUDGET_OPENAI_API_KEY` | Turns on AI suggestions (see below); without it the AI settings are hidden. Not stored in the data volume. |
 | `OPENBUDGET_OPENAI_MODEL` | Model for AI suggestions (default `gpt-6.1-terra`). |
 | `OPENBUDGET_OPENAI_BASE_URL` | Another OpenAI-compatible endpoint (default `https://api.openai.com/v1`); `https://eu.api.openai.com/v1` processes requests in Europe (the project needs EU data residency or an eligible retention setting). |
 | `OPENBUDGET_OPENAI_CATEGORY_ROUTE` | `responses` (default) or `decisions`: choose booking categories with the Decisions API (faster, cheaper, probabilities instead of a rationale, no AI rule proposals). |
 | `OPENBUDGET_OPENAI_DECISIONS_MODEL` | Model for the Decisions route (default `gpt-6-luna`). |
 
-### Sign in with Microsoft
+### Single sign-on (OpenID Connect)
 
-`Auth__Microsoft__Enabled=true` adds "Sign in with Microsoft" for accounts linked to an OpenBudget user (no sign-up,
-no matching by e-mail), using the OneDrive/receipts Entra registration. See
-[docs/microsoft-signin.md](docs/microsoft-signin.md).
+`Auth__Oidc__Enabled=true` with `Auth__Oidc__Authority`, `Auth__Oidc__ClientId` and `Auth__Oidc__ClientSecret` adds
+"Sign in with Pocket ID" (or any OpenID Connect provider) for accounts linked to an OpenBudget user (no sign-up, no
+matching by e-mail). See [docs/oidc-signin.md](docs/oidc-signin.md).
 
 ### MCP API
 
@@ -131,10 +132,10 @@ browser through its stream; you sign in there yourself. See [docs/browser-sideca
   with SQLCipher and imports accounts, categories, bookings and the stored statements in the background. The password
   is not stored; the upload and the decrypted copy are deleted afterwards. Then switch the accounts to their bank
   connections (or keep them as manual accounts) and **finish the MoneyMoney import**.
-- **PortfolioPerformance** — link the `.portfolio` file on OneDrive (read on the server, kept current) or upload it
+- **PortfolioPerformance** — link the `.portfolio` file on Seafile (read on the server with OpenBudget's service account, kept current) or upload it
   on the Portfolio Performance page.
-- **Receipts** — on the Receipts page, grant mail access (a Microsoft sign-in asking for `Mail.Read`; add that
-  delegated permission to the app registration's API permissions first). OpenBudget then reads REWE online-order
+- **Receipts** — the operator shares each user's Inbox read-only with OpenBudget's mail account and maps it
+  (`Mail__Accounts__<user>`; users do nothing). OpenBudget then reads REWE online-order
   invoices (subject "Deine Rechnung zu B-…", PDF attachment) about every hour, matches each with its direct debit
   (same amount, payee REWE, up to ten days after delivery), and in-store eBons ("Dein REWE eBon vom …", matched with
   the card or PAYBACK PAY payment up to five days later; cash-only receipts are kept but not matched), and splits the booking by category: food stays in the

@@ -23,7 +23,8 @@
     <!-- the migrated template database the app hosts start from -->
     <Compile Include="../OpenBudget.Tests/MigratedDatabase.cs" Link="MigratedDatabase.cs" />
     <Compile Include="../OpenBudget.Tests/MoneyMoneyZipFixture.cs" Link="MoneyMoneyZipFixture.cs" />
-    <Compile Include="../OpenBudget.Tests/Connectors/FakeMicrosoftCloud.cs" Link="FakeMicrosoftCloud.cs" />
+    <Compile Include="../OpenBudget.Tests/Connectors/FakeSeafile.cs" Link="FakeSeafile.cs" />
+    <Compile Include="../OpenBudget.Tests/Connectors/FakeJmap.cs" Link="FakeJmap.cs" />
     <Compile Include="../OpenBudget.Tests/Connectors/FakeIng.cs" Link="FakeIng.cs" />
     <Compile Include="../OpenBudget.Tests/Connectors/IngPlanPages.cs" Link="IngPlanPages.cs" />
     <Compile Include="../OpenBudget.Tests/Receipts/SyntheticInvoice.cs" Link="SyntheticInvoice.cs" />

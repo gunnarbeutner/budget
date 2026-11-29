@@ -74,7 +74,7 @@ public sealed class GetStartedTests : EndToEndTestBase
         await Expect(Page.GetByTestId("add-login-open")).ToBeVisibleAsync();
         await next.ClickAsync();
         await Expect(Page.GetByTestId("pp-upload")).ToBeVisibleAsync();
-        await Expect(Page.GetByTestId("onedrive-connect")).ToHaveAttributeAsync("href", "/connect/onedrive?return=get-started");
+        await Expect(Page.GetByTestId("cloudfiles-section")).ToBeVisibleAsync();
         await next.ClickAsync();
         await Expect(Page.GetByTestId("step-cashflow-accounts")).ToBeVisibleAsync();
         await Expect(Page.GetByTestId("accounts-card")).ToBeVisibleAsync();

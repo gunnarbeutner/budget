@@ -121,7 +121,10 @@
   <data name="NotConfigured" xml:space="preserve">
     <value>Nicht eingerichtet</value>
   </data>
-  <data name="Label_Microsoft365" xml:space="preserve">
-    <value>Microsoft 365 (Entra-App)</value>
+  <data name="Label_Seafile" xml:space="preserve">
+    <value>Seafile (Portfolio-Performance-Dateien)</value>
+  </data>
+  <data name="Label_Mail" xml:space="preserve">
+    <value>Mailserver (Kassenbons)</value>
   </data>
 </root>

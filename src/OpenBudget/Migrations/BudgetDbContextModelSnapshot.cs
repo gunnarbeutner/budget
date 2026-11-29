@@ -16,7 +16,7 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261127080238_ExternalLogins";
+    public override string LastMigrationId => "20261129002432_SeafileAndJmap";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1026,57 +1026,10 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("category_type_assignments");
             });
 
-        modelBuilder.Entity("OpenBudget.Models.CloudConnection", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("AccountName")
-                    .HasMaxLength(300)
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTime>("ConnectedAt")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("EncryptedRefreshToken")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("LastError")
-                    .HasMaxLength(1000)
-                    .HasColumnType("TEXT");
-
-                b.Property<bool>("MailAccess")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("NeedsReconnect")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("OwnerUserId")
-                    .IsRequired()
-                    .HasMaxLength(450)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Provider")
-                    .IsRequired()
-                    .HasMaxLength(50)
-                    .HasColumnType("TEXT");
-
-                b.HasKey("Id");
-
-                b.HasIndex("OwnerUserId", "Provider")
-                    .IsUnique();
-
-                b.ToTable("cloud_connections");
-            });
-
         modelBuilder.Entity("OpenBudget.Models.CloudFileLink", b =>
             {
                 b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("ConnectionId")
                     .HasColumnType("INTEGER");
 
                 b.Property<DateTime>("CreatedAt")
@@ -1085,16 +1038,6 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("DisplayPath")
                     .IsRequired()
                     .HasMaxLength(1000)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("DriveId")
-                    .IsRequired()
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("ItemId")
-                    .IsRequired()
-                    .HasMaxLength(200)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("LastCTag")
@@ -1120,14 +1063,22 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(450)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("Path")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime?>("RemoteModifiedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("RepoId")
+                    .IsRequired()
+                    .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
 
-                b.HasIndex("OwnerUserId");
-
-                b.HasIndex("ConnectionId", "DriveId", "ItemId")
+                b.HasIndex("OwnerUserId", "RepoId", "Path")
                     .IsUnique();
 
                 b.ToTable("cloud_file_links");
@@ -2711,13 +2662,11 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("OpenBudget.Models.CloudFileLink", b =>
             {
-                b.HasOne("OpenBudget.Models.CloudConnection", "Connection")
-                    .WithMany("Files")
-                    .HasForeignKey("ConnectionId")
+                b.HasOne("OpenBudget.Models.AppUser", null)
+                    .WithMany()
+                    .HasForeignKey("OwnerUserId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
-
-                b.Navigation("Connection");
             });
 
         modelBuilder.Entity("OpenBudget.Models.ExternalLogin", b =>
@@ -2963,11 +2912,6 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Categories");
 
                 b.Navigation("SubGroups");
-            });
-
-        modelBuilder.Entity("OpenBudget.Models.CloudConnection", b =>
-            {
-                b.Navigation("Files");
             });
 
         modelBuilder.Entity("OpenBudget.Models.Project", b =>

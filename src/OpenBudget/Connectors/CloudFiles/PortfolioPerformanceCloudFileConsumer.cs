@@ -1,6 +1,6 @@
 using OpenBudget.Services;
 
-namespace OpenBudget.Connectors.OneDrive;
+namespace OpenBudget.Connectors.CloudFiles;
 
 /// <summary>Where linked files are staged before import (the upload staging directory).</summary>
 public sealed record CloudFileStaging(string Directory);

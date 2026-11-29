@@ -4,15 +4,20 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace OpenBudget.Models;
 
 /// <summary>
-/// A Microsoft (Entra ID) account linked to an OpenBudget user: the account's tenant id and object id. Signing in with
-/// Microsoft and the MCP API's Entra access tokens find the user only through such a link; there is no matching by
-/// e-mail and no account is ever created from a Microsoft sign-in. Linked by the user (Account page) or seeded by the
-/// operator (<c>Auth:Microsoft:Links</c>).
+/// An OpenID Connect provider account (e.g. Pocket ID) linked to an OpenBudget user, identified by (issuer, sub). Single
+/// sign-on and the MCP API's OIDC access tokens find the user only through such a link; there is no matching by e-mail
+/// and no account is ever created from a sign-in. Linked by the user (Account page) or seeded by the operator
+/// (<c>Auth:Oidc:Links</c>). The columns keep their original names: <see cref="TenantId"/> holds the issuer and
+/// <see cref="ObjectId"/> the subject.
 /// </summary>
 [Table("external_logins")]
 public class ExternalLogin
 {
-    public const string MicrosoftProvider = "microsoft";
+    /// <summary>The only provider that grants access (rows of the former provider were removed by a migration).</summary>
+    public const string OidcProvider = "oidc";
+
+    /// <summary>Longest issuer / subject that fits the columns.</summary>
+    public const int MaxKeyLength = 64;
 
     [Key]
     public int Id { get; set; }
@@ -23,16 +28,16 @@ public class ExternalLogin
 
     [Required]
     [MaxLength(32)]
-    public string Provider { get; set; } = MicrosoftProvider;
+    public string Provider { get; set; } = OidcProvider;
 
-    /// <summary>The Entra tenant id (tid), lower-case GUID.</summary>
+    /// <summary>The issuer (iss) without trailing slash, e.g. https://id.beutner.name.</summary>
     [Required]
-    [MaxLength(64)]
+    [MaxLength(MaxKeyLength)]
     public string TenantId { get; set; } = string.Empty;
 
-    /// <summary>The Entra object id (oid) of the account, lower-case GUID.</summary>
+    /// <summary>The subject (sub) of the account at the issuer, an opaque string (Pocket ID: the user's UUID).</summary>
     [Required]
-    [MaxLength(64)]
+    [MaxLength(MaxKeyLength)]
     public string ObjectId { get; set; } = string.Empty;
 
     /// <summary>The account's name when it was linked (display only).</summary>

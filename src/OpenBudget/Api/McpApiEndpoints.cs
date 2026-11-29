@@ -44,7 +44,7 @@ public static class McpApiEndpoints
     {
         if (!IsEnabled(app.Configuration)) return;
 
-        var policy = new AuthorizationPolicyBuilder(MicrosoftSignIn.McpBearerScheme).RequireAuthenticatedUser().Build();
+        var policy = new AuthorizationPolicyBuilder(OidcSignIn.McpBearerScheme).RequireAuthenticatedUser().Build();
         var api = app.MapGroup(BasePath).RequireAuthorization(policy).DisableAntiforgery();
         // Each request acts for the token's user: the user-scoped services resolve their access scope from it.
         api.AddEndpointFilter(async (ctx, next) =>

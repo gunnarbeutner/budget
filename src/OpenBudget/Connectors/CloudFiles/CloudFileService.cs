@@ -1,0 +1,215 @@
+using Microsoft.EntityFrameworkCore;
+using OpenBudget.Models;
+using OpenBudget.Services;
+
+namespace OpenBudget.Connectors.CloudFiles;
+
+public sealed record CloudFileLinkView(
+    int Id, string DisplayPath, DateTime? LastCheckedAt, DateTime? LastImportedAt,
+    DateTime? RemoteModifiedAt, string? LastError);
+
+/// <summary>Whether the signed-in user can link files: the server has Seafile, and the user is mapped to a Seafile account.</summary>
+public sealed record CloudFilesStatus(bool ServerConfigured, string? Account)
+{
+    public bool Available => ServerConfigured && Account != null;
+}
+
+/// <summary>A folder to list in the picker: the libraries (<see cref="Root"/>) or a folder in a library.</summary>
+public sealed record CloudFolder(string? RepoId, string Path = "/")
+{
+    public static readonly CloudFolder Root = new(RepoId: null);
+}
+
+/// <summary>An entry of the picker: a library or folder (to open) or a PortfolioPerformance file (to link).</summary>
+public sealed record CloudItem(string RepoId, string Path, string Name, bool IsFolder, long? Size, DateTime? LastModifiedUtc, string? SharedBy);
+
+/// <summary>
+/// PortfolioPerformance files on Seafile, read server-side with OpenBudget's one service account: browsing the
+/// libraries shared with it, linking files and reading them (<see cref="ICloudFileReader"/>). A user only sees and
+/// reads libraries owned by their mapped Seafile account (<see cref="SeafileOptions.Accounts"/>), never another user's;
+/// every entry point takes the acting user id and only reads or writes that user's links.
+/// </summary>
+public sealed class CloudFileService : ICloudFileReader
+{
+    public const string PortfolioExtension = ".portfolio";
+
+    /// <summary>
+    /// Copies Portfolio Performance writes next to a file ("X.autosave.portfolio", "X.backup.portfolio",
+    /// "X.backup-after-open.portfolio" and other "X.backup-….portfolio" variants); the picker leaves them out.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex PortfolioCopy = new(
+        @"\.(autosave|backup(-[a-z0-9-]+)?)\.portfolio$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant
+            | System.Text.RegularExpressions.RegexOptions.ExplicitCapture,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Whether <paramref name="name"/> is a Portfolio Performance file worth linking (not one of its automatic copies).</summary>
+    public static bool IsPortfolioFile(string name) =>
+        name.EndsWith(PortfolioExtension, StringComparison.OrdinalIgnoreCase) && !PortfolioCopy.IsMatch(name);
+
+    private readonly SystemDbContextFactory _system;
+    private readonly ISeafileApi _api;
+    private readonly SeafileOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly ChangeNotificationService _notifier;
+
+    public CloudFileService(SystemDbContextFactory system, ISeafileApi api, SeafileOptions options, TimeProvider clock, ChangeNotificationService notifier)
+    {
+        _system = system;
+        _api = api;
+        _options = options;
+        _clock = clock;
+        _notifier = notifier;
+    }
+
+    /// <summary>Whether Seafile is configured on the server; otherwise the feature is hidden.</summary>
+    public bool IsEnabled => _api.IsConfigured;
+
+    private DateTime Now => _clock.GetUtcNow().UtcDateTime;
+
+    /// <summary>The Seafile account the user's libraries belong to, or null when the user is not mapped.</summary>
+    public async Task<string?> AccountForAsync(string userId, CancellationToken ct = default)
+    {
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var name = await db.Users.Where(u => u.Id == userId).Select(u => u.UserName).FirstOrDefaultAsync(ct);
+        return name != null && _options.Accounts.TryGetValue(name, out var account) ? account : null;
+    }
+
+    public async Task<CloudFilesStatus> GetStatusAsync(string userId, CancellationToken ct = default) =>
+        new(IsEnabled, IsEnabled ? await AccountForAsync(userId, ct) : null);
+
+    private async Task<string> RequireAccountAsync(string userId, CancellationToken ct)
+    {
+        if (!IsEnabled) throw new InvalidOperationException("Seafile is not configured.");
+        return await AccountForAsync(userId, ct)
+            ?? throw new CloudException("No Seafile account is set up for you on this server; ask the administrator.");
+    }
+
+    /// <summary>Throws unless the library exists, is shared with the service account and belongs to the user's account.</summary>
+    private async Task<SeafileRepo> RequireRepoAsync(string userId, string repoId, CancellationToken ct)
+    {
+        var account = await RequireAccountAsync(userId, ct);
+        var repo = await _api.GetRepoAsync(repoId, ct);
+        if (repo == null || !repo.IsOwnedBy(account))
+            throw new CloudException("The library no longer exists or is no longer shared with OpenBudget.");
+        return repo;
+    }
+
+    // ---- Picker ----
+
+    /// <summary>The libraries of the user's account, or the folders and PortfolioPerformance files in a folder, folders first.</summary>
+    public async Task<IReadOnlyList<CloudItem>> ListAsync(string userId, CloudFolder folder, CancellationToken ct = default)
+    {
+        if (folder.RepoId == null)
+        {
+            var account = await RequireAccountAsync(userId, ct);
+            return (await _api.ListReposAsync(ct))
+                .Where(r => r.IsOwnedBy(account))
+                .GroupBy(r => r.Id, StringComparer.Ordinal).Select(g => g.First())
+                .Select(r => new CloudItem(r.Id, "/", r.Name, true, null, null, r.OwnerName))
+                .OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+        }
+
+        await RequireRepoAsync(userId, folder.RepoId, ct);
+        var path = NormalizePath(folder.Path);
+        return (await _api.ListDirAsync(folder.RepoId, path, ct))
+            .Where(e => e.IsDir || IsPortfolioFile(e.Name))
+            .Select(e => new CloudItem(folder.RepoId, Combine(path, e.Name), e.Name, e.IsDir, e.Size, e.ModifiedUtc, null))
+            .OrderByDescending(i => i.IsFolder).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
+
+    public static string NormalizePath(string? path)
+    {
+        var p = "/" + (path ?? "").Replace('\\', '/').Trim('/');
+        if (p.Split('/').Any(s => s is "." or "..")) throw new ArgumentException("Invalid path.", nameof(path));
+        return p;
+    }
+
+    private static string Combine(string folder, string name) => folder == "/" ? "/" + name : folder + "/" + name;
+
+    // ---- Linked files ----
+
+    public async Task<List<CloudFileLinkView>> GetLinkedFilesAsync(string userId, CancellationToken ct = default)
+    {
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var links = await db.CloudFileLinks.AsNoTracking().Where(f => f.OwnerUserId == userId).OrderBy(f => f.DisplayPath).ToListAsync(ct);
+        return links.Select(f => new CloudFileLinkView(f.Id, f.DisplayPath, f.LastCheckedAt, f.LastImportedAt, f.RemoteModifiedAt, f.LastError)).ToList();
+    }
+
+    /// <summary>
+    /// Links a file in one of the user's libraries for server-side reading. Linking the same file again updates its
+    /// display path and reads it anew.
+    /// </summary>
+    public async Task<int> LinkFileAsync(string userId, string repoId, string path, string displayPath, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(repoId) || string.IsNullOrWhiteSpace(path)) throw new ArgumentException("A file is required.", nameof(path));
+        var normalized = NormalizePath(path);
+        if (normalized == "/") throw new ArgumentException("A file is required.", nameof(path));
+        await RequireRepoAsync(userId, repoId, ct);
+        var detail = await _api.GetFileDetailAsync(repoId, normalized, ct);
+
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var link = await db.CloudFileLinks.FirstOrDefaultAsync(f => f.OwnerUserId == userId && f.RepoId == repoId && f.Path == normalized, ct);
+        if (link == null)
+        {
+            link = new CloudFileLink { OwnerUserId = userId, RepoId = repoId, Path = normalized, CreatedAt = Now };
+            db.CloudFileLinks.Add(link);
+        }
+        link.DisplayPath = Truncate(string.IsNullOrWhiteSpace(displayPath) ? detail.Name : displayPath.Trim(), 1000)!;
+        link.LastCTag = null;
+        link.LastETag = null;
+        link.LastError = null;
+        link.LastCheckedAt = null;
+        await db.SaveChangesAsync(ct);
+        Changed(userId);
+        return link.Id;
+    }
+
+    public async Task<bool> UnlinkFileAsync(string userId, int linkId, CancellationToken ct = default)
+    {
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var link = await db.CloudFileLinks.FirstOrDefaultAsync(f => f.Id == linkId && f.OwnerUserId == userId, ct);
+        if (link == null) return false;
+        db.CloudFileLinks.Remove(link);
+        await db.SaveChangesAsync(ct);
+        Changed(userId);
+        return true;
+    }
+
+    // ---- ICloudFileReader ----
+
+    public async Task<CloudFileMetadata> GetMetadataAsync(string userId, int linkId, CancellationToken ct)
+    {
+        var link = await FindLinkAsync(userId, linkId, ct);
+        await RequireRepoAsync(userId, link.RepoId, ct);
+        return ToMetadata(await _api.GetFileDetailAsync(link.RepoId, link.Path, ct));
+    }
+
+    public async Task<CloudFileContent> ReadAsync(string userId, int linkId, string? knownContentTag, CancellationToken ct)
+    {
+        var link = await FindLinkAsync(userId, linkId, ct);
+        await RequireRepoAsync(userId, link.RepoId, ct);
+        var metadata = ToMetadata(await _api.GetFileDetailAsync(link.RepoId, link.Path, ct));
+        if (knownContentTag != null && metadata.ContentTag == knownContentTag)
+            return new CloudFileContent(metadata, null);
+        if (metadata.Size > _options.MaxDownloadBytes)
+            throw new CloudException("The file is too large to read.");
+        return new CloudFileContent(metadata, await _api.DownloadAsync(link.RepoId, link.Path, _options.MaxDownloadBytes, ct));
+    }
+
+    private static CloudFileMetadata ToMetadata(SeafileFileDetail d) =>
+        new(d.Name, d.ModifiedUtc is { } m ? m.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) : null, d.Id, d.ModifiedUtc, d.Size);
+
+    private async Task<CloudFileLink> FindLinkAsync(string userId, int linkId, CancellationToken ct)
+    {
+        if (!IsEnabled) throw new InvalidOperationException("Seafile is not configured.");
+        await using var db = await _system.CreateDbContextAsync(ct);
+        return await db.CloudFileLinks.AsNoTracking().FirstOrDefaultAsync(f => f.Id == linkId && f.OwnerUserId == userId, ct)
+            ?? throw new KeyNotFoundException("Unknown linked file.");
+    }
+
+    private void Changed(string userId) => _notifier.Publish(new DataChange(DataArea.CloudFiles, UserId: userId));
+
+    private static string? Truncate(string? value, int max) => value == null || value.Length <= max ? value : value[..max];
+}

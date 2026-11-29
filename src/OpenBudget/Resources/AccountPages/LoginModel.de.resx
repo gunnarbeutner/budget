@@ -190,40 +190,40 @@
   <data name="DisplayName_Saved" xml:space="preserve">
     <value>Anzeigename gespeichert.</value>
   </data>
-  <data name="Login_Microsoft" xml:space="preserve">
-    <value>Mit Microsoft anmelden</value>
+  <data name="Login_Sso" xml:space="preserve">
+    <value>Mit {0} anmelden</value>
   </data>
-  <data name="Microsoft_NotLinked" xml:space="preserve">
-    <value>Dieses Microsoft-Konto ist mit keinem OpenBudget-Benutzer verknüpft. Melde dich mit Passwort oder Passkey an und verknüpfe es auf deiner Kontoseite, oder wende dich an den Administrator.</value>
+  <data name="Sso_NotLinked" xml:space="preserve">
+    <value>Dieses {0}-Konto ist mit keinem OpenBudget-Benutzer verknüpft. Melde dich mit Passwort oder Passkey an und verknüpfe es auf deiner Kontoseite, oder wende dich an den Administrator.</value>
   </data>
-  <data name="Microsoft_Failed" xml:space="preserve">
-    <value>Die Microsoft-Anmeldung wurde nicht abgeschlossen. Bitte versuche es erneut.</value>
+  <data name="Sso_Failed" xml:space="preserve">
+    <value>Die Anmeldung mit {0} wurde nicht abgeschlossen. Bitte versuche es erneut.</value>
   </data>
-  <data name="MicrosoftLinks_Heading" xml:space="preserve">
-    <value>Microsoft-Konto</value>
+  <data name="SsoLinks_Heading" xml:space="preserve">
+    <value>Single Sign-on</value>
   </data>
-  <data name="MicrosoftLinks_Intro" xml:space="preserve">
-    <value>Mit einem verknüpften Microsoft-Konto kannst du dich mit Microsoft anmelden, und der Claude-Connector kann für dich handeln. Verknüpfen legt nie ein Konto an; nur hier (oder vom Administrator) verknüpfte Konten können sich anmelden.</value>
+  <data name="SsoLinks_Intro" xml:space="preserve">
+    <value>Mit einem verknüpften {0}-Konto kannst du dich mit {0} anmelden, und der Claude-Connector kann für dich handeln. Verknüpfen legt nie ein Konto an; nur hier (oder vom Administrator) verknüpfte Konten können sich anmelden.</value>
   </data>
-  <data name="MicrosoftLinks_None" xml:space="preserve">
-    <value>Kein Microsoft-Konto verknüpft.</value>
+  <data name="SsoLinks_None" xml:space="preserve">
+    <value>Kein {0}-Konto verknüpft.</value>
   </data>
-  <data name="MicrosoftLinks_Link" xml:space="preserve">
-    <value>Microsoft-Konto verknüpfen</value>
+  <data name="SsoLinks_Link" xml:space="preserve">
+    <value>{0}-Konto verknüpfen</value>
   </data>
-  <data name="MicrosoftLinks_Unlink" xml:space="preserve">
+  <data name="SsoLinks_Unlink" xml:space="preserve">
     <value>Trennen</value>
   </data>
-  <data name="MicrosoftLinks_Linked" xml:space="preserve">
-    <value>Microsoft-Konto verknüpft.</value>
+  <data name="SsoLinks_Linked" xml:space="preserve">
+    <value>{0}-Konto verknüpft.</value>
   </data>
-  <data name="MicrosoftLinks_Unlinked" xml:space="preserve">
-    <value>Microsoft-Konto getrennt.</value>
+  <data name="SsoLinks_Unlinked" xml:space="preserve">
+    <value>{0}-Konto getrennt.</value>
   </data>
-  <data name="MicrosoftLinks_Taken" xml:space="preserve">
-    <value>Dieses Microsoft-Konto ist bereits mit einem anderen OpenBudget-Benutzer verknüpft.</value>
+  <data name="SsoLinks_Taken" xml:space="preserve">
+    <value>Dieses {0}-Konto ist bereits mit einem anderen OpenBudget-Benutzer verknüpft.</value>
   </data>
-  <data name="MicrosoftLinks_LastRefused" xml:space="preserve">
-    <value>Das ist dein einziger Weg zur Anmeldung (Anmeldung mit Passwort und Passkey ist abgeschaltet), daher kann es nicht getrennt werden. Verknüpfe zuerst ein anderes Microsoft-Konto.</value>
+  <data name="SsoLinks_LastRefused" xml:space="preserve">
+    <value>Das ist dein einziger Weg zur Anmeldung (Anmeldung mit Passwort und Passkey ist abgeschaltet), daher kann es nicht getrennt werden. Verknüpfe zuerst ein anderes {0}-Konto.</value>
   </data>
 </root>

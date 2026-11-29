@@ -65,7 +65,7 @@
     <value>Portfolio Performance</value>
   </data>
   <data name="Intro" xml:space="preserve">
-    <value>OpenBudget reads your Portfolio Performance file for securities, lots and classifications: link it on OneDrive to keep it current, or upload it once.</value>
+    <value>OpenBudget reads your Portfolio Performance file for securities, lots and classifications: link it on Seafile to keep it current, or upload it once.</value>
   </data>
   <data name="Upload_Heading" xml:space="preserve">
     <value>Upload a file</value>

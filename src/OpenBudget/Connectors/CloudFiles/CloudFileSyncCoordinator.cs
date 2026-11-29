@@ -1,22 +1,22 @@
 using Microsoft.EntityFrameworkCore;
 using OpenBudget.Services;
 
-namespace OpenBudget.Connectors.OneDrive;
+namespace OpenBudget.Connectors.CloudFiles;
 
 /// <summary>
 /// Checks a user's linked cloud files for new versions and hands each new version to the registered
 /// <see cref="ICloudFileConsumer"/>s. Like bank syncs there is no timer: a check starts when the user has
 /// OpenBudget open (<see cref="StartDue"/> from the page-load host, at most every
-/// <see cref="OneDriveOptions.CheckInterval"/>) or asks for one (<see cref="CheckNowAsync"/>). A file whose content
+/// <see cref="SeafileOptions.CheckInterval"/>) or asks for one (<see cref="CheckNowAsync"/>). A file whose content
 /// tag is unchanged is not downloaded. At most one check runs per user.
 /// </summary>
 public sealed class CloudFileSyncCoordinator : IDisposable
 {
     private readonly SystemDbContextFactory _system;
-    private readonly OneDriveService _oneDrive;
+    private readonly CloudFileService _files;
     private readonly ICloudFileReader _reader;
     private readonly IReadOnlyList<ICloudFileConsumer> _consumers;
-    private readonly OneDriveOptions _options;
+    private readonly SeafileOptions _options;
     private readonly TimeProvider _clock;
     private readonly ChangeNotificationService _notifier;
     private readonly ILogger<CloudFileSyncCoordinator> _logger;
@@ -26,11 +26,11 @@ public sealed class CloudFileSyncCoordinator : IDisposable
     private readonly CancellationTokenSource _shutdown = new();
 
     public CloudFileSyncCoordinator(
-        SystemDbContextFactory system, OneDriveService oneDrive, ICloudFileReader reader, IEnumerable<ICloudFileConsumer> consumers, OneDriveOptions options,
+        SystemDbContextFactory system, CloudFileService files, ICloudFileReader reader, IEnumerable<ICloudFileConsumer> consumers, SeafileOptions options,
         TimeProvider clock, ChangeNotificationService notifier, ILogger<CloudFileSyncCoordinator> logger)
     {
         _system = system;
-        _oneDrive = oneDrive;
+        _files = files;
         _reader = reader;
         _consumers = consumers.ToList();
         _options = options;
@@ -39,7 +39,7 @@ public sealed class CloudFileSyncCoordinator : IDisposable
         _logger = logger;
     }
 
-    public bool IsEnabled => _oneDrive.IsEnabled;
+    public bool IsEnabled => _files.IsEnabled;
 
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
 
@@ -90,8 +90,8 @@ public sealed class CloudFileSyncCoordinator : IDisposable
             await using (var db = await _system.CreateDbContextAsync(ct))
             {
                 var dueBefore = Now - _options.CheckInterval;
-                links = await db.CloudFileLinks.AsNoTracking().Include(f => f.Connection)
-                    .Where(f => f.OwnerUserId == userId && !f.Connection.NeedsReconnect)
+                links = await db.CloudFileLinks.AsNoTracking()
+                    .Where(f => f.OwnerUserId == userId)
                     .Where(f => onlyLinkId == null || f.Id == onlyLinkId)
                     .Where(f => force || f.LastCheckedAt == null || f.LastCheckedAt <= dueBefore)
                     .OrderBy(f => f.Id)
@@ -99,7 +99,7 @@ public sealed class CloudFileSyncCoordinator : IDisposable
             }
 
             foreach (var link in links)
-                if (!await CheckLinkAsync(userId, link, ct)) break;
+                await CheckLinkAsync(userId, link, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -111,12 +111,11 @@ public sealed class CloudFileSyncCoordinator : IDisposable
         }
     }
 
-    /// <summary>Checks one file; false when the connection needs a reconnect (no point in trying the others).</summary>
-    private async Task<bool> CheckLinkAsync(string userId, Models.CloudFileLink link, CancellationToken ct)
+    /// <summary>Checks one file and records the outcome on its link.</summary>
+    private async Task CheckLinkAsync(string userId, Models.CloudFileLink link, CancellationToken ct)
     {
         string? error = null;
         CloudFileContent? content = null;
-        var reconnect = false;
         try
         {
             // A version that failed last time is processed again even though its tag is known.
@@ -126,11 +125,6 @@ public sealed class CloudFileSyncCoordinator : IDisposable
                 var info = new CloudFileLinkInfo(link.Id, link.OwnerUserId, link.DisplayPath);
                 foreach (var consumer in _consumers) await consumer.ConsumeAsync(info, content, ct);
             }
-        }
-        catch (CloudReconnectRequiredException ex)
-        {
-            error = ex.Message;
-            reconnect = true;
         }
         catch (Exception ex) when (ex is CloudException or InvalidDataException or KeyNotFoundException)
         {
@@ -158,7 +152,6 @@ public sealed class CloudFileSyncCoordinator : IDisposable
             await db.SaveChangesAsync(ct);
         }
         _notifier.Publish(new DataChange(DataArea.CloudFiles, UserId: userId));
-        return !reconnect;
     }
 
     public void Dispose()

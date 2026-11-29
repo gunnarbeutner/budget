@@ -1,4 +1,4 @@
-namespace OpenBudget.Connectors.OneDrive;
+namespace OpenBudget.Connectors.CloudFiles;
 
 /// <summary>A version of a linked cloud file as the provider describes it.</summary>
 public sealed record CloudFileMetadata(string Name, string? ETag, string? CTag, DateTime? LastModifiedUtc, long? Size)
@@ -42,4 +42,14 @@ public sealed record CloudFileLinkInfo(int Id, string OwnerUserId, string Displa
 public interface ICloudFileConsumer
 {
     Task ConsumeAsync(CloudFileLinkInfo link, CloudFileContent content, CancellationToken ct);
+}
+
+/// <summary>A failure reading cloud files (Seafile); <see cref="Exception.Message"/> is safe to show the user.</summary>
+public class CloudException : Exception
+{
+    public CloudException() { }
+
+    public CloudException(string message) : base(message) { }
+
+    public CloudException(string message, Exception? innerException) : base(message, innerException) { }
 }

@@ -13,16 +13,17 @@ There are no bank connections, web logins, receipts, mail or statement downloads
 | --- | --- | --- |
 | `McpApi:Enabled` (environment: `McpApi__Enabled`) | `false` | Turns the API and the **Settings → API tokens** page on. While off, every `/api/mcp/` path answers `404` and the settings entry is hidden. |
 
-Entra access tokens (optional, see below):
+OIDC access tokens (optional, see below):
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `McpApi:Entra:Enabled` (`McpApi__Entra__Enabled`) | `false` | Also accept Microsoft Entra delegated access tokens on `/api/mcp/v1`. |
-| `McpApi:AllowedClientId` (`McpApi__AllowedClientId`) | — (required when enabled) | The only client (`azp` / v1 `appid`) whose tokens are accepted: the "MCP Gateway" app, `c406b8b1-3f73-41cd-bf9b-e10e42514418`. |
-| `McpApi:Entra:Audiences` (`McpApi__Entra__Audiences`) | the client id and `api://<client id>` | Accepted `aud` values (comma-separated). |
-| `Auth:Microsoft:TenantId`, `OPENBUDGET_ONEDRIVE_CLIENT_ID` | — | Tenant and registration, shared with Microsoft sign-in (docs/microsoft-signin.md). |
+| `McpApi:Oidc:Enabled` (`McpApi__Oidc__Enabled`) | `false` | Also accept access tokens (JWTs) from the OpenID Connect provider on `/api/mcp/v1`. |
+| `McpApi:AllowedClientId` (`McpApi__AllowedClientId`) | — (required when enabled) | The only client (`azp`, else `client_id`) whose tokens are accepted: the MCP gateway's client at the provider. |
+| `McpApi:Oidc:Audiences` (`McpApi__Oidc__Audiences`) | — (required when enabled) | Accepted `aud` values (comma-separated), e.g. the API's resource identifier in Pocket ID. There is no fallback to the sign-in client id (its id tokens carry that audience). |
+| `McpApi:Oidc:RequiredScope` (`McpApi__Oidc__RequiredScope`) | `mcp.access` | The scope a token must carry (`scope`, space-separated, or `scp`). Set to an empty string to skip the scope check (for providers that can't issue custom scopes). |
+| `Auth:Oidc:Authority` | — | The issuer, shared with single sign-on (docs/oidc-signin.md). |
 
-The app refuses to start when `McpApi:Entra:Enabled` is on without the tenant id, client id and allowed client.
+The app refuses to start when `McpApi:Oidc:Enabled` is on without the authority, an audience and the allowed client.
 
 Nothing else is needed for API tokens: they live in the app database (table `api_tokens`, created by the `ApiTokens` migration on
 startup).
@@ -52,18 +53,18 @@ revocation. **Revoke** ends a token's access immediately. Removing a user remove
   answer `401`).
 - Tokens are never logged.
 
-### Entra access tokens
+### OIDC access tokens
 
-With `McpApi:Entra:Enabled`, the gateway may instead send a Microsoft Entra delegated access token for OpenBudget's
-registration (`Authorization: Bearer eyJ…`; anything not starting with `obk_`). It is accepted when:
+With `McpApi:Oidc:Enabled`, the gateway may instead send an access token (JWT) from the OpenID Connect provider
+(`Authorization: Bearer eyJ…`; anything not starting with `obk_`). It is accepted when:
 
-- it is signed by the tenant (keys from the tenant's OpenID metadata) and issued by the configured tenant, as a v2
-  (`https://login.microsoftonline.com/<tid>/v2.0`) or v1 (`https://sts.windows.net/<tid>/`) token;
-- `aud` is one of `McpApi:Entra:Audiences`;
-- `scp` contains `mcp.access` (else `403 insufficient_scope`);
-- `azp` (v2) or `appid` (v1) equals `McpApi:AllowedClientId` (else `403 client_not_allowed`);
-- the token's `tid`/`oid` is linked to an OpenBudget user (else `403 user_not_linked`). Links are made by the user
-  (Account page → Link Microsoft account) or by the operator (`Auth:Microsoft:Links`), see docs/microsoft-signin.md.
+- it is signed by the provider (keys from `<Auth:Oidc:Authority>/.well-known/openid-configuration`) and `iss` equals
+  `Auth:Oidc:Authority`;
+- `aud` is one of `McpApi:Oidc:Audiences`, and the token has no `nonce` (an id token is never accepted);
+- `scope` or `scp` contains `McpApi:Oidc:RequiredScope` (else `403 insufficient_scope`; skipped when that is empty);
+- `azp` (or `client_id`) equals `McpApi:AllowedClientId` (else `403 client_not_allowed`);
+- the token's issuer and `sub` are linked to an OpenBudget user (else `403 user_not_linked`). Links are made by the
+  user (Account page → Single sign-on) or by the operator (`Auth:Oidc:Links`), see docs/oidc-signin.md.
 
 The request then runs as that user exactly like an API-token request. The log records which method authenticated a
 request, never the token.

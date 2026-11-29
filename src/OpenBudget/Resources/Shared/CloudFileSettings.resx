@@ -59,93 +59,60 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="Heading" xml:space="preserve">
-    <value>OneDrive</value>
-  </data>
-  <data name="Connect" xml:space="preserve">
-    <value>Mit Microsoft verbinden</value>
-  </data>
-  <data name="ConnectedAs" xml:space="preserve">
-    <value>Verbunden als {0}</value>
-  </data>
-  <data name="UnknownAccount" xml:space="preserve">
-    <value>Microsoft-Konto</value>
-  </data>
-  <data name="Disconnect" xml:space="preserve">
-    <value>Trennen</value>
-  </data>
-  <data name="Disconnect_Title" xml:space="preserve">
-    <value>OneDrive trennen?</value>
-  </data>
-  <data name="Disconnect_Body" xml:space="preserve">
-    <value>OpenBudget vergisst die Anmeldung und alle verknüpften Dateien. Bereits importierte Daten bleiben erhalten.</value>
-  </data>
-  <data name="ReconnectNeeded" xml:space="preserve">
-    <value>Microsoft akzeptiert den Zugriff von OpenBudget nicht mehr.</value>
-  </data>
-  <data name="Reconnect" xml:space="preserve">
-    <value>Neu verbinden</value>
+    <value>Seafile</value>
   </data>
   <data name="Table_File" xml:space="preserve">
-    <value>Datei</value>
+    <value>File</value>
   </data>
   <data name="Table_Checked" xml:space="preserve">
-    <value>Zuletzt geprüft</value>
+    <value>Last checked</value>
   </data>
   <data name="Table_Imported" xml:space="preserve">
-    <value>Zuletzt importiert</value>
+    <value>Last imported</value>
   </data>
   <data name="CheckNow" xml:space="preserve">
-    <value>Jetzt prüfen</value>
+    <value>Check now</value>
   </data>
   <data name="Unlink" xml:space="preserve">
-    <value>Entfernen</value>
+    <value>Remove</value>
   </data>
   <data name="NoFiles" xml:space="preserve">
-    <value>Noch keine Dateien verknüpft.</value>
+    <value>No files linked yet.</value>
   </data>
   <data name="LinkFile" xml:space="preserve">
-    <value>Datei verknüpfen</value>
+    <value>Link a file</value>
   </data>
   <data name="Never" xml:space="preserve">
-    <value>nie</value>
+    <value>never</value>
   </data>
   <data name="Cancel" xml:space="preserve">
-    <value>Abbrechen</value>
+    <value>Cancel</value>
   </data>
   <data name="Picker_Title" xml:space="preserve">
-    <value>Portfolio Performance-Datei wählen</value>
-  </data>
-  <data name="Picker_MyFiles" xml:space="preserve">
-    <value>Meine Dateien</value>
-  </data>
-  <data name="Picker_Shared" xml:space="preserve">
-    <value>Für mich freigegeben</value>
+    <value>Choose a Portfolio Performance file</value>
   </data>
   <data name="Picker_Path" xml:space="preserve">
-    <value>Ordner</value>
+    <value>Folder</value>
   </data>
   <data name="Picker_Loading" xml:space="preserve">
-    <value>Wird geladen…</value>
+    <value>Loading…</value>
   </data>
   <data name="Picker_Empty" xml:space="preserve">
-    <value>Hier gibt es keine Ordner oder .portfolio-Dateien.</value>
+    <value>No libraries, folders or .portfolio files here.</value>
   </data>
   <data name="Picker_Link" xml:space="preserve">
-    <value>Verknüpfen</value>
-  </data>
-  <data name="Outcome_Connected" xml:space="preserve">
-    <value>Mit Microsoft verbunden.</value>
-  </data>
-  <data name="Outcome_Denied" xml:space="preserve">
-    <value>Die Microsoft-Anmeldung wurde abgebrochen oder nicht erlaubt.</value>
-  </data>
-  <data name="Outcome_Expired" xml:space="preserve">
-    <value>Die Microsoft-Anmeldung ist abgelaufen; bitte erneut versuchen.</value>
-  </data>
-  <data name="Outcome_Failed" xml:space="preserve">
-    <value>Die Verbindung mit Microsoft ist fehlgeschlagen; siehe Server-Log.</value>
+    <value>Link</value>
   </data>
   <data name="Intro" xml:space="preserve">
-    <value>Verbinde dein Microsoft-Konto, damit der Server Portfolio-Performance-Dateien aus OneDrive (oder mit dir geteilte Dateien) liest, auch wenn dein Computer aus ist. Neue Versionen werden importiert, während OpenBudget geöffnet ist.</value>
+    <value>OpenBudget reads Portfolio Performance files from Seafile on the server, even when your computer is off: share the library (or folder) read-only with OpenBudget's Seafile account, then link the file here. New versions are imported while you have OpenBudget open.</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Libraries of {0}</value>
+  </data>
+  <data name="NotConfiguredForUser" xml:space="preserve">
+    <value>No Seafile account is set up for you on this server; ask the administrator.</value>
+  </data>
+  <data name="Picker_Libraries" xml:space="preserve">
+    <value>Libraries</value>
   </data>
 </root>
