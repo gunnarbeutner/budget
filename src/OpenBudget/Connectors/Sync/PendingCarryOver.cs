@@ -78,12 +78,17 @@ public static class PendingCarryOver
     {
         var result = new int?[edits.Count];
         var taken = new bool[candidates.Count];
+        // A reference several bookings share on either side (a bank's placeholder for card reservations) does not tell
+        // them apart; such bookings pair up by amount, date and payee like the rest.
+        var shared = SharedReferences(edits.Select(e => (e.BankReference, e.EndToEndReference)))
+            .Concat(SharedReferences(candidates.Select(c => (c.BankReference, c.EndToEndReference))))
+            .ToHashSet(StringComparer.Ordinal);
 
         for (var e = 0; e < edits.Count; e++)
         {
             for (var c = 0; c < candidates.Count; c++)
             {
-                if (taken[c] || !SameReference(edits[e], candidates[c]) || !Fits(edits[e], candidates[c])) continue;
+                if (taken[c] || !SameReference(edits[e], candidates[c], shared) || !Fits(edits[e], candidates[c])) continue;
                 result[e] = c;
                 taken[c] = true;
                 break;
@@ -109,9 +114,16 @@ public static class PendingCarryOver
         return result;
     }
 
-    private static bool SameReference(PendingEdit e, CarryCandidate c) =>
-        (Usable(e.BankReference) && string.Equals(e.BankReference, c.BankReference, StringComparison.Ordinal))
-        || (Usable(e.EndToEndReference) && string.Equals(e.EndToEndReference, c.EndToEndReference, StringComparison.Ordinal));
+    private static bool SameReference(PendingEdit e, CarryCandidate c, HashSet<string> shared) =>
+        (Usable(e.BankReference) && !shared.Contains(e.BankReference!) && string.Equals(e.BankReference, c.BankReference, StringComparison.Ordinal))
+        || (Usable(e.EndToEndReference) && !shared.Contains(e.EndToEndReference!) && string.Equals(e.EndToEndReference, c.EndToEndReference, StringComparison.Ordinal));
+
+    /// <summary>The references that occur on more than one booking of the list.</summary>
+    private static IEnumerable<string> SharedReferences(IEnumerable<(string? Bank, string? EndToEnd)> refs) =>
+        refs.SelectMany(r => new[] { r.Bank, r.EndToEnd }.Where(Usable).Distinct(StringComparer.Ordinal))
+            .GroupBy(r => r!, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key);
 
     private static bool Usable(string? reference) =>
         !string.IsNullOrWhiteSpace(reference) && !string.Equals(reference, "NOTPROVIDED", StringComparison.OrdinalIgnoreCase);

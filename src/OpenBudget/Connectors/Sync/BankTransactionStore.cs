@@ -169,8 +169,11 @@ public sealed class BankTransactionStore
         // rules skip, and a category the user chose on the pending booking replaces the rule's.
         await CategoryRuleEngine.ApplyToNewAsync(db, accountId, added, ct);
 
-        if (pendingEdits.Count > 0)
-            CarryOverPendingEdits(db, account, pendingEdits, pendingReceipts, added, () => ++nextId, nowUtc);
+        var carried = pendingEdits.Count > 0
+            ? CarryOverPendingEdits(db, account, pendingEdits, pendingReceipts, added, () => ++nextId, nowUtc)
+            : [];
+        // The suggestions of the replaced pending rows that were not carried over: their ids are handed out again.
+        await DropStaleSuggestionsAsync(db, pendingRows.Select(t => t.Id).ToList(), carried, ct);
 
         if (refresh.Positions.Count > 0 || account.IsDepot)
             await ReplaceHoldingsAsync(db, account, refresh.Positions, ct);
@@ -187,7 +190,20 @@ public sealed class BankTransactionStore
         return new ApplyResult(inserted, adopted, pending, known);
     }
 
-    private static void CarryOverPendingEdits(
+    /// <summary>
+    /// Deletes the suggestions stored under removed pending rows' ids, except where a carried-over suggestion now sits
+    /// (<paramref name="keep"/>: a new row that took such an id and got the reason moved to it).
+    /// </summary>
+    private static async Task DropStaleSuggestionsAsync(BudgetDbContext db, List<long> removedIds, HashSet<long> keep, CancellationToken ct)
+    {
+        if (removedIds.Count == 0) return;
+        var stale = await db.CategorySuggestions.Where(s => removedIds.Contains(s.TransactionId)).ToListAsync(ct);
+        foreach (var s in stale)
+            if (!keep.Contains(s.TransactionId) && db.Entry(s).State != EntityState.Deleted) db.CategorySuggestions.Remove(s);
+    }
+
+    /// <summary>Moves the edits of the replaced pending rows to the new rows; returns the rows a suggestion's reason was moved to.</summary>
+    private static HashSet<long> CarryOverPendingEdits(
         BudgetDbContext db, Account account, List<PendingEdit> edits, List<ReceiptInvoice> receipts, List<Transaction> added, Func<long> nextId, DateTime nowUtc)
     {
         var candidates = added.Select(t => new CarryCandidate(t.Amount, t.Timestamp, t.Name, t.BankReference, t.EndToEndReference)).ToList();
@@ -230,7 +246,7 @@ public sealed class BankTransactionStore
                 CreatedAt = nowUtc,
             });
         }
-        MoveSuggestionReasons(db, reasons);
+        return MoveSuggestionReasons(db, reasons);
     }
 
     /// <summary>
@@ -238,9 +254,9 @@ public sealed class BankTransactionStore
     /// booking shows why it got its category and is not asked about again. A reason already stored under a new row's id
     /// belongs to a row that is gone and is replaced.
     /// </summary>
-    private static void MoveSuggestionReasons(BudgetDbContext db, List<(long From, long To)> moves)
+    private static HashSet<long> MoveSuggestionReasons(BudgetDbContext db, List<(long From, long To)> moves)
     {
-        if (moves.Count == 0) return;
+        if (moves.Count == 0) return [];
         var ids = moves.Select(m => m.From).Concat(moves.Select(m => m.To)).Distinct().ToList();
         var stored = db.CategorySuggestions.Where(s => ids.Contains(s.TransactionId)).ToDictionary(s => s.TransactionId);
         // Copies first: a row may be both a source and a target.
@@ -257,6 +273,7 @@ public sealed class BankTransactionStore
             }
             else db.CategorySuggestions.Add(reason);
         }
+        return targets;
 
         static CategorySuggestion Copy(CategorySuggestion s, long to) => new()
         {

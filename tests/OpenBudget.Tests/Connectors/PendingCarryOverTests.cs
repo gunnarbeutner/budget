@@ -63,6 +63,17 @@ public sealed class PendingCarryOverTests
     }
 
     [Fact]
+    public void A_reference_several_bookings_share_does_not_pair_them()
+    {
+        // A placeholder reference on every reservation: amount and payee decide instead.
+        var m = PendingCarryOver.Match(
+            [Edit(-1935, "Example Shop", T0, "REF-0"), Edit(-1900, "Example Cafe", T0, "REF-0")],
+            [Cand(-1900, "Example Cafe", T0, "REF-0"), Cand(-1935, "Example Shop", T0, "REF-1")]);
+        Assert.Equal(1, m[0]);
+        Assert.Equal(0, m[1]);
+    }
+
+    [Fact]
     public void A_cancelled_reservation_matches_nothing()
     {
         var m = PendingCarryOver.Match([Edit(-2500, "Corner Market", T0)], [Cand(-2500, "Sunrise Bakery", T0)]);
@@ -230,5 +241,46 @@ public sealed class PendingCarryOverTests
             Assert.Equal(("ai", "Groceries"), (reason.Source, reason.Rationale));
             Assert.Empty(await db.CancelledReservations.ToListAsync());
         }
+    }
+
+    [Fact]
+    public async Task A_vanished_reservation_leaves_no_suggestion_for_the_row_that_takes_its_id()
+    {
+        await using var w = await BankWorld.CreateAsync();
+        var id = await w.AddLoginAsync(BankWorld.Alice);
+        await w.SyncAsync(BankWorld.Alice, id, new SyncRequest(id, false, false));
+        await w.LinkAllAsync(BankWorld.Alice, id);
+        var account = (await w.RemoteAsync(BankWorld.Alice, id, FakeBankConnector.GiroId)).LinkedAccountId!.Value;
+        var store = new BankTransactionStore();
+        var day = new DateOnly(2026, 6, 1);
+        var food = RowIds.Namespace(BankWorld.SourceAlice, 9001);
+
+        await using (var db = await w.T.System.CreateDbContextAsync())
+        {
+            var group = RowIds.Namespace(BankWorld.SourceAlice, 9000);
+            db.CategoryGroups.Add(new CategoryGroup { Id = group, OwnerUserId = BankWorld.Alice, Name = "Example Group" });
+            db.Categories.Add(new Category { Id = food, OwnerUserId = BankWorld.Alice, Name = "Example Food", GroupId = group, Type = 1 });
+            await db.SaveChangesAsync();
+            await store.ApplyAsync(db, account, new AccountRefresh(null,
+                [new(-12m, "EUR", day, null, "Example Bakery", "Card payment", false)], []), day, DateTime.UtcNow, CancellationToken.None);
+        }
+        await using (var db = await w.T.System.CreateDbContextAsync())
+        {
+            var row = await db.Transactions.SingleAsync(t => t.AccountId == account);
+            row.CategoryId = food;
+            row.CategorySetBy = TransactionCategorySource.Suggested;
+            db.CategorySuggestions.Add(new CategorySuggestion { TransactionId = row.Id, CategoryId = food, Confidence = 0.7, Source = "ai", Rationale = "Bakery", TreeHash = "h", CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        // The reservation is gone; an unrelated pending booking arrives.
+        await using (var db = await w.T.System.CreateDbContextAsync())
+            await store.ApplyAsync(db, account, new AccountRefresh(null,
+                [new(-80m, "EUR", day, null, "Unrelated Hardware", "Card payment", false)], []), day, DateTime.UtcNow, CancellationToken.None);
+
+        var other = Assert.Single(await w.TransactionsAsync(account));
+        Assert.NotEqual(TransactionCategorySource.Suggested, other.CategorySetBy);
+        await using (var db = await w.T.System.CreateDbContextAsync())
+            Assert.Empty(await db.CategorySuggestions.ToListAsync());
     }
 }
