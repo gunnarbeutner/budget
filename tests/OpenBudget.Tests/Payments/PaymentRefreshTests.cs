@@ -24,7 +24,8 @@ public sealed class PaymentRefreshTests : IAsyncLifetime
             _fints.OpenBrowsers = _rig!.Bank.OpenBrowsers;
             _fints.Silent.Enqueue(ctx.Silent);
             return _fints;
-        }) { Silent = SilentCapability.Full }), settings: ("OPENBUDGET_BACKGROUND_SYNC", "true"));
+        })
+        { Silent = SilentCapability.Full }), settings: ("OPENBUDGET_BACKGROUND_SYNC", "true"));
     }
 
     public async Task InitializeAsync()

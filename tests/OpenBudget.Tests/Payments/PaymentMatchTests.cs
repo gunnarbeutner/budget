@@ -49,33 +49,33 @@ public sealed class PaymentMatchTests : IAsyncLifetime
 
     private Transaction Tx(string? iban = PaymentRig.PayeeIban, long cents = -2000, string? purpose = "Rechnung 4711", string? name = "Beispiel GmbH",
         int daysAgo = 5, string? currency = "EUR", long? account = null, string? owner = null) => new()
-    {
-        Id = _nextId++,
-        OwnerUserId = owner ?? _rig.Alice,
-        AccountId = account ?? AccessWorld.AccountWp,
-        Amount = cents,
-        Currency = currency,
-        CounterpartyIban = iban,
-        Purpose = purpose,
-        Name = name,
-        Timestamp = new DateTimeOffset(Today.AddDays(-daysAgo).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds(),
-    };
+        {
+            Id = _nextId++,
+            OwnerUserId = owner ?? _rig.Alice,
+            AccountId = account ?? AccessWorld.AccountWp,
+            Amount = cents,
+            Currency = currency,
+            CounterpartyIban = iban,
+            Purpose = purpose,
+            Name = name,
+            Timestamp = new DateTimeOffset(Today.AddDays(-daysAgo).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds(),
+        };
 
     private ScheduledPayment Order(ScheduledPaymentKind kind, string? iban = PaymentRig.PayeeIban, long cents = -2000, string? name = "Beispiel GmbH",
         int inDays = 5, int? lastInDays = null, string currency = "EUR", long? account = null) => new()
-    {
-        OwnerUserId = _rig.Alice,
-        AccountId = account ?? AccessWorld.AccountWp,
-        Kind = kind,
-        NextDate = Today.AddDays(inDays),
-        LastDate = lastInDays is { } l ? Today.AddDays(l) : null,
-        IntervalUnit = kind == ScheduledPaymentKind.Standing ? ScheduleUnit.Month : null,
-        IntervalCount = kind == ScheduledPaymentKind.Standing ? 1 : null,
-        Amount = cents,
-        Currency = currency,
-        CounterpartyIban = iban,
-        CounterpartyName = name,
-    };
+        {
+            OwnerUserId = _rig.Alice,
+            AccountId = account ?? AccessWorld.AccountWp,
+            Kind = kind,
+            NextDate = Today.AddDays(inDays),
+            LastDate = lastInDays is { } l ? Today.AddDays(l) : null,
+            IntervalUnit = kind == ScheduledPaymentKind.Standing ? ScheduleUnit.Month : null,
+            IntervalCount = kind == ScheduledPaymentKind.Standing ? 1 : null,
+            Amount = cents,
+            Currency = currency,
+            CounterpartyIban = iban,
+            CounterpartyName = name,
+        };
 
     [Theory]
     [InlineData(ScheduledPaymentKind.Standing, "standingOrder")]

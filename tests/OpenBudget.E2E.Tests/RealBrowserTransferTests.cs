@@ -1,0 +1,273 @@
+using System.Net;
+using System.Text;
+using System.Web;
+using Microsoft.Extensions.Logging.Abstractions;
+using NUnit.Framework;
+using OpenBudget.Browser;
+using OpenBudget.Connectors.Ing;
+using OpenBudget.Payments;
+
+namespace OpenBudget.E2E.Tests;
+
+/// <summary>
+/// The transfer's real scripts, clicks and typing in a real Chromium, on made-up pages served locally: Wicket-like ones
+/// on one host, and nested shadow DOM on another. The server counts the submitted forms. Skipped when no Chromium is
+/// present. No bank is contacted.
+/// </summary>
+#pragma warning disable CA1001 // the listeners are closed in TearDown
+[TestFixture]
+public sealed class RealBrowserTransferTests
+{
+    private const string PayingIban = "DE02500105170137075030";
+    private static readonly PaymentDetails Details = new("Müller & Söhne GmbH", "DE89370400440532013000", "1000.00", "EUR", "Rechnung 1");
+    private static readonly DateOnly Date = new(2027, 1, 15);
+    private const string Reference = "OB0123456789ABCDEF0123456789ABCD";
+
+    private HttpListener _banking = null!;
+    private HttpListener _apps = null!;
+    private Task _serving = Task.CompletedTask;
+    private IngSites _sites = null!;
+    private string _chrome = "";
+    private int _submits;
+    private string _submitted = "";
+    private bool _confirmed;
+
+    /// <summary>Changes the form's page.</summary>
+    private Func<string, string> _form = html => html;
+
+    /// <summary>Changes the page on the other host.</summary>
+    private Func<string, string> _result = html => html;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _chrome = ChromiumLocator.Find() ?? "";
+        if (_chrome.Length == 0) Assert.Ignore("No Chromium found (set CHROME_PATH or run `playwright install chromium`).");
+        (_banking, var banking) = LocalHttpListener.Start();
+        (_apps, var apps) = LocalHttpListener.Start("localhost");
+        _sites = new IngSites(new Uri(banking), new Uri(apps));
+        (_submits, _submitted, _confirmed) = (0, "", false);
+        _form = html => html;
+        _result = html => html;
+        _serving = Task.WhenAll(ServeAsync(_banking, Banking), ServeAsync(_apps, _ => _result(Apps())));
+    }
+
+    [TearDown]
+    public async Task TearDown()
+    {
+        _banking?.Close();
+        _apps?.Close();
+        try { await _serving; } catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { /* closed */ }
+    }
+
+    private static async Task ServeAsync(HttpListener listener, Func<HttpListenerContext, string?> page)
+    {
+        while (listener.IsListening)
+        {
+            var ctx = await listener.GetContextAsync();
+            try
+            {
+                if (page(ctx) is { } html)
+                {
+                    ctx.Response.ContentType = "text/html; charset=utf-8";
+                    await ctx.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(html));
+                }
+            }
+            catch (Exception ex) when (ex is HttpListenerException or IOException)
+            {
+                // the browser went away
+            }
+            finally { ctx.Response.Close(); }
+        }
+    }
+
+    private static string Html(string title, string body) => $"<!doctype html><html><head><meta charset=utf-8><title>{title}</title></head><body>{body}</body></html>";
+
+    private string? Banking(HttpListenerContext ctx)
+    {
+        switch (ctx.Request.Url!.AbsolutePath)
+        {
+            case "/app/obligo/obligo":
+                return Html("Meine Konten - ING Internetbanking", string.Concat(new[] { "DE89370400440532013000", PayingIban }.Select((iban, i) => $"""
+                    <p><a class="g2p-account__row" href="umsatzanzeige?k={i}&amp;s=1"><span class="g2p-account__headline"><span>Girokonto</span></span>
+                    <span class="g2p-account__iban">{iban}</span></a></p>
+                    """)));
+            case "/app/obligo/umsatzanzeige":
+                return Html("Umsatzanzeige - ING Internetbanking",
+                    """<div style="display:none"><a href="/app/zahlungsverkehr/terminueberweisungen">  Terminüberweisungen </a><a href="/wrong">Überweisung</a></div>""");
+            case "/app/zahlungsverkehr/terminueberweisungen":
+                return Html("Übersicht Terminüberweisung - ING Internetbanking", """
+                    <a class="button grey" href="/wrong">Löschen</a><a href="/app/zahlungsverkehr/ueberweisung_giro">Neue Terminüberweisung</a>
+                    """);
+            case "/app/zahlungsverkehr/ueberweisung_giro" when ctx.Request.HttpMethod == "POST":
+                using (var reader = new StreamReader(ctx.Request.InputStream)) _submitted = reader.ReadToEnd();
+                Interlocked.Increment(ref _submits);
+                ctx.Response.Redirect(new Uri(_sites.Apps, "zahlungsverkehr?iban=" + PayingIban).ToString());
+                return null;
+            case "/app/zahlungsverkehr/ueberweisung_giro":
+                const string P = "view:panel:form:";
+                return _form(Html("ING Internetbanking", $"""
+                    <div class="g2p-banking-header__account__iban">DE02 5001 0517 0137 0750 30</div>
+                    <div class="content-container" style="padding-top:1200px"><form method="post">
+                    <select name="{P}vorlage:vorlage"><option>-</option></select>
+                    <button type="button">Suchen</button>
+                    <textarea maxlength="70" name="{P}zahlungsempfaenger:zahlungsempfaenger">alt</textarea>
+                    <input name="{P}ibanBic:container:ibanBic:ibanBic" onchange="this.value = this.value.replace(/(.{"{4}"})(?=.)/g, '$1 ')">
+                    <input maxlength="12" name="{P}betrag:betrag" onchange="this.value = this.value.replace('1000', '1.000')">
+                    <textarea maxlength="140" name="{P}verwendungszweck:verwendungszweck"></textarea>
+                    <input name="{P}ausfuehrungsdatum:ausfuehrungsdatum" value="01.01.2027">
+                    <input maxlength="35" name="{P}e2eReferenz:e2eReferenz">
+                    <button type="submit" name="buttons:cancel">Abbrechen</button><button type="submit" name="buttons:next">Weiter</button>
+                    </form></div>
+                    """));
+            default:
+                return Html("Other", "other");
+        }
+    }
+
+    /// <summary>ING's approval or confirmation page: the same nesting as the real one, with the approval's parts on both.</summary>
+    private string Apps()
+    {
+        var form = HttpUtility.ParseQueryString(_submitted);
+        string V(string name) => HttpUtility.HtmlEncode(form["view:panel:form:" + name] ?? "");
+        var rows = string.Concat(new[]
+        {
+            ("Auftraggeber", "Erika Muster"), ("Zahlungsempfänger", V("zahlungsempfaenger:zahlungsempfaenger")), ("IBAN", V("ibanBic:container:ibanBic:ibanBic")),
+            ("Bank", "Example Bank"), ("Betrag", V("betrag:betrag") + "&nbsp;€"), ("Ausführung am", V("ausfuehrungsdatum:ausfuehrungsdatum")),
+            ("Referenz", V("e2eReferenz:e2eReferenz")),
+        }.Select(r => $"<dt>{r.Item1}</dt><dd>\n  <span>{r.Item2}</span>\n</dd>"));
+        static string Shadow(string tag, string inner, string attributes = "") =>
+            $"<{tag} {attributes}><template shadowrootmode=\"open\"><style>:host {{ display: block }}</style>{inner}</template></{tag}>";
+        var push = _confirmed ? "" : Shadow("ing-push-means", Shadow("ing-push-means", "Freigabe in der App"));
+        var complete = _confirmed ? Shadow("ing-approval-complete", Shadow("ing-approval-success-img", "ok") + "<h2>Vielen Dank, das hat geklappt</h2>") : "";
+        return Html("ING - Credit transfer", Shadow("ing-feat-payment", Shadow("ing-transfer-main",
+            complete
+            + Shadow("ing-payment-preview", $"<dl>{rows}</dl><ing-notification-inline type=\"success\">Der Name stimmt mit dem Kontoinhaber überein.</ing-notification-inline>")
+            + Shadow("ing-payment-approval", Shadow("ing-feat-approval", Shadow("ing-feat-consent", Shadow("ing-consent-means-container",
+                push + "<button>Neue Überweisung</button>")))))));
+    }
+
+    private async Task WithPageAsync(Func<IngTransferPage, IBrowserSession, Task> test)
+    {
+        await using var service = new BrowserService(NullLogger<BrowserService>.Instance, new LocalChromeLauncher(_chrome));
+        await using var browser = await service.OpenSessionAsync(CancellationToken.None);
+        var options = new PaymentOptions { PageTimeout = TimeSpan.FromSeconds(5), PollInterval = TimeSpan.FromMilliseconds(50), StableFor = TimeSpan.FromMilliseconds(300) };
+        await browser.NavigateAsync(new Uri(_sites.Banking, "app/obligo/obligo"), CancellationToken.None);
+        await test(new IngTransferPage(browser, _sites, options, NullLogger.Instance), browser);
+    }
+
+    /// <summary>Why the app stopped, or null when it didn't.</summary>
+    private static async Task<string?> StopAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+            return null;
+        }
+        catch (TransferStoppedException ex) { return ex.Reason.ToString(); }
+    }
+
+    private static async Task FillAndCheckAsync(IngTransferPage page)
+    {
+        await page.OpenFormAsync(PayingIban, CancellationToken.None);
+        await page.FillAsync(Details, Date, Reference, CancellationToken.None);
+        await page.CheckAsync(Details, Date, Reference, PayingIban, CancellationToken.None);
+    }
+
+    private static Task<TransferResult> ResultAsync(IngTransferPage page) => page.ResultAsync(Details, Date, Reference, CancellationToken.None);
+
+    [Test]
+    public Task The_form_is_filled_in_checked_and_submitted_once_and_both_result_pages_are_read() => WithPageAsync(async (page, browser) =>
+    {
+        var seen = new List<Uri?>();
+        browser.ObservePages(u => { lock (seen) seen.Add(u); });
+        await FillAndCheckAsync(page);
+        Assert.That(_submits, Is.Zero, "filling in must not submit");
+        Assert.That(await ResultAsync(page), Is.EqualTo(TransferResult.None));
+        await page.ClickNextAsync(CancellationToken.None);
+
+        var result = TransferResult.None;
+        for (var i = 0; i < 100 && result.Page != TransferPage.Approval; i++)
+        {
+            await Task.Delay(50);
+            result = await ResultAsync(page);
+        }
+        Assert.That(result, Is.EqualTo(new TransferResult(TransferPage.Approval, TransferMatch.Same, false, true)));
+        Assert.That(_submits, Is.EqualTo(1));
+        Assert.That(HttpUtility.ParseQueryString(_submitted)["view:panel:form:zahlungsempfaenger:zahlungsempfaenger"], Is.EqualTo(Details.Recipient));
+        Assert.That(HttpUtility.ParseQueryString(_submitted)["view:panel:form:betrag:betrag"], Is.EqualTo("1.000,00"));
+
+        // Next isn't there any more, so another click does nothing.
+        await page.ClickNextAsync(CancellationToken.None);
+        _confirmed = true;
+        await browser.NavigateAsync(new Uri(_sites.Apps, "zahlungsverkehr"), CancellationToken.None);
+        Assert.That(await ResultAsync(page), Is.EqualTo(new TransferResult(TransferPage.Confirmation, TransferMatch.Same, false, true)));
+        Assert.That(_submits, Is.EqualTo(1));
+        lock (seen)
+        {
+            Assert.That(seen, Has.Some.Matches<Uri?>(u => u?.AbsolutePath == "/app/zahlungsverkehr/ueberweisung_giro"));
+            Assert.That(seen, Has.Some.Matches<Uri?>(u => u?.AbsolutePath == "/zahlungsverkehr"));
+            Assert.That(seen, Has.None.Null);
+        }
+
+        // the wrong path, a hidden confirmation, another name check, and the approval's parts without "Vielen Dank"
+        await browser.NavigateAsync(new Uri(_sites.Apps, "other"), CancellationToken.None);
+        Assert.That(await ResultAsync(page), Is.EqualTo(TransferResult.None));
+        foreach (var (from, to, expected) in new[]
+        {
+            ("<body>", "<body style=\"visibility:hidden\">", TransferPage.Other),
+            ("Vielen Dank, das", "Leider nicht, das", TransferPage.Other),
+            ("<ing-approval-success-img ", "<ing-approval-error-img ", TransferPage.Other),
+            ("stimmt mit dem", "stimmt nicht mit dem", TransferPage.Confirmation),
+        })
+        {
+            _result = html => html.Replace(from, to, StringComparison.Ordinal);
+            await browser.NavigateAsync(new Uri(_sites.Apps, "zahlungsverkehr"), CancellationToken.None);
+            var read = await ResultAsync(page);
+            Assert.That((read.Page, read.NameMatches), Is.EqualTo((expected, false)), to);
+        }
+        _result = html => html.Replace("<dt>Referenz</dt>", "<dt>Referenz</dt><p></p>", StringComparison.Ordinal);
+        await browser.NavigateAsync(new Uri(_sites.Apps, "zahlungsverkehr"), CancellationToken.None);
+        Assert.That((await ResultAsync(page)).Summary, Is.EqualTo(TransferMatch.Unclear));
+    });
+
+    [Test]
+    public async Task A_changed_form_is_never_submitted()
+    {
+        const string Header = "<div class=\"g2p-banking-header__account__iban\">DE02 5001 0517 0137 0750 30</div>";
+        foreach (var (name, change, expected) in new (string, Func<string, string>, string)[]
+        {
+            ("no header", h => h.Replace(Header, "", StringComparison.Ordinal), "AccountMismatch"),
+            ("two headers", h => h.Replace(Header, Header + Header, StringComparison.Ordinal), "AccountMismatch"),
+            ("another account", h => h.Replace("DE02 5001 0517 0137 0750 30", "DE89 3704 0044 0532 0130 00", StringComparison.Ordinal), "AccountMismatch"),
+            ("shortened", h => h.Replace("maxlength=\"70\"", "maxlength=\"10\"", StringComparison.Ordinal), "ValueMismatch"),
+            ("renamed", h => h.Replace("e2eReferenz:e2eReferenz", "e2e:e2e", StringComparison.Ordinal), "PageChanged"),
+            ("hidden", h => h.Replace("<input maxlength=\"35\"", "<input type=\"hidden\"", StringComparison.Ordinal), "PageChanged"),
+            ("two buttons", h => h.Replace("</form>", "<button type=\"submit\" name=\"buttons:next\">Weiter</button></form>", StringComparison.Ordinal), "PageChanged"),
+        })
+        {
+            _form = change;
+            await WithPageAsync(async (page, _) => Assert.That(await StopAsync(() => FillAndCheckAsync(page)), Is.EqualTo(expected), name));
+        }
+        Assert.That(_submits, Is.Zero);
+    }
+
+    [Test]
+    public async Task A_covered_button_isnt_clicked_and_a_new_tab_is_noticed()
+    {
+        _form = h => h.Replace("</body>", "<div style=\"position:fixed;inset:0;background:#fff\"></div></body>", StringComparison.Ordinal);
+        await WithPageAsync(async (page, browser) =>
+        {
+            await FillAndCheckAsync(page);
+            await page.ClickNextAsync(CancellationToken.None);
+            await Task.Delay(300);
+            Assert.That(_submits, Is.Zero);
+
+            var tab = new TaskCompletionSource();
+            browser.ObservePages(u => { if (u == null) tab.TrySetResult(); });
+            await browser.ReadAsync("() => { const b = document.createElement('button'); b.id = 'tab'; b.textContent = 'Tab'; b.style = 'position:fixed;z-index:9;top:0'; b.onclick = () => window.open('about:blank'); document.body.append(b); return ''; }", "");
+            Assert.That(await browser.ClickOnlyAsync("#tab"), Is.True);
+            await tab.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+    }
+}

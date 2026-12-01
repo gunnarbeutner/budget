@@ -77,6 +77,11 @@ matching by e-mail). See [docs/oidc-signin.md](docs/oidc-signin.md).
 budgets) for the MCP gateway that connects OpenBudget to Claude. Each user creates their own token under
 Settings → API tokens. See [docs/mcp-api.md](docs/mcp-api.md).
 
+### Payments API
+
+`PaymentsApi__Enabled=true` turns on an API under `/api/payments/v1/` for scheduled transfers from ING. It's off by
+default. See [docs/payments-api.md](docs/payments-api.md).
+
 ### User commands
 
 ```bash

@@ -64,7 +64,11 @@ public sealed class PaymentsApiTests : IAsyncLifetime
         Assert.True(old.ValidTo > DateTime.UtcNow);
         Assert.Equal(unauthorized, await AccountsAsync(_rig.Idp.Sign(new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            ["iss"] = FakeIdp.Issuer, ["aud"] = PaymentRig.Audience, ["sub"] = FakeIdp.AliceSub, ["scope"] = "payments.create", ["azp"] = PaymentRig.Client,
+            ["iss"] = FakeIdp.Issuer,
+            ["aud"] = PaymentRig.Audience,
+            ["sub"] = FakeIdp.AliceSub,
+            ["scope"] = "payments.create",
+            ["azp"] = PaymentRig.Client,
         }, expires: DateTime.UtcNow.AddMinutes(-10))));
     }
 
@@ -111,8 +115,11 @@ public sealed class PaymentsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, await McpAsync(_rig.Token(scope: "mcp.access payments.create", azp: FakeIdp.GatewayClient)));
         string Both(string client) => _rig.Idp.Sign(new Dictionary<string, object>(StringComparer.Ordinal)
         {
-            ["iss"] = FakeIdp.Issuer, ["aud"] = new[] { FakeIdp.McpAudience, PaymentRig.Audience }, ["sub"] = FakeIdp.AliceSub,
-            ["scope"] = "mcp.access payments.create", ["azp"] = client,
+            ["iss"] = FakeIdp.Issuer,
+            ["aud"] = new[] { FakeIdp.McpAudience, PaymentRig.Audience },
+            ["sub"] = FakeIdp.AliceSub,
+            ["scope"] = "mcp.access payments.create",
+            ["azp"] = client,
         });
         Assert.Equal(HttpStatusCode.Unauthorized, (await AccountsAsync(Both(PaymentRig.Client))).Status);
         Assert.Equal(HttpStatusCode.Unauthorized, await McpAsync(Both(FakeIdp.GatewayClient)));

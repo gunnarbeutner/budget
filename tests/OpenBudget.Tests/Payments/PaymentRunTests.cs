@@ -340,7 +340,12 @@ public sealed class PaymentRunTests : IAsyncLifetime
                 var id = Guid.NewGuid();
                 db.Payments.Add(new Payment
                 {
-                    Id = id, OwnerUserId = _rig.Alice, DetailsHash = "x", Reference = PaymentStore.ReferenceOf(id), State = state, MayBeSubmitted = submitted,
+                    Id = id,
+                    OwnerUserId = _rig.Alice,
+                    DetailsHash = "x",
+                    Reference = PaymentStore.ReferenceOf(id),
+                    State = state,
+                    MayBeSubmitted = submitted,
                 });
                 expected[id] = state >= PaymentState.Unknown ? state : submitted ? PaymentState.Unknown : PaymentState.Failed;
             }
