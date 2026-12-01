@@ -125,6 +125,9 @@ public sealed class RealBrowserTransferTests
         }
     }
 
+    /// <summary>The result of the name check, which ING shows inside the recipient's value.</summary>
+    private const string Note = "<ing-notification-inline type=\"success\">Der Name stimmt mit dem Kontoinhaber überein.</ing-notification-inline>";
+
     /// <summary>ING's approval or confirmation page: the same nesting as the real one, with the approval's parts on both.</summary>
     private string Apps()
     {
@@ -135,14 +138,14 @@ public sealed class RealBrowserTransferTests
             ("Auftraggeber", "Erika Muster"), ("Zahlungsempfänger", V("zahlungsempfaenger:zahlungsempfaenger")), ("IBAN", V("ibanBic:container:ibanBic:ibanBic")),
             ("Bank", "Example Bank"), ("Betrag", V("betrag:betrag") + "&nbsp;€"), ("Ausführung am", V("ausfuehrungsdatum:ausfuehrungsdatum")),
             ("Referenz", V("e2eReferenz:e2eReferenz")),
-        }.Select(r => $"<dt>{r.Item1}</dt><dd>\n  <span>{r.Item2}</span>\n</dd>"));
+        }.Select(r => $"<dt>{r.Item1}</dt><dd>\n  <span>{r.Item2}</span>\n{(r.Item1 == "Zahlungsempfänger" ? Note : "")}</dd>"));
         static string Shadow(string tag, string inner, string attributes = "") =>
             $"<{tag} {attributes}><template shadowrootmode=\"open\"><style>:host {{ display: block }}</style>{inner}</template></{tag}>";
         var push = _confirmed ? "" : Shadow("ing-push-means", Shadow("ing-push-means", "Freigabe in der App"));
         var complete = _confirmed ? Shadow("ing-approval-complete", Shadow("ing-approval-success-img", "ok") + "<h2>Vielen Dank, das hat geklappt</h2>") : "";
         return Html("ING - Credit transfer", Shadow("ing-feat-payment", Shadow("ing-transfer-main",
             complete
-            + Shadow("ing-payment-preview", $"<dl>{rows}</dl><ing-notification-inline type=\"success\">Der Name stimmt mit dem Kontoinhaber überein.</ing-notification-inline>")
+            + Shadow("ing-payment-preview", $"<dl>{rows}</dl>")
             + Shadow("ing-payment-approval", Shadow("ing-feat-approval", Shadow("ing-feat-consent", Shadow("ing-consent-means-container",
                 push + "<button>Neue Überweisung</button>")))))));
     }
@@ -229,6 +232,10 @@ public sealed class RealBrowserTransferTests
         _result = html => html.Replace("<dt>Referenz</dt>", "<dt>Referenz</dt><p></p>", StringComparison.Ordinal);
         await browser.NavigateAsync(new Uri(_sites.Apps, "zahlungsverkehr"), CancellationToken.None);
         Assert.That((await ResultAsync(page)).Summary, Is.EqualTo(TransferMatch.Unclear));
+        // only the name check's result may be in the recipient's value, nothing else
+        _result = html => html.Replace(Note, Note + "<span>oder jemand anders</span>", StringComparison.Ordinal);
+        await browser.NavigateAsync(new Uri(_sites.Apps, "zahlungsverkehr"), CancellationToken.None);
+        Assert.That((await ResultAsync(page)).Summary, Is.EqualTo(TransferMatch.Different));
     });
 
     [Test]

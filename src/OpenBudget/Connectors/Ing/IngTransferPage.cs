@@ -148,9 +148,9 @@ internal sealed class IngTransferPage
             return boxed || (getComputedStyle(e).display === 'contents' && deep(e, '*').some(c => c.getClientRects().length > 0
               && c.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
           };
-          const text = n => n.nodeType === 3 ? n.data
-            : n.nodeType === 1 && /^(STYLE|SCRIPT|TEMPLATE)$/.test(n.tagName) ? ''
-            : (n.shadowRoot ? text(n.shadowRoot) + ' ' : '') + Array.from(n.childNodes).map(text).join('');
+          const text = (n, skip) => n.nodeType === 3 ? n.data
+            : n.nodeType === 1 && (/^(STYLE|SCRIPT|TEMPLATE)$/.test(n.tagName) || (skip && n.matches(skip))) ? ''
+            : (n.shadowRoot ? text(n.shadowRoot, skip) + ' ' : '') + Array.from(n.childNodes).map(c => text(c, skip)).join('');
           const norm = s => s.replace(/\s+/g, ' ').trim();
           const one = (roots, sel) => { const found = roots.flatMap(r => deep(r, sel)); return found.length === 1 ? found : []; };
           const main = one(one([document.documentElement], 'ing-feat-payment'), 'ing-transfer-main');
@@ -163,7 +163,8 @@ internal sealed class IngTransferPage
             summary = [];
             for (const dt of deep(lists[0], 'dt')) {
               const dd = dt.nextElementSibling;
-              summary.push([norm(text(dt)), dd && dd.matches('dd') && visible(dt) && visible(dd) ? norm(text(dd)) : null]);
+              // ING shows the result of the name check inside the recipient's value. It's read below.
+              summary.push([norm(text(dt)), dd && dd.matches('dd') && visible(dt) && visible(dd) ? norm(text(dd, 'ing-notification-inline')) : null]);
             }
             if (deep(lists[0], 'dd').length !== summary.length) summary = null;
           }
