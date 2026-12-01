@@ -118,7 +118,7 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     [Fact]
     public async Task A_transaction_is_likely_only_with_the_same_invoice()
     {
-        foreach (var same in new[] { "RECHNUNG-4711 vom 1.12.", "SVWZ+Rechnung 4711", "Rech nung 47 11", "Kunde 5, Re. 4711/Dezember" })
+        foreach (var same in new[] { "RECHNUNG-4711 vom 1.12.", "SVWZ+Rechnung 4711", "Rech nung 47 11", "Kunde 5, Rechnung: 4711, Danke" })
         {
             await SetAsync(Tx(purpose: same));
             Assert.Equal("transaction likely", await OneAsync());
@@ -142,6 +142,59 @@ public sealed class PaymentMatchTests : IAsyncLifetime
         Assert.Equal("transaction possible", await OneAsync(""));
         await SetAsync(Tx(iban: null));
         Assert.Equal("transaction possible", await OneAsync()); // without an IBAN, even with the same purpose
+    }
+
+    [Theory]
+    // the same invoice, whatever its label is
+    [InlineData("KdNr. 10877, ReNr. 20260318", "KdNr. 10877, ReNr. 20260318", true)]
+    [InlineData("KdNr. 10877, ReNr. 20260318", "Rechnung 20260318", true)]
+    [InlineData("KdNr. 10877, ReNr. 20260318", "20260318", true)]
+    [InlineData("ReNr. 20260318", "SVWZ+INVOICE:20260318/10877 DANKE", false)]
+    [InlineData("ReNr. 20260318", "SVWZ+INVOICE:20260318, 10877 DANKE", true)]
+    [InlineData("ReNr. 20260318, KdNr. 10877", "Re.Nr.20260318.", true)]
+    [InlineData("renr 20260318", "Rechnung 20260318 01.12.2026", true)]
+    // spaces and punctuation
+    [InlineData("ReNr. 20260318", "RENR.2026 0318 KDNR.1", true)]
+    [InlineData("ReNr. 2026/00981", "Rechnung 2026/00981", true)]
+    [InlineData("ReNr. 2026/00981", "Rechnung 2026-00981", true)]
+    [InlineData("ReNr. 2026/00981", "Rechnung 2026 00981", true)]
+    [InlineData("ReNr. 2026/00981", "Rechnung 202600981", true)]
+    [InlineData("ReNr. VR-2026-5512", "Rechnung vr 2026/5512", true)]
+    [InlineData("ReNr. VR-2026-5512", "VR2026 55 12", true)]
+    // another invoice of the same customer
+    [InlineData("KdNr. 10877, ReNr. 20260318", "KdNr. 10877, ReNr. 20260218", false)]
+    [InlineData("KdNr. 10877, ReNr. 20260318", "KdNr. 10877", false)]
+    // only the customer number
+    [InlineData("KdNr. 10877", "KdNr. 10877", false)]
+    [InlineData("KdNr. 10877", "KdNr. 10877, ReNr. 20260318", false)]
+    [InlineData("KdNr. 10877, ReNr.", "KdNr. 10877, ReNr.", false)]
+    // part of a longer number
+    [InlineData("ReNr. 20260318", "Rechnung 120260318", false)]
+    [InlineData("ReNr. 20260318", "Rechnung 202603181", false)]
+    [InlineData("ReNr. 20260318", "Rechnung 20260318-2", false)]
+    [InlineData("ReNr. 20260318", "Rechnung 20260318a", false)]
+    [InlineData("ReNr. 20260318", "Rechnung VR-20260318", false)]
+    [InlineData("ReNr. 5512", "VR-2026-5512", false)]
+    [InlineData("ReNr. VR-2026-5512", "XVR-2026-5512", false)]
+    // other purposes
+    [InlineData("Miete Dezember", "MIETE  DEZEMBER 2026", true)]
+    [InlineData("Miete Dezember", "Miete November", false)]
+    [InlineData("Kunde 998877 Rechnung 12", "Rechnung 12 Kunde 998877", false)]
+    [InlineData("Ferienrechnung 5", "5", false)]
+    [InlineData("", "", false)]
+    [InlineData("", "Rechnung 20260318", false)]
+    [InlineData("ReNr. 20260318", "", false)]
+    [InlineData("ReNr. 20260318", null, false)]
+    public void Purposes_are_compared_by_invoice_number_or_in_full(string purpose, string? stored, bool same) =>
+        Assert.Equal(same, PaymentMatchService.SamePurpose(purpose, stored));
+
+    [Fact]
+    public async Task The_same_customer_and_amount_with_another_invoice_is_only_possible()
+    {
+        await SetAsync(Tx(purpose: "KdNr. 10877, ReNr. 20260218"));
+        Assert.Equal("transaction possible", await OneAsync("KdNr. 10877, ReNr. 20260318"));
+        Assert.Equal("transaction possible", await OneAsync("KdNr. 10877"));
+        Assert.Equal("transaction likely", await OneAsync("KdNr. 10877, ReNr. 20260218"));
     }
 
     [Fact]

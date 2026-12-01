@@ -117,29 +117,30 @@ public sealed partial class PaymentMatchService
     }
 
     /// <summary>
-    /// Whether <paramref name="stored"/> contains the whole purpose, or all its words with digits (with at least four
-    /// digits in total: an invoice number), ignoring spaces, punctuation and case. A number must not be part of a longer
-    /// one, so "2026-1" doesn't match "2026-12" or "2026-1-7".
+    /// Whether <paramref name="stored"/> is for the same invoice, ignoring spaces, punctuation and case. After "ReNr." only
+    /// the invoice number counts. "KdNr." alone never does, as it's the same on every bill. Any other purpose must be
+    /// there in full. A number must not be part of a longer one, so "2026-1" doesn't match "2026-12" or "2026-1-7".
     /// </summary>
     internal static bool SamePurpose(string purpose, string? stored)
     {
-        var text = SearchText.Fold(stored);
-        if (text.Length == 0 || Compact(purpose).Length < 3) return false;
-        if (Contains(text, purpose)) return true;
-        var numbers = purpose.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsAsciiDigit)).ToList();
-        return numbers.Sum(w => w.Count(char.IsAsciiDigit)) >= 4 && numbers.TrueForAll(w => Contains(text, w));
+        ArgumentNullException.ThrowIfNull(purpose);
+        var wanted = purpose;
+        if (InvoiceNumber().Match(purpose) is { Success: true } invoice) wanted = invoice.Groups["n"].Value;
+        else if (OnlyCustomerNumber().IsMatch(purpose)) return false;
+        var chars = Compact(wanted);
+        if (chars.Length == 0) return false;
+        // The bank may drop, change or add a few characters between letters and digits, also inside a number.
+        var pattern = (char.IsAsciiDigit(chars[0]) ? "(?<![a-z0-9][-/_]?|[0-9][.])" : "(?<![a-z0-9])")
+            + string.Join("[^a-z0-9]{0,3}", chars.Select(c => c.ToString()))
+            + (char.IsAsciiDigit(chars[^1]) ? "(?![-/_]?[a-z0-9]|[.][0-9])" : "(?![a-z0-9])");
+        return Regex.IsMatch(SearchText.Fold(stored), pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
     }
 
-    private static bool Contains(string foldedText, string part)
-    {
-        var chars = Compact(part);
-        if (chars.Length == 0) return false;
-        static string Edge(char c, bool start) => char.IsAsciiDigit(c)
-            ? start ? "(?<![0-9][-/._]?)" : "(?![-/._]?[0-9])"
-            : start ? "(?<![a-z])" : "(?![a-z])";
-        var pattern = Edge(chars[0], true) + string.Join("[^a-z0-9]*", chars.Select(c => Regex.Escape(c.ToString()))) + Edge(chars[^1], false);
-        return Regex.IsMatch(foldedText, pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
-    }
+    [GeneratedRegex(@"(?<![\p{L}\p{N}])ReNr\b\.?(?<n>[^,;]*)", RegexOptions.IgnoreCase | RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex InvoiceNumber();
+
+    [GeneratedRegex(@"\A\s*KdNr\b[^,;]*[,;]?\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex OnlyCustomerNumber();
 
     private static string Compact(string? text) => NotAlphanumeric().Replace(SearchText.Fold(text), "");
 

@@ -54,7 +54,10 @@ Names and purposes are used exactly as sent. They may contain letters (including
 `/ ? : ( ) . , ' + - & * $ %`. Spaces at the start or end, and double spaces, are refused. Names can have up to 70
 characters, and purposes up to 140.
 
-In `/matches`, `standingOrdersAsOf` and `scheduledTransfersAsOf` say when the regular sync last read each kind over
+In `/matches`, a transaction is only `likely` if its purpose matches too. If the request has `ReNr.`, only the invoice
+number after it is compared. A customer number (`KdNr.`) alone never counts.
+
+`standingOrdersAsOf` and `scheduledTransfersAsOf` say when the regular sync last read each kind over
 FinTS (HKCDB and HKCSB), even if it was empty. `null` means that they aren't known. Orders read from ING's website don't
 change these times. After a payment is accepted or marked as sent, the regular background sync refreshes its account
 once, if background syncs are on and allowed for that login. Otherwise, the next regular sync does it.
