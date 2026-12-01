@@ -14,7 +14,6 @@ refuses the other's tokens.
 | `PaymentsApi:Oidc:RequiredScope` (`PaymentsApi__Oidc__RequiredScope`) | `payments.create` | The scope every token needs. It can't be empty. |
 | `PaymentsApi:AllowedClientId` (`PaymentsApi__AllowedClientId`) | — | The only client whose tokens are accepted (`azp` or `client_id`). |
 | `PaymentsApi:PublicUrl` (`PaymentsApi__PublicUrl`) | — | OpenBudget's address, such as `https://budget.example.org`. It's used for links to payments. |
-| `PaymentsApi:MaxAmount` (`PaymentsApi__MaxAmount`) | `1000.00` | The most one payment may be, in euros, with a dot. |
 
 It also needs `Auth:Oidc:Authority` (see [oidc-signin.md](oidc-signin.md)). The app doesn't start if the API is on and
 a setting is missing, or if both APIs share an audience. Payments also need:

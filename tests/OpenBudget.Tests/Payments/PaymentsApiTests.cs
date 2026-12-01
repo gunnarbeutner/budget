@@ -144,7 +144,7 @@ public sealed class PaymentsApiTests : IAsyncLifetime
         foreach (var (key, value) in new[]
         {
             ("Auth:Oidc:Authority", (string?)null), ("PaymentsApi:Oidc:Audiences", null), ("PaymentsApi:AllowedClientId", " "), ("PaymentsApi:PublicUrl", null),
-            ("PaymentsApi:PublicUrl", "http://budget.example.test"), ("PaymentsApi:Oidc:RequiredScope", ""), ("PaymentsApi:MaxAmount", "0"), ("PaymentsApi:MaxAmount", "1,5"),
+            ("PaymentsApi:PublicUrl", "http://budget.example.test"), ("PaymentsApi:Oidc:RequiredScope", ""),
             ("PaymentsApi:Oidc:Audiences", "a, " + FakeIdp.McpAudience),
         })
         {
@@ -160,7 +160,6 @@ public sealed class PaymentsApiTests : IAsyncLifetime
     public async Task Only_the_users_own_open_ING_current_accounts_can_pay()
     {
         var (_, json) = await _rig.SendAsync(HttpMethod.Get, "/accounts");
-        Assert.Equal("1000.00", json.GetProperty("maxAmount").GetString());
         var account = Assert.Single(json.GetProperty("accounts").EnumerateArray());
         Assert.Equal((PaymentRig.AccountId, "Giro Shared", "ING", "5030"), (account.GetProperty("id").GetString(), account.GetProperty("name").GetString(),
             account.GetProperty("bank").GetString(), account.GetProperty("ibanEnd").GetString()));
@@ -236,7 +235,6 @@ public sealed class PaymentsApiTests : IAsyncLifetime
     [InlineData("amount", "1,00")]
     [InlineData("amount", "01.00")]
     [InlineData("amount", "1.00\n")]
-    [InlineData("amount", "1000.01")]
     [InlineData("amount", 20.00)]
     [InlineData("currency", "USD")]
     [InlineData("purpose", "Trailing ")]

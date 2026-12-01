@@ -319,7 +319,7 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     [Fact]
     public async Task It_changes_nothing_and_checks_its_fields()
     {
-        var body = PaymentRig.Request("5000.00"); // more than can be paid here
+        var body = PaymentRig.Request("5000.00");
         Assert.Equal(HttpStatusCode.OK, (await _rig.SendAsync(HttpMethod.Post, "/matches", body)).Status);
         body["iban"] = "DE00";
         var (status, json) = await _rig.SendAsync(HttpMethod.Post, "/matches", body);

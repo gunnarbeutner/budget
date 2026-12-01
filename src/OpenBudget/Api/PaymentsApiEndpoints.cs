@@ -49,7 +49,6 @@ public static class PaymentsApiEndpoints
     {
         var config = app.Configuration;
         if (!PaymentsApiOptions.Enabled(config)) return;
-        var maxAmount = PaymentsApiOptions.MaxAmount(config)!.Value;
         var publicUrl = PaymentsApiOptions.PublicAddress(config)!;
 
         var policy = new AuthorizationPolicyBuilder(OidcSignIn.PaymentsJwtScheme).RequireAuthenticatedUser().Build();
@@ -66,7 +65,6 @@ public static class PaymentsApiEndpoints
         {
             accounts = (await payments.AccountsAsync(UserId(http), ct)).Where(a => a.Ready)
                 .Select(a => new { id = a.Id.ToString(CultureInfo.InvariantCulture), name = a.Name, bank = "ING", ibanEnd = a.Iban[^4..] }),
-            maxAmount = maxAmount.ToString("0.00", CultureInfo.InvariantCulture),
         }));
 
         api.MapPost("/matches", async (HttpContext http, PaymentMatchService matches, CancellationToken ct) =>
@@ -74,8 +72,7 @@ public static class PaymentsApiEndpoints
             using var body = await ReadBodyAsync(http.Request, ct);
             if (body == null) return Invalid(null);
             var invoice = PaymentValidation.ReadDetails(body.RootElement, out var field);
-            // an invoice above the limit can't be paid here, but may have been paid elsewhere
-            if (invoice == null || (field = PaymentValidation.Invalid(invoice, null)) != null) return Invalid(field);
+            if (invoice == null || (field = PaymentValidation.Invalid(invoice)) != null) return Invalid(field);
             return await matches.FindAsync(UserId(http), invoice, ct) is { } found ? Results.Ok(found) : Unavailable();
         });
 
@@ -95,7 +92,7 @@ public static class PaymentsApiEndpoints
             // A repeated request gets its payment, even if it wouldn't be valid any more (its date has passed, say).
             if (await store.FindExistingAsync(userId, paymentId, request, ct) is { } known) return Created(known.Result, known.Payment);
 
-            if (PaymentValidation.Invalid(details, maxAmount) is { } invalid) return Invalid(invalid);
+            if (PaymentValidation.Invalid(details) is { } invalid) return Invalid(invalid);
             if (PaymentValidation.ExecutionDate(dateText, time.GetUtcNow()) is not { } date) return Invalid("executionDate");
             var account = (await payments.AccountsAsync(userId, ct)).Find(a => a.Id.ToString(CultureInfo.InvariantCulture) == accountId);
             if (account == null) return Invalid("accountId");

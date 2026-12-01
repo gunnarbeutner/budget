@@ -54,13 +54,13 @@ public static partial class PaymentValidation
     public static string? Text(JsonElement body, string name) =>
         body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    /// <summary>The first field that isn't valid, or null. <paramref name="maxAmount"/> null: no limit.</summary>
-    public static string? Invalid(PaymentDetails d, decimal? maxAmount)
+    /// <summary>The first field that isn't valid, or null. The bank has its own limits for amounts.</summary>
+    public static string? Invalid(PaymentDetails d)
     {
         ArgumentNullException.ThrowIfNull(d);
         if (d.Recipient.Length == 0 || !ValidText(d.Recipient, MaxRecipient)) return "recipient";
         if (!ValidIban(d.Iban)) return "iban";
-        if (!AmountRegex().IsMatch(d.Amount) || d.Value <= 0 || d.Value > maxAmount) return "amount";
+        if (!AmountRegex().IsMatch(d.Amount) || d.Value <= 0) return "amount";
         if (d.Currency != "EUR") return "currency";
         return ValidText(d.Purpose, MaxPurpose) ? null : "purpose";
     }
