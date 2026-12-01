@@ -86,8 +86,9 @@ public static class PaymentsApiEndpoints
             if (PaymentValidation.Text(root, "accountId") is not { } accountId) return Invalid("accountId");
             if (PaymentValidation.ReadDetails(root, out var field) is not { } details) return Invalid(field);
             if (PaymentValidation.Text(root, "executionDate") is not { } dateText) return Invalid("executionDate");
+            // required by the API, but it does nothing any more
             if (!root.TryGetProperty("allowDuplicate", out var allow) || allow.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return Invalid(null);
-            var request = new PaymentRequest(accountId, details, dateText, allow.GetBoolean());
+            var request = new PaymentRequest(accountId, details, dateText);
 
             // A repeated request gets its payment, even if it wouldn't be valid any more (its date has passed, say).
             if (await store.FindExistingAsync(userId, paymentId, request, ct) is { } known) return Created(known.Result, known.Payment);
@@ -125,7 +126,7 @@ public static class PaymentsApiEndpoints
             PaymentCreation.Created => Results.Json(View(payment!), statusCode: StatusCodes.Status202Accepted),
             PaymentCreation.Existing => Results.Ok(View(payment!)),
             PaymentCreation.IdConflict => Error(StatusCodes.Status409Conflict, "id_conflict", "This ID was already used."),
-            PaymentCreation.Duplicate => Error(StatusCodes.Status409Conflict, "duplicate", "A payment with the same IBAN, amount and purpose exists.",
+            PaymentCreation.Duplicate => Error(StatusCodes.Status409Conflict, "duplicate", "A payment with the same IBAN, amount and purpose is still open.",
                 existing: payment),
             _ => Unavailable(),
         };

@@ -18,7 +18,7 @@ public sealed record PaymentMatches(IReadOnlyList<PaymentMatch> Matches, IReadOn
 
 /// <summary>
 /// Finds what may already cover an invoice, in data OpenBudget already has: standing orders, scheduled transfers and
-/// transactions the user can see (through the user-scoped context), and their own payments. It changes nothing.
+/// transactions the user can see (through the user-scoped context), and their own open and unknown payments. It changes nothing.
 /// </summary>
 public sealed partial class PaymentMatchService
 {
@@ -39,7 +39,7 @@ public sealed partial class PaymentMatchService
         _clock = clock;
     }
 
-    /// <summary>The matches, or null when the user's payments can't be read (another secrets key).</summary>
+    /// <summary>The matches, or null when the user's open payments can't be read (another secrets key).</summary>
     public async Task<PaymentMatches?> FindAsync(string userId, PaymentDetails invoice, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(invoice);
@@ -66,8 +66,13 @@ public sealed partial class PaymentMatchService
 
         foreach (var p in await _store.ListAsync(userId, ct))
         {
-            if (p.State is PaymentState.Failed or PaymentState.Cancelled) continue;
-            if (_store.Details(p) is not { } d) return null;
+            // Accepted ones come from the synced orders and bookings.
+            if (p.State > PaymentState.Unknown) continue;
+            if (_store.Details(p) is not { } d)
+            {
+                if (p.State < PaymentState.Unknown) return null;
+                continue;
+            }
             if (d.Iban != invoice.Iban || d.Cents != invoice.Cents) continue;
             found.Add(new PaymentMatch("payment", Likely, Name(p.AccountId), d.Recipient, d.Amount, d.Currency, d.Purpose, p.ExecutionDate,
                 null, null, null, p.Id.ToString("D"), PaymentText.Of(p.State)));

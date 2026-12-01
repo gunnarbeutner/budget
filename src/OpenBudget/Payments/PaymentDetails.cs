@@ -18,7 +18,7 @@ public sealed record PaymentDetails(string Recipient, string Iban, string Amount
 }
 
 /// <summary>A request to create a payment, not yet checked (except that every field is there).</summary>
-public sealed record PaymentRequest(string AccountId, PaymentDetails Details, string ExecutionDate, bool AllowDuplicate)
+public sealed record PaymentRequest(string AccountId, PaymentDetails Details, string ExecutionDate)
 {
     public override string ToString() => nameof(PaymentRequest);
 }

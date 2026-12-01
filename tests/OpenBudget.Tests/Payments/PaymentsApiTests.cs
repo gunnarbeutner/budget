@@ -351,61 +351,123 @@ public sealed class PaymentsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, (await _rig.PutAsync(p.Id, PaymentRig.Request())).Status); // although it couldn't be created now
     }
 
-    [Fact]
-    public async Task Duplicates_are_refused_by_state()
+    private Task EditAsync(Guid id, Action<Payment> change) => EditAsync(async db => change(await db.Payments.SingleAsync(p => p.Id == id)));
+
+    private async Task EditAsync(Func<BudgetDbContext, Task> change)
+    {
+        await using var db = await _rig.Host.System.CreateDbContextAsync();
+        await change(db);
+        await db.SaveChangesAsync();
+    }
+
+    [Theory]
+    [InlineData(PaymentState.Queued, false)]
+    [InlineData(PaymentState.SigningIn, false)]
+    [InlineData(PaymentState.Filling, false)]
+    [InlineData(PaymentState.Checking, false)]
+    [InlineData(PaymentState.Submitting, true)]
+    [InlineData(PaymentState.AwaitingApproval, true)]
+    [InlineData(PaymentState.NeedsUser, false)]
+    [InlineData(PaymentState.NeedsUser, true)]
+    public async Task Only_open_payments_block_the_same_one_whatever_allowDuplicate_says(PaymentState state, bool submitted)
     {
         var first = await _rig.PayAsync();
-        async Task<(HttpStatusCode, string?, string?)> DuplicateAsync(bool allow)
+        await EditAsync(first.Id, p => (p.State, p.MayBeSubmitted) = (state, submitted));
+        foreach (var allow in new[] { false, true })
         {
             var (status, json) = await _rig.PutAsync(Guid.NewGuid(), PaymentRig.Request(allowDuplicate: allow));
-            if (status == HttpStatusCode.Accepted) return (status, null, null);
             var error = json.GetProperty("error");
-            return (status, error.GetProperty("existingId").GetString(), error.GetProperty("existingState").GetString());
+            Assert.Equal((HttpStatusCode.Conflict, "duplicate", first.Id.ToString("D"), PaymentText.Of(state)),
+                (status, Code(json), error.GetProperty("existingId").GetString(), error.GetProperty("existingState").GetString()));
         }
-        Assert.Equal((HttpStatusCode.Conflict, first.Id.ToString("D"), "accepted"), await DuplicateAsync(false));
-
-        // an open one always blocks, even beside an accepted one
-        var open = Guid.NewGuid();
-        using (_rig.Syncs.TryReserve(_rig.LoginId))
-        {
-            Assert.Equal(HttpStatusCode.Accepted, (await _rig.PutAsync(open, PaymentRig.Request(allowDuplicate: true))).Status);
-            Assert.Equal((HttpStatusCode.Conflict, open.ToString("D"), "queued"), await DuplicateAsync(true));
-            Assert.True(await _rig.Service.CancelAsync(_rig.Alice, open));
-            await _rig.DoneAsync(open);
-        }
-
-        // so does an unknown one, until its owner resolves it
-        _rig.Bank.AfterNext = FakePage.Other;
-        var unknown = Guid.NewGuid();
-        await _rig.PutAsync(unknown, PaymentRig.Request(allowDuplicate: true));
-        Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(unknown)).State);
-        Assert.Equal((HttpStatusCode.Conflict, unknown.ToString("D"), "unknown"), await DuplicateAsync(true));
-        Assert.False(await _rig.Service.ResolveAsync(_rig.Bob, unknown, sent: false));
-        Assert.True(await _rig.Service.ResolveAsync(_rig.Alice, unknown, sent: false));
-        Assert.Equal("failed", (await _rig.GetAsync(unknown)).Json.GetProperty("state").GetString());
-        Assert.Equal(2, _rig.Bank.NextClicks); // resolving never sends anything
-        Assert.Equal((HttpStatusCode.Conflict, first.Id.ToString("D"), "accepted"), await DuplicateAsync(false));
-
-        // the unique index holds even without the check
-        await using var db = await _rig.Host.System.CreateDbContextAsync();
-        foreach (var state in new[] { PaymentState.Queued, PaymentState.Unknown })
-        {
-            var id = Guid.NewGuid();
-            db.Payments.Add(new Payment { Id = id, OwnerUserId = _rig.Alice, DetailsHash = "x", DuplicateKey = "same", Reference = PaymentStore.ReferenceOf(id), State = state });
-        }
-        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        // another purpose or amount is another payment
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync("Rechnung 2")).State);
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync(amount: "20.01")).State);
+        Assert.True(await _rig.Store.EndAsync(first.Id, PaymentReason.Connection));
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync()).State);
     }
 
     [Fact]
-    public async Task With_another_secrets_key_nothing_is_paid()
+    public async Task After_every_end_state_the_same_invoice_can_be_paid_with_a_new_id()
+    {
+        async Task EndedAsync(Payment p, PaymentState state)
+        {
+            Assert.Equal((state, null), (p.State, p.DuplicateKey));
+            Assert.Equal(HttpStatusCode.OK, (await _rig.PutAsync(p.Id, PaymentRig.Request())).Status); // the same id never runs again
+        }
+        await EndedAsync(await _rig.PayAsync(), PaymentState.Accepted);
+        await EndedAsync(await _rig.PayAsync(), PaymentState.Accepted);
+        _rig.Bank.AfterNext = FakePage.Other;
+        await EndedAsync(await _rig.PayAsync(), PaymentState.Unknown);
+        await EndedAsync(await _rig.PayAsync(), PaymentState.Unknown);
+        Assert.Equal(4, _rig.Bank.NextClicks);
+        _rig.Bank.Links = _ => 0;
+        await EndedAsync(await _rig.PayAsync(), PaymentState.Failed);
+        using (_rig.Syncs.TryReserve(_rig.LoginId))
+        {
+            var id = Guid.NewGuid();
+            await _rig.PutAsync(id, PaymentRig.Request());
+            Assert.True(await _rig.Service.CancelAsync(_rig.Alice, id));
+            await EndedAsync(await _rig.DoneAsync(id), PaymentState.Cancelled);
+        }
+        await EndedAsync(await _rig.PayAsync(), PaymentState.Failed);
+        Assert.Equal(4, _rig.Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task The_start_frees_the_key_of_ended_payments_and_the_index_allows_only_one_open_one()
+    {
+        var old = await _rig.PayAsync();
+        var key = new string('a', 64);
+        await EditAsync(old.Id, p => (p.State, p.DuplicateKey) = (PaymentState.Unknown, key)); // as the live version left it
+        Payment Open()
+        {
+            var id = Guid.NewGuid();
+            return new Payment { Id = id, OwnerUserId = _rig.Alice, DetailsHash = "x", DuplicateKey = key, Reference = PaymentStore.ReferenceOf(id) };
+        }
+        await Assert.ThrowsAsync<DbUpdateException>(() => EditAsync(async db => await db.AddAsync(Open())));
+        await _rig.Service.StartAsync(CancellationToken.None);
+        Assert.Equal((PaymentState.Unknown, null), ((await _rig.Store.GetAsync(_rig.Alice, old.Id))!.State, (await _rig.Store.GetAsync(_rig.Alice, old.Id))!.DuplicateKey));
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync()).State);
+        await EditAsync(async db => await db.AddAsync(Open()));
+        await Assert.ThrowsAsync<DbUpdateException>(() => EditAsync(async db => await db.AddAsync(Open())));
+    }
+
+    [Fact]
+    public async Task A_payment_can_end_at_the_same_time_as_a_new_request()
+    {
+        for (var i = 0; i < 15; i++)
+        {
+            var first = await _rig.PayAsync("Runde " + i);
+            var clicks = _rig.Bank.NextClicks;
+            await EditAsync(first.Id, p => p.State = PaymentState.AwaitingApproval);
+            var id = Guid.NewGuid();
+            var end = Task.Run(() => _rig.Store.EndAsync(first.Id, PaymentReason.Connection));
+            var put = Task.Run(() => _rig.PutAsync(id, PaymentRig.Request(purpose: "Runde " + i)));
+            Assert.True(await end);
+            var (status, json) = await put;
+            Assert.True(status == HttpStatusCode.Accepted || (status, Code(json)) == (HttpStatusCode.Conflict, "duplicate"), json.ToString());
+            await _rig.Service.WhenDoneAsync(id);
+            Assert.Equal(status == HttpStatusCode.Accepted ? 1 : 0, _rig.Bank.NextClicks - clicks);
+        }
+    }
+
+    [Fact]
+    public async Task With_another_secrets_key_only_open_payments_block()
     {
         var p = await _rig.PayAsync();
-        await using (var db = await _rig.Host.System.CreateDbContextAsync())
-            await db.Payments.ExecuteUpdateAsync(s => s.SetProperty(x => x.EncryptedDetails, "v1:AAAA").SetProperty(x => x.DetailsHash, "x"));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await _rig.PutAsync(Guid.NewGuid(), PaymentRig.Request(allowDuplicate: true))).Status);
+        await EditAsync(p.Id, x => (x.EncryptedDetails, x.DetailsHash, x.State) = ("v1:AAAA", "x", PaymentState.Queued));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await _rig.PutAsync(Guid.NewGuid(), PaymentRig.Request())).Status);
         Assert.Equal(HttpStatusCode.Conflict, (await _rig.PutAsync(p.Id, PaymentRig.Request())).Status);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await _rig.SendAsync(HttpMethod.Post, "/matches", PaymentRig.Request())).Status);
         Assert.Equal(1, _rig.Bank.NextClicks);
+        foreach (var state in new[] { PaymentState.Unknown, PaymentState.Accepted, PaymentState.Failed, PaymentState.Cancelled })
+        {
+            await EditAsync(p.Id, x => x.State = state);
+            Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync(state.ToString())).State);
+            Assert.Equal(HttpStatusCode.OK, (await _rig.SendAsync(HttpMethod.Post, "/matches", PaymentRig.Request())).Status);
+            Assert.Equal(HttpStatusCode.Conflict, (await _rig.PutAsync(p.Id, PaymentRig.Request())).Status); // and never runs again
+        }
     }
 
     // ---- other users, deleting, the pages ----
@@ -418,7 +480,6 @@ public sealed class PaymentsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await _rig.GetAsync(p.Id, bob)).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{p.Id:D}/cancel", null, bob)).Status);
         Assert.Empty(await _rig.Store.ListAsync(_rig.Bob));
-        Assert.False(await _rig.Store.DeleteAsync(_rig.Bob, p.Id));
 
         await using (var db = await _rig.Host.System.CreateDbContextAsync())
         {
@@ -436,38 +497,101 @@ public sealed class PaymentsApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Redirect, (await AppTestHost.GetAsync(anonymous, "/payments/" + p.Id.ToString("D"))).Status);
     }
 
-    [Fact]
-    public async Task Deleting_forgets_the_details_but_the_id_never_runs_again()
+    [Theory]
+    [InlineData(PaymentState.Unknown, "unknown")]
+    [InlineData(PaymentState.Accepted, "accepted")]
+    [InlineData(PaymentState.Failed, "failed")]
+    [InlineData(PaymentState.Cancelled, "cancelled")]
+    public async Task Ten_minutes_after_the_end_only_the_result_is_left_and_the_id_never_runs_again(PaymentState state, string name)
     {
         var p = await _rig.PayAsync();
-        Assert.True(await _rig.Store.DeleteAsync(_rig.Alice, p.Id));
-        Assert.False(await _rig.Store.DeleteAsync(_rig.Alice, p.Id));
-        Assert.Equal(HttpStatusCode.NotFound, (await _rig.GetAsync(p.Id)).Status);
-        Assert.Empty(await _rig.Store.ListAsync(_rig.Alice));
-        await using (var db = await _rig.Host.System.CreateDbContextAsync())
-        {
-            var row = await db.Payments.SingleAsync(x => x.Id == p.Id);
-            Assert.Equal((null, null, 0L, _rig.Alice), (row.EncryptedDetails, row.DuplicateKey, row.AccountId, row.OwnerUserId));
-        }
-        // what a client does after the 404: the same request again
-        var (status, json) = await _rig.PutAsync(p.Id, PaymentRig.Request());
-        Assert.Equal((HttpStatusCode.OK, "accepted"), (status, json.GetProperty("state").GetString()));
-        Assert.Equal(HttpStatusCode.Conflict, (await _rig.PutAsync(p.Id, PaymentRig.Request("30.00"))).Status);
-        Assert.Equal(HttpStatusCode.Conflict, (await _rig.PutAsync(p.Id, PaymentRig.Request(), _rig.Token(FakeIdp.BobSub))).Status);
-        Assert.Equal(1, _rig.Bank.NextClicks);
-        // the duplicate check is gone with it
-        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync()).State);
+        await EditAsync(p.Id, x => (x.State, x.Reason, x.UpdatedAt) = (state, PaymentReason.Connection, DateTime.UtcNow.AddMinutes(-9)));
+        await _rig.Store.CleanUpAsync(default);
+        Assert.NotNull((await _rig.Store.ListAsync(_rig.Alice)).Single().EncryptedDetails);
 
-        _rig.Bank.AfterNext = FakePage.Other;
-        var unknown = await _rig.PayAsync("unknown");
-        Assert.False(await _rig.Store.DeleteAsync(_rig.Alice, unknown.Id));
-        using (_rig.Syncs.TryReserve(_rig.LoginId))
+        var ended = DateTime.UtcNow.AddMinutes(-10);
+        await EditAsync(p.Id, x => (x.UpdatedAt, x.DuplicateKey) = (ended, "left by the live version"));
+        await _rig.Store.CleanUpAsync(default);
+        await HiddenAsync(p, name);
+        Assert.Equal(ended, (await _rig.Store.GetAsync(_rig.Alice, p.Id))!.UpdatedAt); // when it ended
+        // the same invoice with a new id is a new payment
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync()).State);
+        Assert.Equal(2, _rig.Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task A_payment_deleted_by_hand_before_still_returns_its_result()
+    {
+        var p = await _rig.PayAsync();
+        await EditAsync(p.Id, x => (x.Deleted, x.EncryptedDetails, x.DuplicateKey, x.NameCheck, x.AccountId, x.BankLoginId) = (true, null, null, null, 0, 0));
+        await HiddenAsync(p, "accepted");
+    }
+
+    private async Task HiddenAsync(Payment p, string state)
+    {
+        Assert.Empty(await _rig.Store.ListAsync(_rig.Alice));
+        var row = (await _rig.Store.GetAsync(_rig.Alice, p.Id))!;
+        Assert.Equal((true, null, null, 0L, 0), (row.Deleted, row.EncryptedDetails, row.DuplicateKey, row.AccountId, row.BankLoginId));
+        Assert.Equal((_rig.Alice, p.Reference, p.DetailsHash, p.ExecutionDate), (row.OwnerUserId, row.Reference, row.DetailsHash, row.ExecutionDate));
+        var clicks = _rig.Bank.NextClicks;
+        foreach (var (status, json) in new[] { await _rig.GetAsync(p.Id), await _rig.PutAsync(p.Id, PaymentRig.Request()) })
+            Assert.Equal((HttpStatusCode.OK, state, "wait"), (status, json.GetProperty("state").GetString(), json.GetProperty("approve").GetString()));
+        Assert.Equal(HttpStatusCode.Conflict, (await _rig.PutAsync(p.Id, PaymentRig.Request("30.00"))).Status);
+        var bob = _rig.Token(FakeIdp.BobSub);
+        Assert.Equal(HttpStatusCode.NotFound, (await _rig.GetAsync(p.Id, bob)).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await _rig.PutAsync(p.Id, PaymentRig.Request(), bob)).Status);
+        Assert.Equal(clicks, _rig.Bank.NextClicks);
+        Assert.DoesNotContain((await _rig.SendAsync(HttpMethod.Post, "/matches", PaymentRig.Request())).Json.GetProperty("matches").EnumerateArray(),
+            m => m.GetProperty("kind").GetString() == "payment");
+
+        using var alice = await _rig.Host.LoggedInClientAsync("alice");
+        var page = (await AppTestHost.GetAsync(alice, "/payments/" + p.Id.ToString("D"))).Body;
+        Assert.Contains($"data-state=\"{row.State}\"", page, StringComparison.Ordinal);
+        foreach (var gone in new[] { PaymentRig.Recipient, PaymentRig.PayeeIban, p.Reference, "<dt" })
+            Assert.DoesNotContain(gone, page, StringComparison.Ordinal);
+        using var bobsPage = await _rig.Host.LoggedInClientAsync("bob");
+        Assert.DoesNotContain("data-state", (await AppTestHost.GetAsync(bobsPage, "/payments/" + p.Id.ToString("D"))).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Open_payments_are_never_cleaned_up()
+    {
+        var p = await _rig.PayAsync();
+        foreach (var state in Enum.GetValues<PaymentState>().Where(s => s < PaymentState.Unknown))
         {
-            var open = Guid.NewGuid();
-            await _rig.PutAsync(open, PaymentRig.Request(purpose: "open"));
-            Assert.False(await _rig.Store.DeleteAsync(_rig.Alice, open));
-            await _rig.Service.CancelAsync(_rig.Alice, open);
-            Assert.True(await _rig.Store.DeleteAsync(_rig.Alice, open));
+            await EditAsync(p.Id, x => (x.State, x.UpdatedAt) = (state, DateTime.UtcNow.AddYears(-1)));
+            await _rig.Store.CleanUpAsync(default);
+            var row = (await _rig.Store.GetAsync(_rig.Alice, p.Id))!;
+            Assert.Equal((false, p.EncryptedDetails, p.AccountId), (row.Deleted, row.EncryptedDetails, row.AccountId));
         }
+    }
+
+    [Fact]
+    public async Task The_service_cleans_up_by_itself()
+    {
+        using var rig = new PaymentRig();
+        rig.Options.CleanUpInterval = TimeSpan.FromMilliseconds(20);
+        await rig.SeedAsync();
+        var p = await rig.PayAsync();
+        await using (var db = await rig.Host.System.CreateDbContextAsync())
+            await db.Payments.ExecuteUpdateAsync(s => s.SetProperty(x => x.UpdatedAt, DateTime.UtcNow.AddMinutes(-11)));
+        await rig.WaitAsync(p.Id, x => x.Deleted);
+    }
+
+    [Theory]
+    [InlineData("en", "It isn't certain whether the transfer was sent. If it was, it will appear under Scheduled after the next sync.")]
+    [InlineData("de", "Falls ja, erscheint sie nach der nächsten Synchronisierung unter „Geplant“.")]
+    public async Task The_page_explains_an_unknown_payment_and_asks_nothing(string language, string text)
+    {
+        _rig.Bank.AfterNext = FakePage.Other;
+        var p = await _rig.PayAsync();
+        using var alice = await _rig.Host.LoggedInClientAsync("alice");
+        alice.DefaultRequestHeaders.AcceptLanguage.ParseAdd(language);
+        var page = WebUtility.HtmlDecode((await AppTestHost.GetAsync(alice, "/payments/" + p.Id.ToString("D"))).Body);
+        Assert.Contains(text, page, StringComparison.Ordinal);
+        Assert.Contains(PaymentRig.Recipient, page, StringComparison.Ordinal);
+        var list = (await AppTestHost.GetAsync(alice, "/payments")).Body;
+        foreach (var gone in new[] { "payment-resolve", "payment-checked", "payment-sent", "payment-delete" })
+            Assert.DoesNotContain(gone, page + list, StringComparison.Ordinal);
     }
 }

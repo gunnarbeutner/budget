@@ -76,18 +76,6 @@
   <data name="Unreadable" xml:space="preserve">
     <value>Details nicht lesbar</value>
   </data>
-  <data name="Delete" xml:space="preserve">
-    <value>Löschen</value>
-  </data>
-  <data name="Delete_Warning" xml:space="preserve">
-    <value>Das löscht die Überweisung nur in OpenBudget, nicht bei der ING. OpenBudget erkennt danach keine Duplikate davon mehr. Dieselbe Rechnung könnte also mit einem neuen Auftrag noch einmal bezahlt werden.</value>
-  </data>
-  <data name="Delete_Confirm" xml:space="preserve">
-    <value>Überweisung löschen</value>
-  </data>
-  <data name="Back" xml:space="preserve">
-    <value>Zurück</value>
-  </data>
   <data name="All" xml:space="preserve">
     <value>Alle Überweisungen</value>
   </data>
@@ -127,18 +115,6 @@
   <data name="TakeOver_Hint" xml:space="preserve">
     <value>Du steuerst diese Seite. Prüfe alle Werte und das Konto, von dem bezahlt wird, bevor du weitermachst. OpenBudget liest nur noch das Ergebnis. Die Seite schließt sich nach etwa 15 Minuten.</value>
   </data>
-  <data name="Resolve_Intro" xml:space="preserve">
-    <value>OpenBudget weiß nicht, ob die Überweisung gesendet wurde. Prüfe es in der App oder auf der Website der ING, auch bei den Terminüberweisungen. OpenBudget sendet sie nie noch einmal.</value>
-  </data>
-  <data name="Resolve_Checked" xml:space="preserve">
-    <value>Ich habe das bei der ING geprüft.</value>
-  </data>
-  <data name="Resolve_Sent" xml:space="preserve">
-    <value>Sie wurde gesendet</value>
-  </data>
-  <data name="Resolve_NotSent" xml:space="preserve">
-    <value>Sie wurde nicht gesendet</value>
-  </data>
   <data name="State_Queued" xml:space="preserve">
     <value>Wartet</value>
   </data>
@@ -161,10 +137,10 @@
     <value>Du wirst gebraucht</value>
   </data>
   <data name="State_Unknown" xml:space="preserve">
-    <value>Unklar: bei der ING prüfen</value>
+    <value>Nicht sicher</value>
   </data>
   <data name="State_Accepted" xml:space="preserve">
-    <value>Von der ING oder dir bestätigt</value>
+    <value>Von der ING bestätigt</value>
   </data>
   <data name="State_Failed" xml:space="preserve">
     <value>Nicht gesendet</value>
@@ -219,5 +195,8 @@
   </data>
   <data name="Reason_BankError" xml:space="preserve">
     <value>Die ING hat einen Fehler gemeldet.</value>
+  </data>
+  <data name="Unknown_Hint" xml:space="preserve">
+    <value>Es ist nicht sicher, ob die Überweisung gesendet wurde. Falls ja, erscheint sie nach der nächsten Synchronisierung unter „Geplant“.</value>
   </data>
 </root>

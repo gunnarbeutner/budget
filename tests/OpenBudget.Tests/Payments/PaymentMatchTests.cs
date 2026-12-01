@@ -234,23 +234,31 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Own_payments_match_unless_failed_or_cancelled_and_never_someone_elses()
+    public async Task Own_open_and_unknown_payments_match_and_never_someone_elses()
     {
-        var accepted = await _rig.PayAsync("Rechnung 1");
-        var m = Assert.Single(await MatchesAsync());
-        Assert.Equal(("payment", "likely", accepted.Id.ToString("D"), "accepted"), (m.GetProperty("kind").GetString(), m.GetProperty("strength").GetString(),
-            m.GetProperty("paymentId").GetString(), m.GetProperty("state").GetString()));
-        Assert.Empty(await MatchesAsync(token: _rig.Token(FakeIdp.BobSub)));
-        await _rig.PayAsync("Anderer Betrag", "20.01");
-
-        _rig.Bank.AfterNext = FakePage.Other;
-        await _rig.PayAsync("Rechnung 2");
-        Assert.Equal(["accepted", "unknown"], (await MatchesAsync()).Select(x => x.GetProperty("state").GetString()).Order(StringComparer.Ordinal));
-        _rig.Bank.Links = _ => 0;
-        await _rig.PayAsync("Rechnung 3");
-        Assert.Equal(2, (await MatchesAsync()).Count);
-        await _rig.Store.DeleteAsync(_rig.Alice, accepted.Id);
-        Assert.Single(await MatchesAsync());
+        var p = await _rig.PayAsync("Rechnung 4711");
+        foreach (var state in Enum.GetValues<PaymentState>())
+        {
+            await using (var db = await _rig.Host.System.CreateDbContextAsync())
+                await db.Payments.ExecuteUpdateAsync(s => s.SetProperty(x => x.State, state));
+            var found = await MatchesAsync();
+            if (state > PaymentState.Unknown)
+            {
+                Assert.Empty(found);
+                continue;
+            }
+            var m = Assert.Single(found);
+            Assert.Equal(("payment", "likely", p.Id.ToString("D"), PaymentText.Of(state)), (m.GetProperty("kind").GetString(),
+                m.GetProperty("strength").GetString(), m.GetProperty("paymentId").GetString(), m.GetProperty("state").GetString()));
+            Assert.Empty(await MatchesAsync(token: _rig.Token(FakeIdp.BobSub)));
+        }
+        // An accepted payment's order or booking is shown once.
+        await using (var db = await _rig.Host.System.CreateDbContextAsync())
+            await db.Payments.ExecuteUpdateAsync(s => s.SetProperty(x => x.State, PaymentState.Accepted));
+        await SetAsync(Order(ScheduledPaymentKind.Scheduled));
+        Assert.Equal("scheduledTransfer likely", await OneAsync());
+        await SetAsync(Tx());
+        Assert.Equal("transaction likely", await OneAsync());
     }
 
     [Fact]

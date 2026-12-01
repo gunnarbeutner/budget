@@ -101,7 +101,7 @@ public partial class BudgetDbContext
         modelBuilder.Entity<Payment>().Property(p => p.State).HasConversion<int>();
         modelBuilder.Entity<Payment>().HasIndex(p => p.OwnerUserId);
         modelBuilder.Entity<Payment>().HasIndex(p => p.Reference).IsUnique();
-        // Only one open or unknown payment with the same details (see PaymentState).
+        // Only one open payment with the same details: the key is cleared when it ends (see PaymentState).
         modelBuilder.Entity<Payment>().HasIndex(p => p.DuplicateKey).IsUnique().HasFilter("State <= 7");
 
         // PortfolioPerformance data feeds the project-scoped rebalance view, so it follows the

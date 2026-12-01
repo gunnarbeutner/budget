@@ -117,13 +117,8 @@ public sealed class PaymentRefreshTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Marking_as_sent_refreshes_once_and_nothing_else_does()
+    public async Task An_unknown_payment_refreshes_once_and_failed_and_cancelled_ones_dont()
     {
-        var unknown = await UnknownAsync("a");
-        var notSent = await UnknownAsync("b");
-        await RefreshesAsync(0);
-        Assert.True(await _rig.Service.ResolveAsync(_rig.Alice, notSent.Id, sent: false));
-        Assert.False(await _rig.Service.ResolveAsync(_rig.Bob, unknown.Id, sent: true));
         _rig.Bank.Links = _ => 0;
         Assert.Equal(PaymentState.Failed, (await _rig.PayAsync("c")).State);
         using (_rig.Syncs.TryReserve(_rig.LoginId))
@@ -134,10 +129,11 @@ public sealed class PaymentRefreshTests : IAsyncLifetime
             await _rig.DoneAsync(id);
         }
         await RefreshesAsync(0);
-
-        Assert.True(await _rig.Service.ResolveAsync(_rig.Alice, unknown.Id, sent: true));
-        Assert.False(await _rig.Service.ResolveAsync(_rig.Alice, unknown.Id, sent: true));
+        _rig.Bank.Links = _ => 1;
+        var unknown = await UnknownAsync("a");
         await RefreshesAsync(1);
+        Assert.Equal(0, _fints.OpenBrowsers);
+        Assert.Equal(PaymentState.Unknown, (await _rig.Store.GetAsync(_rig.Alice, unknown.Id))!.State);
     }
 
     [Theory]

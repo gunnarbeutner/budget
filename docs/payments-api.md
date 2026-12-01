@@ -42,9 +42,9 @@ refused.
 | Request | What it does |
 | --- | --- |
 | `GET /accounts` | The user's own accounts that can pay, and the limit. Accounts shared through projects can't pay. |
-| `POST /matches` | Standing orders, scheduled transfers, transactions (any age if they are clearly for this invoice, otherwise 180 days) and own payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
-| `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. |
-| `GET /payments/{uuid}` | The state, and whether to approve. |
+| `POST /matches` | Standing orders, scheduled transfers, transactions (any age if they are clearly for this invoice, otherwise 180 days) and own open or `unknown` payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
+| `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. It's `409 duplicate` only while the user has an open payment with the same IBAN, amount and purpose. `allowDuplicate` is required but does nothing. |
+| `GET /payments/{uuid}` | The state, and whether to approve. It still returns the result after the details were deleted. |
 | `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted. |
 
 Errors look like `{ "error": { "code", "message", "field", "existingId", "existingState" } }`.
@@ -58,7 +58,7 @@ number after it is compared. A customer number (`KdNr.`) alone never counts.
 
 `standingOrdersAsOf` and `scheduledTransfersAsOf` say when the regular sync last read each kind over
 FinTS (HKCDB and HKCSB), even if it was empty. `null` means that they aren't known. Orders read from ING's website don't
-change these times. After a payment is accepted or marked as sent, the regular background sync refreshes its account
+change these times. After a payment is `accepted` or `unknown`, the regular background sync refreshes its account
 once, if background syncs are on and allowed for that login. Otherwise, the next regular sync does it.
 
 ## How a payment is never sent twice
@@ -84,17 +84,17 @@ once, if background syncs are on and allowed for that login. Otherwise, the next
   and the payment becomes `unknown`.
 - **If OpenBudget stops, or says not to approve,** the owner can open ING's page. Before showing it, OpenBudget saves
   that the transfer may have been submitted. It then only reads the page. The browser closes after about 15 minutes.
-- **If a payment is `unknown`,** the owner checks with ING and chooses "It was sent" or "It wasn't sent". Nothing is
-  sent again.
-- **Payments that have ended can be deleted,** but open and `unknown` ones can't. This also ends the duplicate check for
-  that payment. OpenBudget keeps the UUID, owner, a hash of the details, the reference, date and final state. The same
-  request only returns that state and never pays again.
+- **If a payment is `unknown`,** it isn't certain whether it was sent. If it was, the next sync should show it under
+  Scheduled. The same invoice can be paid again with a new UUID, but OpenBudget never does that by itself.
+- **About 10 minutes after a payment ends** (including `unknown`), it disappears from the list, and its recipient, IBAN,
+  amount, purpose and account links are deleted. The UUID, owner, a hash of the details, the reference, date and result
+  stay. The same request returns that result and never pays again, `GET` still works for the owner, and the payment's
+  page shows only the result. Open payments are never cleaned up.
 
 ## Stored data and logs
 
 The recipient, IBAN, amount and purpose are encrypted with `OPENBUDGET_SECRETS_KEY`. Hashes of them also use this key.
-Payments are kept until their owner deletes them. If the key changes, earlier payments can't be read, so new ones are
-refused with `503`.
+If the key changes while a payment is open, new ones are refused with `503`.
 
 Logs contain the payment's ID, its step, fixed page names, the host and numbers of elements. They never contain payment
 details, text from pages, full addresses, tokens or sign-in details.

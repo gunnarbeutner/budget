@@ -11,8 +11,8 @@
 @inject ICurrentUser CurrentUser
 @inject IStringLocalizer<Payments> L
 
-@* The signed-in user's payments made through the payments API (docs/payments-api.md): the list, where ended ones can
-   be deleted, and one payment with its state and details. Only its owner sees it, and only they can see and use the
+@* The signed-in user's payments made through the payments API (docs/payments-api.md): the list and one payment
+   with its state and details. Soon after it ended, only its result is left. Only its owner sees it, and only they can see and use the
    bank's page when the payment needs them. Nothing here ever sends a payment. *@
 
 <PageTitle>@L["PageTitle"]</PageTitle>
@@ -45,19 +45,7 @@ else if (Id == null)
                         @(d?.Recipient ?? L["Unreadable"].Value) @if (d != null) {<span> · @Formatting.FormatMoneyDe(d.Value, d.Currency)</span>}
                         <span class="small text-body-secondary d-block">@p.ExecutionDate.ToAppDate() · @L["State_" + p.State]</span>
                     </a>
-                    @if (p.State > PaymentState.Unknown)
-                    {
-                        <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => deleting = p.Id" data-testid="payment-delete">@L["Delete"]</button>
-                    }
                 </li>
-                @if (deleting == p.Id)
-                {
-                    <li class="list-group-item" data-testid="payment-delete-confirm">
-                        <p class="mb-2">@L["Delete_Warning"]</p>
-                        <button type="button" class="btn btn-sm btn-danger" @onclick="() => DeleteAsync(p.Id)" data-testid="payment-delete-yes">@L["Delete_Confirm"]</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => deleting = null">@L["Back"]</button>
-                    </li>
-                }
             }
         </ul>
     }
@@ -79,22 +67,29 @@ else
             {
                 <p class="mb-2 fw-semibold @(approve == "no" ? "text-danger" : "")" data-testid="payment-approve" data-approve="@approve">@L["Approve_" + approve]</p>
             }
-            <dl class="row mb-0">
-                @if (details != null)
-                {
-                    <dt class="col-sm-3">@L["Recipient"]</dt><dd class="col-sm-9">@details.Recipient</dd>
-                    <dt class="col-sm-3">IBAN</dt><dd class="col-sm-9">@details.Iban</dd>
-                    <dt class="col-sm-3">@L["Amount"]</dt><dd class="col-sm-9">@Formatting.FormatMoneyDe(details.Value, details.Currency)</dd>
-                    <dt class="col-sm-3">@L["Purpose"]</dt><dd class="col-sm-9">@details.Purpose</dd>
-                }
-                else
-                {
-                    <dt class="col-sm-3">@L["Recipient"]</dt><dd class="col-sm-9">@L["Unreadable"]</dd>
-                }
-                <dt class="col-sm-3">@L["Date"]</dt><dd class="col-sm-9">@payment.ExecutionDate.ToAppDate()</dd>
-                <dt class="col-sm-3">@L["Account"]</dt><dd class="col-sm-9">@account</dd>
-                <dt class="col-sm-3">@L["Reference"]</dt><dd class="col-sm-9 text-break">@payment.Reference</dd>
-            </dl>
+            @if (payment.State == PaymentState.Unknown)
+            {
+                <p class="mb-2" data-testid="payment-unknown">@L["Unknown_Hint"]</p>
+            }
+            @if (!payment.Deleted)
+            {
+                <dl class="row mb-0">
+                    @if (details != null)
+                    {
+                        <dt class="col-sm-3">@L["Recipient"]</dt><dd class="col-sm-9">@details.Recipient</dd>
+                        <dt class="col-sm-3">IBAN</dt><dd class="col-sm-9">@details.Iban</dd>
+                        <dt class="col-sm-3">@L["Amount"]</dt><dd class="col-sm-9">@Formatting.FormatMoneyDe(details.Value, details.Currency)</dd>
+                        <dt class="col-sm-3">@L["Purpose"]</dt><dd class="col-sm-9">@details.Purpose</dd>
+                    }
+                    else
+                    {
+                        <dt class="col-sm-3">@L["Recipient"]</dt><dd class="col-sm-9">@L["Unreadable"]</dd>
+                    }
+                    <dt class="col-sm-3">@L["Date"]</dt><dd class="col-sm-9">@payment.ExecutionDate.ToAppDate()</dd>
+                    <dt class="col-sm-3">@L["Account"]</dt><dd class="col-sm-9">@account</dd>
+                    <dt class="col-sm-3">@L["Reference"]</dt><dd class="col-sm-9 text-break">@payment.Reference</dd>
+                </dl>
+            }
             @if (CanCancel(payment))
             {
                 <button type="button" class="btn btn-outline-secondary mt-2" @onclick="CancelAsync" data-testid="payment-cancel">@L["Cancel"]</button>
@@ -117,20 +112,6 @@ else
         </div>
     }
 
-    @if (payment.State == PaymentState.Unknown)
-    {
-        <div class="card mb-4">
-            <div class="card-body" data-testid="payment-resolve">
-                <p>@L["Resolve_Intro"]</p>
-                <div class="form-check mb-3">
-                    <input id="payment-checked" class="form-check-input" type="checkbox" @bind="checkedWithBank" data-testid="payment-checked" />
-                    <label class="form-check-label" for="payment-checked">@L["Resolve_Checked"]</label>
-                </div>
-                <button type="button" class="btn btn-outline-secondary" disabled="@(!checkedWithBank)" @onclick="() => ResolveAsync(true)" data-testid="payment-sent">@L["Resolve_Sent"]</button>
-                <button type="button" class="btn btn-outline-secondary" disabled="@(!checkedWithBank)" @onclick="() => ResolveAsync(false)" data-testid="payment-not-sent">@L["Resolve_NotSent"]</button>
-            </div>
-        </div>
-    }
     <a href="/payments">@L["All"]</a>
 }
 </SettingsShell>
@@ -146,15 +127,11 @@ else
     private PaymentDetails? details;
     private string account = "";
     private string? screen;
-    private Guid? deleting;
-    private bool checkedWithBank;
     private bool failed;
 
     protected override async Task OnParametersSetAsync()
     {
         userId = await CurrentUser.GetUserIdAsync();
-        deleting = null;
-        checkedWithBank = false;
         failed = false;
         await LoadAsync();
     }
@@ -191,14 +168,6 @@ else
     private Task CancelAsync() => DoAsync(Service.CancelAsync(userId!, Id!.Value));
 
     private Task TakeOverAsync() => DoAsync(Service.TakeOverAsync(userId!, Id!.Value));
-
-    private Task ResolveAsync(bool sent) => checkedWithBank ? DoAsync(Service.ResolveAsync(userId!, Id!.Value, sent)) : Task.CompletedTask;
-
-    private Task DeleteAsync(Guid id)
-    {
-        deleting = null;
-        return DoAsync(Store.DeleteAsync(userId!, id));
-    }
 
     private async Task DoAsync(Task<bool> action)
     {

@@ -86,18 +86,14 @@ public sealed class PaymentStore
         if (Compare(await db.Payments.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id, ct), userId, request) is { } known) return known;
 
         var d = request.Details;
-        Payment? duplicate = null;
-        var earlier = await db.Payments.AsNoTracking()
-            .Where(p => p.OwnerUserId == userId && !p.Deleted && p.State != PaymentState.Failed && p.State != PaymentState.Cancelled)
-            .OrderBy(p => p.State).ThenByDescending(p => p.CreatedAt).ToListAsync(ct);
-        foreach (var p in earlier)
+        // Only open ones count: their requests are still being handled.
+        var open = await db.Payments.AsNoTracking().Where(p => p.OwnerUserId == userId && p.State < PaymentState.Unknown).ToListAsync(ct);
+        foreach (var p in open)
         {
             // decrypted rather than compared by hash: that would miss payments saved with another secrets key
             if (Details(p) is not { } e) return (PaymentCreation.Unavailable, null);
-            if (duplicate == null && e.Iban == d.Iban && e.Cents == d.Cents && e.Purpose == d.Purpose) duplicate = p;
+            if (e.Iban == d.Iban && e.Cents == d.Cents && e.Purpose == d.Purpose) return (PaymentCreation.Duplicate, p);
         }
-        // sorted by state, so an open or unknown one comes before an accepted one
-        if (duplicate != null && !(request.AllowDuplicate && duplicate.State == PaymentState.Accepted)) return (PaymentCreation.Duplicate, duplicate);
 
         var now = Now;
         var payment = new Payment
@@ -121,14 +117,14 @@ public sealed class PaymentStore
         return (PaymentCreation.Created, payment);
     }
 
-    /// <summary>The user's payment, unless it was deleted.</summary>
+    /// <summary>The user's payment. If it's hidden, only its result is left.</summary>
     public async Task<Payment?> GetAsync(string userId, Guid id, CancellationToken ct = default)
     {
         await using var db = await _system.CreateDbContextAsync(ct);
-        return await db.Payments.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id && p.OwnerUserId == userId && !p.Deleted, ct);
+        return await db.Payments.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id && p.OwnerUserId == userId, ct);
     }
 
-    /// <summary>The user's payments, newest first.</summary>
+    /// <summary>The user's payments that aren't hidden, newest first.</summary>
     public async Task<List<Payment>> ListAsync(string userId, CancellationToken ct = default)
     {
         await using var db = await _system.CreateDbContextAsync(ct);
@@ -192,6 +188,7 @@ public sealed class PaymentStore
     /// <summary>The bank confirmed the order.</summary>
     internal Task<bool> AcceptAsync(Guid id) =>
         UpdateAsync(id, p => p.State < PaymentState.Unknown, s => s.SetProperty(p => p.State, PaymentState.Accepted).SetProperty(p => p.MayBeSubmitted, true)
+            .SetProperty(p => p.DuplicateKey, (string?)null)
             .SetProperty(p => p.Approval, PaymentApproval.Wait).SetProperty(p => p.Reason, (PaymentReason?)null));
 
     /// <summary>
@@ -201,15 +198,19 @@ public sealed class PaymentStore
     internal Task<bool> EndAsync(Guid id, PaymentReason reason, bool mayBeSubmitted = false) =>
         UpdateAsync(id, p => p.State < PaymentState.Unknown, s => s
             .SetProperty(p => p.State, p => p.MayBeSubmitted || mayBeSubmitted ? PaymentState.Unknown : PaymentState.Failed)
-            .SetProperty(p => p.MayBeSubmitted, p => p.MayBeSubmitted || mayBeSubmitted)
+            .SetProperty(p => p.MayBeSubmitted, p => p.MayBeSubmitted || mayBeSubmitted).SetProperty(p => p.DuplicateKey, (string?)null)
             .SetProperty(p => p.Reason, reason).SetProperty(p => p.Approval, PaymentApproval.Wait));
 
-    /// <summary>After a start: nothing is resumed.</summary>
+    /// <summary>After a start: nothing is resumed, and what ended before doesn't block the same payment any more.</summary>
     public async Task EndAfterRestartAsync(CancellationToken ct)
     {
         List<Guid> open;
         await using (var db = await _system.CreateDbContextAsync(ct))
+        {
+            await db.Payments.Where(p => p.State >= PaymentState.Unknown && p.DuplicateKey != null)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.DuplicateKey, (string?)null), ct);
             open = await db.Payments.Where(p => p.State < PaymentState.Unknown).Select(p => p.Id).ToListAsync(ct);
+        }
         foreach (var id in open) await EndAsync(id, PaymentReason.Restarted);
     }
 
@@ -219,20 +220,26 @@ public sealed class PaymentStore
     internal Task<bool> CancelAsync(string userId, Guid id) =>
         UpdateAsync(id, p => p.OwnerUserId == userId && !p.Deleted && !p.MayBeSubmitted
                 && (p.State < PaymentState.Submitting || p.State == PaymentState.NeedsUser),
-            s => s.SetProperty(p => p.State, PaymentState.Cancelled).SetProperty(p => p.Reason, (PaymentReason?)null));
+            s => s.SetProperty(p => p.State, PaymentState.Cancelled).SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.Reason, (PaymentReason?)null));
 
-    /// <summary>See <see cref="PaymentService.ResolveAsync"/>.</summary>
-    internal Task<bool> ResolveAsync(string userId, Guid id, bool sent) =>
-        UpdateAsync(id, p => p.OwnerUserId == userId && p.State == PaymentState.Unknown,
-            s => s.SetProperty(p => p.State, sent ? PaymentState.Accepted : PaymentState.Failed));
+    // ---- cleaning up ----
+
+    /// <summary>How long an ended payment is shown.</summary>
+    internal static readonly TimeSpan ShownAfterEnd = TimeSpan.FromMinutes(10);
 
     /// <summary>
-    /// Deletes an ended payment, which also ends its duplicate check. The id, owner, hash and final state stay, so the
-    /// same request can't pay again.
+    /// Hides payments 10 minutes after they ended, and deletes their details. The id, owner, hash and result stay, so the
+    /// same request can't pay again and its result can still be read. Open payments are never touched.
     /// </summary>
-    public Task<bool> DeleteAsync(string userId, Guid id) =>
-        UpdateAsync(id, p => p.OwnerUserId == userId && !p.Deleted && p.State > PaymentState.Unknown,
-            s => s.SetProperty(p => p.Deleted, true).SetProperty(p => p.EncryptedDetails, (string?)null).SetProperty(p => p.DuplicateKey, (string?)null)
-                .SetProperty(p => p.TransferType, (string?)null).SetProperty(p => p.NameCheck, (PaymentNameCheck?)null)
-                .SetProperty(p => p.AccountId, 0L).SetProperty(p => p.BankLoginId, 0));
+    public async Task CleanUpAsync(CancellationToken ct)
+    {
+        var ended = Now - ShownAfterEnd;
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var due = db.Payments.Where(p => !p.Deleted && p.State >= PaymentState.Unknown && p.UpdatedAt <= ended);
+        var owners = await due.Select(p => p.OwnerUserId).Distinct().ToListAsync(ct);
+        if (owners.Count == 0) return;
+        await due.ExecuteUpdateAsync(s => s.SetProperty(p => p.Deleted, true).SetProperty(p => p.EncryptedDetails, (string?)null)
+            .SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.AccountId, 0L).SetProperty(p => p.BankLoginId, 0), ct);
+        owners.ForEach(Publish);
+    }
 }

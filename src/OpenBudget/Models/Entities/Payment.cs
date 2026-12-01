@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace OpenBudget.Models;
 
-/// <summary>A payment's state. Everything up to <see cref="Unknown"/> blocks another payment with the same details (an index relies on the order).</summary>
+/// <summary>A payment's state. Everything before <see cref="Unknown"/> is open and blocks another payment with the same details (an index relies on the order).</summary>
 public enum PaymentState
 {
     Queued = 0,
@@ -54,7 +54,7 @@ public enum PaymentReason
 
 /// <summary>
 /// A payment made through the payments API (docs/payments-api.md). The recipient, IBAN, amount and purpose are only
-/// stored encrypted. A deleted payment keeps its row without them, so its id can never be used again. State changes are
+/// stored encrypted, and deleted soon after it ended. The row stays, so its id can never be used again. State changes are
 /// conditional updates (see <see cref="OpenBudget.Payments.PaymentStore"/>), never plain saves.
 /// </summary>
 [Table("payments")]
@@ -80,7 +80,7 @@ public class Payment
     [MaxLength(64)]
     public string DetailsHash { get; set; } = string.Empty;
 
-    /// <summary>Keyed hash of owner, IBAN, amount and purpose; null once deleted. Unique among open and unknown payments.</summary>
+    /// <summary>Keyed hash of owner, IBAN, amount and purpose; null once ended. Unique (the index also covers unknown payments).</summary>
     [MaxLength(64)]
     public string? DuplicateKey { get; set; }
 
@@ -112,6 +112,6 @@ public class Payment
 
     public DateTime UpdatedAt { get; set; }
 
-    /// <summary>Deleted by its owner: hidden, but the id stays used.</summary>
+    /// <summary>Hidden a while after it ended (or deleted by its owner before): only the result is left, and the id stays used.</summary>
     public bool Deleted { get; set; }
 }

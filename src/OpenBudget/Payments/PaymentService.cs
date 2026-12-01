@@ -36,6 +36,8 @@ public sealed class PaymentOptions
     /// <summary>How long a payment waits for a sync or another payment that uses the sign-in.</summary>
     public TimeSpan QueueLimit { get; set; } = TimeSpan.FromMinutes(10);
 
+    public TimeSpan CleanUpInterval { get; set; } = TimeSpan.FromMinutes(1);
+
     public IngSites Sites { get; set; } = IngSites.Default;
 }
 
@@ -66,6 +68,7 @@ public sealed class PaymentService : IHostedService, IDisposable
     private readonly ILogger<PaymentService> _log;
     private readonly ConcurrentDictionary<Guid, Job> _jobs = new();
     private readonly CancellationTokenSource _shutdown = new();
+    private Task? _cleaning;
 
     public PaymentService(
         PaymentStore store, SystemDbContextFactory system, SecretsProtector secrets, BankSyncCoordinator syncs, BackgroundSyncService background, IWebLoginService logins,
@@ -105,8 +108,6 @@ public sealed class PaymentService : IHostedService, IDisposable
 
         public volatile bool TookOver;
 
-        public bool Accepted { get; set; }
-
         public IBrowserSession? Browser { get; set; }
 
         public Task Task { get; set; } = Task.CompletedTask;
@@ -123,13 +124,38 @@ public sealed class PaymentService : IHostedService, IDisposable
 
     // ---- starting and stopping ----
 
-    public Task StartAsync(CancellationToken cancellationToken) => _store.EndAfterRestartAsync(cancellationToken);
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await _store.EndAfterRestartAsync(cancellationToken);
+        _cleaning ??= Task.Run(() => CleanUpAsync(_shutdown.Token), CancellationToken.None);
+    }
+
+    /// <summary>Hides ended payments: at the start and about once a minute.</summary>
+    private async Task CleanUpAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                try { await _store.CleanUpAsync(ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _log.LogError("Payments could not be cleaned up ({Kind}).", ex.GetType().Name);
+                }
+                await Task.Delay(_options.CleanUpInterval, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // shutting down
+        }
+    }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         try { await _shutdown.CancelAsync(); }
         catch (ObjectDisposedException) { return; }
-        try { await Task.WhenAll(_jobs.Values.Select(j => j.Task)).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken); }
+        try { await Task.WhenAll(_jobs.Values.Select(j => j.Task).Append(_cleaning ?? Task.CompletedTask)).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken); }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { /* the next start ends them */ }
     }
 
@@ -178,14 +204,6 @@ public sealed class PaymentService : IHostedService, IDisposable
     {
         if (!await _store.CancelAsync(userId, id)) return false;
         if (_jobs.TryGetValue(id, out var job)) job.Cancel();
-        return true;
-    }
-
-    /// <summary>The owner checked with the bank what happened to an unknown payment. This never sends anything.</summary>
-    public async Task<bool> ResolveAsync(string userId, Guid id, bool sent)
-    {
-        if (!await _store.ResolveAsync(userId, id, sent)) return false;
-        if (sent && await _store.GetAsync(userId, id) is { } payment) _ = RefreshAccountAsync(payment);
         return true;
     }
 
@@ -248,20 +266,21 @@ public sealed class PaymentService : IHostedService, IDisposable
             Publish(job);
             job.Dispose();
             // only now: the browser is closed and the sign-in is free
-            if (job.Accepted) _ = RefreshAccountAsync(job.Payment);
+            _ = RefreshAccountAsync(job.Payment);
         }
     }
 
     /// <summary>
-    /// Lets the regular background sync refresh the account that paid (over FinTS, without asking for anything). It runs
+    /// If the payment may have been submitted, lets the regular background sync refresh the account that paid (over FinTS,
+    /// without asking for anything). It runs
     /// separately and never changes the payment. If it can't run now, the next regular sync does it.
     /// </summary>
     private async Task RefreshAccountAsync(Payment payment)
     {
         try
         {
-            await WhenDoneAsync(payment.Id); // a payment marked as sent may still be closing its browser
-            if (!_shutdown.IsCancellationRequested)
+            if (!_shutdown.IsCancellationRequested
+                && await _store.GetAsync(payment.OwnerUserId, payment.Id) is { State: PaymentState.Accepted or PaymentState.Unknown })
                 await _background.StartAfterPaymentAsync(payment.OwnerUserId, payment.BankLoginId, payment.AccountId, _shutdown.Token);
         }
         catch (Exception ex)
@@ -575,8 +594,7 @@ public sealed class PaymentService : IHostedService, IDisposable
             {
                 if (matches)
                 {
-                    job.Accepted = await _store.AcceptAsync(job.Id);
-                    if (job.Accepted) _log.LogInformation("Payment {Id}: accepted.", job.Id);
+                    if (await _store.AcceptAsync(job.Id)) _log.LogInformation("Payment {Id}: accepted.", job.Id);
                     return PaymentReason.Connection;
                 }
                 if (differed >= 2 || settled) return PaymentReason.SummaryMismatch;
