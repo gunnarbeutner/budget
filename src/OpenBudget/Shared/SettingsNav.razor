@@ -32,11 +32,15 @@
     {
         @Item("api-tokens", "/api-tokens", "bi-key", L["Item_ApiTokens"])
     }
+    @if (OpenBudget.Payments.PaymentsApiOptions.Enabled(Configuration))
+    {
+        @Item("payments", "/payments", "bi-send", L["Item_Payments"])
+    }
     @Item("about", "/about", "bi-info-circle", L["Item_About"])
 </nav>
 
 @code {
-    /// <summary>The highlighted section: "account", "connections", "portfolio-performance", "documents", "receipts", "assist", "api-tokens" or "about".</summary>
+    /// <summary>The highlighted section: "account", "connections", "portfolio-performance", "documents", "receipts", "assist", "api-tokens", "payments" or "about".</summary>
     [Parameter] public string? Active { get; set; }
 
     private bool needsYou;

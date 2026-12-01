@@ -664,6 +664,7 @@ public sealed class FinTsScenarioTests
         Assert.Empty(challenges);
         var refresh = step.Value!;
         Assert.Null(refresh.ScheduledError);
+        Assert.Equal([ScheduledPaymentKind.Standing, ScheduledPaymentKind.Scheduled], refresh.ScheduledKinds);
         Assert.Equal(["SO-1", "SO-2", "T-1"], refresh.Scheduled!.Select(o => o.BankOrderId));
         Assert.Equal([ScheduledPaymentKind.Standing, ScheduledPaymentKind.Standing, ScheduledPaymentKind.Scheduled], refresh.Scheduled!.Select(o => o.Kind));
         Assert.Equal(-99.90m, refresh.Scheduled![2].Amount);
@@ -690,6 +691,7 @@ public sealed class FinTsScenarioTests
             var (step, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(account, null, a, default), _ => null);
             Assert.Equal(StepStatus.Done, step.Status);
             Assert.Null(step.Value!.Scheduled);
+            Assert.Empty(step.Value.ScheduledKinds);
             Assert.Null(step.Value.ScheduledError);
         }
         Assert.DoesNotContain(rig.Server.Requests, r => r.Segments.Any(s => s.Name is "HKCDB" or "HKCSB"));
@@ -697,18 +699,56 @@ public sealed class FinTsScenarioTests
         await connector.LogoutAsync(default);
     }
 
-    [Fact]
-    public async Task A_refused_order_list_is_reported_without_failing_the_refresh()
+    [Theory]
+    [InlineData("HKCSB", ScheduledPaymentKind.Standing, "SO-1,SO-2")]
+    [InlineData("HKCDB", ScheduledPaymentKind.Scheduled, "T-1")]
+    public async Task A_refused_order_list_is_reported_without_failing_the_refresh_or_the_other_list(string refused, ScheduledPaymentKind read, string orders)
     {
-        using var rig = new Rig(b => { WithOrders(b); ServeOrders(b); b.Unsupported.Add("HKCSB"); });
+        using var rig = new Rig(b => { WithOrders(b); ServeOrders(b); b.Unsupported.Add(refused); });
         var (connector, _, _) = await rig.LoginAsync(rig.Seed("940"));
         var account = (await connector.ListAccountsAsync(default)).Single(a => a.Type == RemoteAccountType.Giro);
         var (step, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(account, null, a, default), _ => null);
 
         Assert.Equal(StepStatus.Done, step.Status);
         Assert.Equal(1234.56m, step.Value!.Balance);
-        Assert.Null(step.Value.Scheduled);
+        Assert.Equal([read], step.Value.ScheduledKinds);
+        Assert.Equal(orders, string.Join(',', step.Value.Scheduled!.Select(o => o.BankOrderId)));
         Assert.Contains("9120", step.Value.ScheduledError, StringComparison.Ordinal);
+        await connector.LogoutAsync(default);
+    }
+
+    [Fact]
+    public async Task When_both_order_lists_are_refused_neither_was_read()
+    {
+        using var rig = new Rig(b => { WithOrders(b); ServeOrders(b); b.Unsupported.Add("HKCSB"); b.Unsupported.Add("HKCDB"); });
+        var (connector, _, _) = await rig.LoginAsync(rig.Seed("940"));
+        var account = (await connector.ListAccountsAsync(default)).Single(a => a.Type == RemoteAccountType.Giro);
+        var (step, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(account, null, a, default), _ => null);
+        Assert.Null(step.Value!.Scheduled);
+        Assert.Empty(step.Value.ScheduledKinds);
+        Assert.NotNull(step.Value.ScheduledError);
+        await connector.LogoutAsync(default);
+    }
+
+    [Theory]
+    [InlineData("HKCDB", ScheduledPaymentKind.Standing)]
+    [InlineData("HKCSB", ScheduledPaymentKind.Scheduled)]
+    public async Task Only_the_order_list_the_bank_offers_was_read_also_when_it_is_empty(string offered, ScheduledPaymentKind read)
+    {
+        var other = offered == "HKCDB" ? "HKCSB" : "HKCDB";
+        using var rig = new Rig(b =>
+        {
+            WithOrders(b);
+            b.UpdText = b.UpdText.Replace($"+{other}:1", "", StringComparison.Ordinal);
+            b.Handlers[offered] = (s, rb, _) => rb.Codes(s.Number, "3010::Es liegen keine Einträge vor.");
+        });
+        var (connector, _, _) = await rig.LoginAsync(rig.Seed("940"));
+        var account = (await connector.ListAccountsAsync(default)).Single(a => a.Type == RemoteAccountType.Giro);
+        var (step, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(account, null, a, default), _ => null);
+        Assert.Empty(step.Value!.Scheduled!);
+        Assert.Equal([read], step.Value.ScheduledKinds);
+        Assert.Null(step.Value.ScheduledError);
+        Assert.DoesNotContain(rig.Server.Requests, r => r.Segments.Any(s => s.Name == other));
         await connector.LogoutAsync(default);
     }
 

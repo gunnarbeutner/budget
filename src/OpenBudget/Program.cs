@@ -72,6 +72,7 @@ builder.Services.AddScoped<CategoryRuleService>();
 builder.Services.AddScoped<CategorizationService>();
 builder.Services.AddScoped<ApiTokenService>();
 builder.Services.AddMcpApi();
+builder.Services.AddPayments();
 builder.Services.AddAssist(builder.Configuration);
 // Per-circuit holder for the browser's timezone (seeded from the tz cookie by App.razor) so all
 // pages render dates/times and "current period" decisions in the user's zone, not the server's.
@@ -213,6 +214,8 @@ app.UseMiddleware<NoUsersMiddleware>();
 
 // The MCP API answers 404 while McpApi:Enabled is off (see docs/mcp-api.md).
 app.UseMcpApiGate();
+// So does the payments API while PaymentsApi:Enabled is off (see docs/payments-api.md).
+app.UsePaymentsApiGate();
 
 app.UseRouting();
 
@@ -242,6 +245,9 @@ app.MapImporterEndpoints();
 
 // The read-only MCP API (/api/mcp/v1, personal API tokens only).
 app.MapMcpApi();
+
+// The payments API (/api/payments/v1, its own access tokens only).
+app.MapPaymentsApi();
 
 // GET /statements/{id} — a downloaded bank statement (PDF). Authorization is the account's visibility:
 // the lookup runs through a context scoped to the signed-in user, so documents of accounts they cannot

@@ -78,6 +78,14 @@ public sealed class SecretsProtector
         return Prefix + Convert.ToBase64String(payload);
     }
 
+    /// <summary>Keyed hash (hex) of <paramref name="text"/>, bound to <paramref name="purpose"/>: can't be guessed from likely texts without the key.</summary>
+    public string KeyedHash(string text, string purpose)
+    {
+        var key = HKDF.DeriveKey(HashAlgorithmName.SHA256, _key ?? throw new InvalidOperationException("The secrets key is not configured."),
+            KeyBytes, info: Encoding.UTF8.GetBytes("hash:" + purpose));
+        return Convert.ToHexStringLower(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(text)));
+    }
+
     /// <summary>Encrypts binary data (nonce + tag + ciphertext), bound to <paramref name="purpose"/>.</summary>
     public byte[] EncryptBytes(ReadOnlySpan<byte> plain, string purpose)
     {

@@ -149,7 +149,7 @@ public sealed class WebLoginService : IWebLoginService
         var now = _clock.GetUtcNow();
         var session = new WebLoginSession(
             ownerUserId, spec, browser, _options, now.UtcDateTime + _options.Timeout,
-            _loggers.CreateLogger<WebLoginSession>(), s => _sessions.TryRemove(s.Id, out _))
+            spec.Quiet ? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance : _loggers.CreateLogger<WebLoginSession>(), s => _sessions.TryRemove(s.Id, out _))
         {
             Clock = _clock,
             AskForCode = unattended == WebLoginUnattended.None ? askForCode : null,
@@ -242,6 +242,9 @@ public sealed class WebLoginSession : IAsyncDisposable
         try { ModeChanged?.Invoke(mode); }
         catch (Exception ex) { _logger.LogDebug(ex, "A web login mode listener failed."); }
     }
+
+    /// <summary>See <see cref="IBrowserSession.ObservePages"/>.</summary>
+    internal void ObservePages(Action<Uri?> onPage) => _browser.ObservePages(onPage);
 
     private DateTime? _submittedAt;
 

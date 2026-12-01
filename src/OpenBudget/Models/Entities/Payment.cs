@@ -1,0 +1,117 @@
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+
+namespace OpenBudget.Models;
+
+/// <summary>A payment's state. Everything up to <see cref="Unknown"/> blocks another payment with the same details (an index relies on the order).</summary>
+public enum PaymentState
+{
+    Queued = 0,
+    SigningIn = 1,
+    Filling = 2,
+    Checking = 3,
+    Submitting = 4,
+    AwaitingApproval = 5,
+    NeedsUser = 6,
+    Unknown = 7,
+    Accepted = 8,
+    Failed = 9,
+    Cancelled = 10,
+}
+
+/// <summary>Whether to approve in the bank's app.</summary>
+public enum PaymentApproval
+{
+    Wait = 0,
+    Yes = 1,
+    No = 2,
+}
+
+public enum PaymentNameCheck
+{
+    Match = 0,
+    Near = 1,
+    NoMatch = 2,
+    NotPossible = 3,
+    Unclear = 4,
+}
+
+public enum PaymentReason
+{
+    SignIn = 0,
+    PageChanged = 1,
+    AccountMismatch = 2,
+    ValueMismatch = 3,
+    SummaryMismatch = 4,
+    NameCheck = 5,
+    Rejected = 6,
+    Expired = 7,
+    Connection = 8,
+    Restarted = 9,
+    UserTookOver = 10,
+    BankError = 11,
+}
+
+/// <summary>
+/// A payment made through the payments API (docs/payments-api.md). The recipient, IBAN, amount and purpose are only
+/// stored encrypted. A deleted payment keeps its row without them, so its id can never be used again. State changes are
+/// conditional updates (see <see cref="OpenBudget.Payments.PaymentStore"/>), never plain saves.
+/// </summary>
+[Table("payments")]
+public class Payment
+{
+    /// <summary>The client's UUID.</summary>
+    [Key]
+    public Guid Id { get; set; }
+
+    [Required]
+    [MaxLength(450)]
+    public string OwnerUserId { get; set; } = string.Empty;
+
+    public long AccountId { get; set; }
+
+    public int BankLoginId { get; set; }
+
+    /// <summary>The details as encrypted JSON (<see cref="OpenBudget.Payments.PaymentDetails"/>); null once deleted.</summary>
+    public string? EncryptedDetails { get; set; }
+
+    /// <summary>Keyed hash of all details: recognises a repeated request.</summary>
+    [Required]
+    [MaxLength(64)]
+    public string DetailsHash { get; set; } = string.Empty;
+
+    /// <summary>Keyed hash of owner, IBAN, amount and purpose; null once deleted. Unique among open and unknown payments.</summary>
+    [MaxLength(64)]
+    public string? DuplicateKey { get; set; }
+
+    /// <summary>The end-to-end reference.</summary>
+    [Required]
+    [MaxLength(35)]
+    public string Reference { get; set; } = string.Empty;
+
+    public DateOnly ExecutionDate { get; set; }
+
+    public PaymentState State { get; set; }
+
+    /// <summary>
+    /// The submit button was clicked or could have been: set right before the click, and before the owner gets control of
+    /// the page. Never cleared. From then on, only the bank's or the owner's answer can say that it wasn't sent.
+    /// </summary>
+    public bool MayBeSubmitted { get; set; }
+
+    public PaymentApproval Approval { get; set; }
+
+    public PaymentNameCheck? NameCheck { get; set; }
+
+    public PaymentReason? Reason { get; set; }
+
+    [MaxLength(200)]
+    public string? TransferType { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+
+    /// <summary>Deleted by its owner: hidden, but the id stays used.</summary>
+    public bool Deleted { get; set; }
+}

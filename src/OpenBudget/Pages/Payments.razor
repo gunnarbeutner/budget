@@ -1,0 +1,208 @@
+@page "/payments"
+@page "/payments/{Id:guid}"
+@inherits DataChangeAwareComponent
+@using Microsoft.EntityFrameworkCore
+@using OpenBudget.Models
+@using OpenBudget.Payments
+@using OpenBudget.Services
+@inject PaymentStore Store
+@inject PaymentService Service
+@inject IDbContextFactory<BudgetDbContext> DbFactory
+@inject ICurrentUser CurrentUser
+@inject IStringLocalizer<Payments> L
+
+@* The signed-in user's payments made through the payments API (docs/payments-api.md): the list, where ended ones can
+   be deleted, and one payment with its state and details. Only its owner sees it, and only they can see and use the
+   bank's page when the payment needs them. Nothing here ever sends a payment. *@
+
+<PageTitle>@L["PageTitle"]</PageTitle>
+
+<SettingsShell Active="payments">
+<PageHeader Title="@L["Heading"]" />
+
+@if (failed)
+{
+    <div class="alert alert-warning" role="alert" data-testid="payment-failed">@L["Too_Late"]</div>
+}
+@if (!loaded)
+{
+    <p class="text-body-secondary">@L["Loading"]</p>
+}
+else if (Id == null)
+{
+    <p class="text-body-secondary">@L["Intro"]</p>
+    @if (payments.Count == 0)
+    {
+        <p class="text-body-secondary" data-testid="payments-none">@L["None"]</p>
+    }
+    else
+    {
+        <ul class="list-group mb-4" data-testid="payments-list">
+            @foreach (var (p, d) in payments)
+            {
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-2" data-testid="payment-row">
+                    <a class="text-decoration-none text-body" href="/payments/@p.Id.ToString("D")">
+                        @(d?.Recipient ?? L["Unreadable"].Value) @if (d != null) {<span> · @Formatting.FormatMoneyDe(d.Value, d.Currency)</span>}
+                        <span class="small text-body-secondary d-block">@p.ExecutionDate.ToAppDate() · @L["State_" + p.State]</span>
+                    </a>
+                    @if (p.State > PaymentState.Unknown)
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => deleting = p.Id" data-testid="payment-delete">@L["Delete"]</button>
+                    }
+                </li>
+                @if (deleting == p.Id)
+                {
+                    <li class="list-group-item" data-testid="payment-delete-confirm">
+                        <p class="mb-2">@L["Delete_Warning"]</p>
+                        <button type="button" class="btn btn-sm btn-danger" @onclick="() => DeleteAsync(p.Id)" data-testid="payment-delete-yes">@L["Delete_Confirm"]</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => deleting = null">@L["Back"]</button>
+                    </li>
+                }
+            }
+        </ul>
+    }
+}
+else if (payment == null)
+{
+    <NotFoundMessage />
+}
+else
+{
+    <div class="card mb-4">
+        <div class="card-body">
+            <h2 class="h6" data-testid="payment-state" data-state="@payment.State">@L["State_" + payment.State]</h2>
+            @if (payment.Reason is { } reason)
+            {
+                <p class="mb-2" data-testid="payment-reason">@L["Reason_" + reason]</p>
+            }
+            @if (PaymentText.Approve(payment) is { } approve && Open(payment))
+            {
+                <p class="mb-2 fw-semibold @(approve == "no" ? "text-danger" : "")" data-testid="payment-approve" data-approve="@approve">@L["Approve_" + approve]</p>
+            }
+            <dl class="row mb-0">
+                @if (details != null)
+                {
+                    <dt class="col-sm-3">@L["Recipient"]</dt><dd class="col-sm-9">@details.Recipient</dd>
+                    <dt class="col-sm-3">IBAN</dt><dd class="col-sm-9">@details.Iban</dd>
+                    <dt class="col-sm-3">@L["Amount"]</dt><dd class="col-sm-9">@Formatting.FormatMoneyDe(details.Value, details.Currency)</dd>
+                    <dt class="col-sm-3">@L["Purpose"]</dt><dd class="col-sm-9">@details.Purpose</dd>
+                }
+                else
+                {
+                    <dt class="col-sm-3">@L["Recipient"]</dt><dd class="col-sm-9">@L["Unreadable"]</dd>
+                }
+                <dt class="col-sm-3">@L["Date"]</dt><dd class="col-sm-9">@payment.ExecutionDate.ToAppDate()</dd>
+                <dt class="col-sm-3">@L["Account"]</dt><dd class="col-sm-9">@account</dd>
+                <dt class="col-sm-3">@L["Reference"]</dt><dd class="col-sm-9 text-break">@payment.Reference</dd>
+            </dl>
+            @if (CanCancel(payment))
+            {
+                <button type="button" class="btn btn-outline-secondary mt-2" @onclick="CancelAsync" data-testid="payment-cancel">@L["Cancel"]</button>
+            }
+        </div>
+    </div>
+
+    @if (screen != null)
+    {
+        <p>@L[payment.Reason == PaymentReason.SignIn ? "SignIn_Hint" : "TakeOver_Hint"]</p>
+        <RemoteBrowser SessionId="@screen" />
+    }
+    else if (CanTakeOver(payment))
+    {
+        <div class="card mb-4">
+            <div class="card-body">
+                <p>@L["TakeOver_Intro"]</p>
+                <button type="button" class="btn btn-primary" @onclick="TakeOverAsync" data-testid="payment-takeover">@L["TakeOver"]</button>
+            </div>
+        </div>
+    }
+
+    @if (payment.State == PaymentState.Unknown)
+    {
+        <div class="card mb-4">
+            <div class="card-body" data-testid="payment-resolve">
+                <p>@L["Resolve_Intro"]</p>
+                <div class="form-check mb-3">
+                    <input id="payment-checked" class="form-check-input" type="checkbox" @bind="checkedWithBank" data-testid="payment-checked" />
+                    <label class="form-check-label" for="payment-checked">@L["Resolve_Checked"]</label>
+                </div>
+                <button type="button" class="btn btn-outline-secondary" disabled="@(!checkedWithBank)" @onclick="() => ResolveAsync(true)" data-testid="payment-sent">@L["Resolve_Sent"]</button>
+                <button type="button" class="btn btn-outline-secondary" disabled="@(!checkedWithBank)" @onclick="() => ResolveAsync(false)" data-testid="payment-not-sent">@L["Resolve_NotSent"]</button>
+            </div>
+        </div>
+    }
+    <a href="/payments">@L["All"]</a>
+}
+</SettingsShell>
+
+@code {
+    /// <summary>The payment to show; null for the list.</summary>
+    [Parameter] public Guid? Id { get; set; }
+
+    private string? userId;
+    private bool loaded;
+    private List<(Payment Payment, PaymentDetails? Details)> payments = [];
+    private Payment? payment;
+    private PaymentDetails? details;
+    private string account = "";
+    private string? screen;
+    private Guid? deleting;
+    private bool checkedWithBank;
+    private bool failed;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        userId = await CurrentUser.GetUserIdAsync();
+        deleting = null;
+        checkedWithBank = false;
+        failed = false;
+        await LoadAsync();
+    }
+
+    protected override bool IsRelevantChange(DataChange change) => change.Area == DataArea.Payments;
+
+    protected override Task ReloadAfterChangeAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (userId == null) return;
+        if (Id is { } id)
+        {
+            payment = await Store.GetAsync(userId, id);
+            details = payment == null ? null : Store.Details(payment);
+            await using (var db = await DbFactory.CreateDbContextAsync())
+            {
+                var accountId = payment?.AccountId;
+                account = await db.Accounts.Where(a => a.Id == accountId).Select(a => a.Name).FirstOrDefaultAsync() ?? "";
+            }
+            screen = payment == null ? null : Service.ScreenOf(userId, id);
+        }
+        else payments = (await Store.ListAsync(userId)).Select(p => (p, Store.Details(p))).ToList();
+        loaded = true;
+    }
+
+    private static bool Open(Payment p) => p.State < PaymentState.Unknown;
+
+    private static bool CanCancel(Payment p) => !p.MayBeSubmitted && (p.State < PaymentState.Submitting || p.State == PaymentState.NeedsUser);
+
+    private static bool CanTakeOver(Payment p) =>
+        (p.State == PaymentState.NeedsUser && p.Reason != PaymentReason.SignIn) || (p.State == PaymentState.AwaitingApproval && p.Approval == PaymentApproval.No);
+
+    private Task CancelAsync() => DoAsync(Service.CancelAsync(userId!, Id!.Value));
+
+    private Task TakeOverAsync() => DoAsync(Service.TakeOverAsync(userId!, Id!.Value));
+
+    private Task ResolveAsync(bool sent) => checkedWithBank ? DoAsync(Service.ResolveAsync(userId!, Id!.Value, sent)) : Task.CompletedTask;
+
+    private Task DeleteAsync(Guid id)
+    {
+        deleting = null;
+        return DoAsync(Store.DeleteAsync(userId!, id));
+    }
+
+    private async Task DoAsync(Task<bool> action)
+    {
+        failed = !await action;
+        await LoadAsync();
+    }
+}

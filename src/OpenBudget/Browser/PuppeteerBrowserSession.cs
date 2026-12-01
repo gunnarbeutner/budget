@@ -442,6 +442,107 @@ internal sealed class PuppeteerBrowserSession : IBrowserSession
         }
     }
 
+    // ---- payments: exactly one element, real mouse and keyboard, no page text in errors ----
+
+    public bool IsConnected => Volatile.Read(ref _disposed) == 0 && !_page.IsClosed && _page.Browser.IsConnected;
+
+    public async Task<string?> ReadAsync(string function, string argument)
+    {
+        try
+        {
+            return await _page.EvaluateFunctionAsync<string?>(function, argument);
+        }
+        catch (Exception ex) when (ex is PuppeteerException or JsonException or ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<IElementHandle?> OnlyAsync(string selector, string check)
+    {
+        var all = await _page.QuerySelectorAllAsync(selector);
+        if (all.Length == 1 && await all[0].EvaluateFunctionAsync<bool>(check)) return all[0];
+        foreach (var e in all) await e.DisposeAsync();
+        return null;
+    }
+
+    public async Task<bool> ClickOnlyAsync(string selector)
+    {
+        IElementHandle? el;
+        try
+        {
+            el = await OnlyAsync(selector, "e => { const usable = " + UsableJs + "; e.scrollIntoView({ block: 'center', behavior: 'instant' }); return usable(e, true); }");
+        }
+        catch (Exception ex) when (ex is PuppeteerException or ObjectDisposedException)
+        {
+            return false;
+        }
+        if (el == null) return false;
+        await using (el)
+        {
+            try { await el.ClickAsync(); }
+            catch (Exception ex) when (ex is PuppeteerException or ObjectDisposedException)
+            {
+                throw new BrowserActionException("The click may not have worked.", ex);
+            }
+        }
+        return true;
+    }
+
+    public async Task<bool> TypeOnlyAsync(string selector, string value)
+    {
+        try
+        {
+            var el = await OnlyAsync(selector, "e => { const usable = " + UsableJs + "; return usable(e, false) && !e.readOnly; }");
+            if (el == null) return false;
+            await using (el)
+            {
+                if (!await el.EvaluateFunctionAsync<bool>("e => { e.focus(); e.select(); return document.activeElement === e; }")) return false;
+                if (await el.EvaluateFunctionAsync<bool>("e => e.value.length > 0")) await _page.Keyboard.PressAsync("Backspace");
+                await el.TypeAsync(value, new PuppeteerSharp.Input.TypeOptions { Delay = 25 });
+                await el.EvaluateFunctionAsync("e => e.blur()");
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is PuppeteerException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>JavaScript: whether an element is visible and enabled and, if <c>top</c>, what a click on its centre hits.</summary>
+    internal const string UsableJs = """
+        ((e, top) => {
+          const r = e.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0 || e.disabled || e.getAttribute('aria-disabled') === 'true') return false;
+          if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+          if (!top) return true;
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return !!hit && (hit === e || e.contains(hit));
+        })
+        """;
+
+    public void ObservePages(Action<Uri?> onPage)
+    {
+        void Report(string url)
+        {
+            if (Uri.TryCreate(url, UriKind.Absolute, out var u)) onPage(u);
+        }
+        // The request comes before the page it leads to; the frame events also report changes without a request.
+        _page.Request += (_, e) =>
+        {
+            if (e.Request.IsNavigationRequest && e.Request.Frame == _page.MainFrame) Report(e.Request.Url);
+        };
+        _page.FrameNavigated += (_, e) =>
+        {
+            if (e.Frame == _page.MainFrame) Report(e.Frame.Url);
+        };
+        _page.Browser.TargetCreated += (_, e) =>
+        {
+            if (e.Target.Type == TargetType.Page) onPage(null);
+        };
+    }
+
     public async Task<string> GetHtmlAsync()
     {
         try

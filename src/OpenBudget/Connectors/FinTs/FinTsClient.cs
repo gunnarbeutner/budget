@@ -473,8 +473,8 @@ internal sealed partial class FinTsClient
             && _session.Values.TryGetValue(inventoryKey, out var seen) && string.Equals(seen, info.Inventory + "|0", StringComparison.Ordinal))
         {
             _logger.LogDebug("FinTS: nothing has changed according to the UPD inventory marker; skipping the transaction fetch.");
-            var (unchangedOrders, unchangedError) = await FetchScheduledAsync(info, ask, ct);
-            return new AccountRefresh(null, [], [], unchangedOrders, unchangedError);
+            var unchanged = await FetchScheduledAsync(info, ask, ct);
+            return new AccountRefresh(null, [], [], unchanged.Orders, unchanged.Error) { ScheduledKinds = unchanged.Kinds };
         }
 
         var transactions = await FetchTransactionsAsync(info, since, ask, ct);
@@ -490,8 +490,8 @@ internal sealed partial class FinTsClient
         }
 
         if (info.Inventory != null) _session.Values[inventoryKey] = info.Inventory + (transactions.Any(t => !t.Booked) ? "|1" : "|0");
-        var (orders, ordersError) = await FetchScheduledAsync(info, ask, ct);
-        return new AccountRefresh(balance, transactions, [], orders, ordersError);
+        var orders = await FetchScheduledAsync(info, ask, ct);
+        return new AccountRefresh(balance, transactions, [], orders.Orders, orders.Error) { ScheduledKinds = orders.Kinds };
     }
 
     // ---------------------------------------------------------------- standing orders (HKCDB) and scheduled transfers (HKCSB)
@@ -509,10 +509,11 @@ internal sealed partial class FinTsClient
 
     /// <summary>
     /// The account's standing orders and future-dated transfers, read only (nothing is ever created or changed).
-    /// Null when the bank offers neither for the account (the stored ones stay); a failure is returned as the error
-    /// text and never fails the refresh. A TAN the bank wants for it goes through the usual TAN flow.
+    /// The two lists are read separately: Kinds says which ones the bank answered (also with an empty list), and Orders
+    /// is null when it answered neither. A failure is returned as the error text and never fails the refresh or the
+    /// other list. A TAN the bank wants for it goes through the usual TAN flow.
     /// </summary>
-    private async Task<(List<RemoteScheduledPayment>? Orders, string? Error)> FetchScheduledAsync(FinTsAccountInfo info, IChallengeAsker ask, CancellationToken ct)
+    private async Task<(List<RemoteScheduledPayment>? Orders, IReadOnlyList<ScheduledPaymentKind> Kinds, string? Error)> FetchScheduledAsync(FinTsAccountInfo info, IChallengeAsker ask, CancellationToken ct)
     {
         var standing = string.IsNullOrEmpty(info.Iban) || !info.Allows("HKCDB") ? null : _data.BestVersion("HKCDB", StandingOrderVersions);
         var scheduled = string.IsNullOrEmpty(info.Iban) || !info.Allows("HKCSB") ? null : _data.BestVersion("HKCSB", ScheduledTransferVersions);
@@ -523,15 +524,35 @@ internal sealed partial class FinTsClient
                 _scheduledSkipLogged = true;
                 _logger.LogInformation("FinTS: the bank offers no standing order or scheduled transfer list for this account; skipping them.");
             }
-            return (null, null);
+            return (null, [], null);
         }
 
         var descriptor = PainDescriptor();
         var today = DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
         var result = new List<RemoteScheduledPayment>();
-        try
+        var kinds = new List<ScheduledPaymentKind>();
+        string? error = null;
+        // false: the bank's answer never came (no TAN, no connection), so the other list is not asked for either
+        async Task<bool> ReadAsync(ScheduledPaymentKind kind, Func<Task<List<RemoteScheduledPayment>>> read)
         {
-            if (standing is { } sv)
+            try
+            {
+                result.AddRange(await read());
+                kinds.Add(kind);
+                return true;
+            }
+            catch (Exception ex) when (ex is FinTsException or FinTsProtocolException or ConnectorException)
+            {
+                _logger.LogInformation(ex, "FinTS: reading the orders ({Kind}) failed: {Error}", kind, ex.Message);
+                error = error == null ? ex.Message : error + " " + ex.Message;
+                return ex is not ConnectorException;
+            }
+        }
+
+        var goOn = true;
+        if (standing is { } sv)
+        {
+            goOn = await ReadAsync(ScheduledPaymentKind.Standing, async () =>
             {
                 var pages = await ExecuteAsync("HKCDB", touchdown =>
                 {
@@ -540,9 +561,12 @@ internal sealed partial class FinTsClient
                     for (var i = 1; i < SepaDescriptorRepeats; i++) seg.Add(string.Empty);
                     return seg.Add(string.Empty).Add(touchdown);
                 }, ask, ct);
-                result.AddRange(FinTsScheduledOrders.ReadStandingOrders(pages.SelectMany(p => p.Of("HICDB")), today));
-            }
-            if (scheduled is { } cv)
+                return FinTsScheduledOrders.ReadStandingOrders(pages.SelectMany(p => p.Of("HICDB")), today);
+            });
+        }
+        if (goOn && scheduled is { } cv)
+        {
+            await ReadAsync(ScheduledPaymentKind.Scheduled, async () =>
             {
                 var pages = await ExecuteAsync("HKCSB", touchdown =>
                 {
@@ -551,15 +575,10 @@ internal sealed partial class FinTsClient
                     for (var i = 1; i < SepaDescriptorRepeats; i++) seg.Add(string.Empty);
                     return seg.Add(string.Empty).Add(string.Empty).Add(string.Empty).Add(touchdown);
                 }, ask, ct);
-                result.AddRange(FinTsScheduledOrders.ReadScheduledTransfers(pages.SelectMany(p => p.Of("HICSB")), today));
-            }
+                return FinTsScheduledOrders.ReadScheduledTransfers(pages.SelectMany(p => p.Of("HICSB")), today);
+            });
         }
-        catch (Exception ex) when (ex is FinTsException or FinTsProtocolException or ConnectorException)
-        {
-            _logger.LogInformation(ex, "FinTS: reading the standing orders failed: {Error}", ex.Message);
-            return (null, ex.Message);
-        }
-        return (result, null);
+        return (kinds.Count == 0 ? null : result, kinds, error);
     }
 
     /// <summary>

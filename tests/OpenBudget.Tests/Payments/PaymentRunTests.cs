@@ -1,0 +1,687 @@
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using OpenBudget.Browser;
+using OpenBudget.Connectors;
+using OpenBudget.Connectors.Ing;
+using OpenBudget.Connectors.Sync;
+using OpenBudget.Models;
+using OpenBudget.Payments;
+using Xunit;
+
+#pragma warning disable CA1001 // disposed in DisposeAsync
+
+namespace OpenBudget.Tests.Payments;
+
+/// <summary>Payments against the made-up ING: what is filled in, what stops them, and that Next is never clicked twice.</summary>
+public sealed class PaymentRunTests : IAsyncLifetime
+{
+    private readonly PaymentRig _rig = new();
+
+    public Task InitializeAsync() => _rig.SeedAsync();
+
+    public Task DisposeAsync()
+    {
+        _rig.Dispose();
+        return Task.CompletedTask;
+    }
+
+    private FakeTransferBank Bank => _rig.Bank;
+
+    [Fact]
+    public async Task A_payment_is_filled_in_checked_submitted_once_and_accepted()
+    {
+        var p = await _rig.PayAsync();
+        Assert.Equal(PaymentState.Accepted, p.State);
+        Assert.Equal(PaymentNameCheck.Match, p.NameCheck);
+        Assert.Null(p.Reason);
+        Assert.Null(p.TransferType);
+        Assert.Equal(1, Bank.NextClicks);
+        var values = Bank.Browser.Values;
+        Assert.Equal(PaymentRig.Recipient, values[IngTransferPage.RecipientField]);
+        Assert.Equal(PaymentRig.PayeeIban, values[IngTransferPage.IbanField]);
+        Assert.Equal("20,00", values[IngTransferPage.AmountField]);
+        Assert.Equal(p.ExecutionDate.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture), values[IngTransferPage.DateField]);
+        Assert.Equal(p.Reference, values[IngTransferPage.ReferenceField]);
+        Assert.Matches("^OB[0-9A-F]{30}$", p.Reference);
+        Assert.Equal(2, Bank.Browser.Clicks.Count); // the account's row and Next, nothing else
+        Assert.Equal(IngTransferPage.NextSelector, Bank.Browser.Clicks[1]);
+    }
+
+    [Fact]
+    public async Task While_the_app_asks_only_a_matching_page_says_yes()
+    {
+        Bank.ApproveAfter = 0;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.Yes);
+        var (_, json) = await _rig.GetAsync(id);
+        Assert.Equal("awaitingApproval", json.GetProperty("state").GetString());
+        Assert.Equal("yes", json.GetProperty("approve").GetString());
+        Assert.Equal("match", json.GetProperty("nameCheck").GetString());
+
+        var p = await _rig.DoneAsync(id); // nobody approved: not known
+        Assert.Equal(PaymentState.Unknown, p.State);
+        Assert.Equal("wait", (await _rig.GetAsync(id)).Json.GetProperty("approve").GetString());
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    public static TheoryData<string, string> NameTexts => new()
+    {
+        { "success", "Der Name stimmt nicht mit dem Kontoinhaber überein" },
+        { "success", "Der Name stimmt mit dem Kontoinhaber nicht überein" },
+        { "success", "Der Name stimmt mit dem Kontoinhaber nahezu überein" },
+        { "warning", "Der Name stimmt mit dem Kontoinhaber überein" },
+        { "info", "Eine Prüfung ist nicht möglich" },
+        { "success", "" },
+    };
+
+    [Theory]
+    [MemberData(nameof(NameTexts))]
+    public async Task Any_other_name_check_says_no(string type, string text)
+    {
+        Bank.ApproveAfter = 0;
+        Bank.Notes.Clear();
+        Bank.Notes.Add((type, text));
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.No);
+        Assert.Equal((PaymentState.AwaitingApproval, PaymentReason.NameCheck, PaymentNameCheck.Unclear), (p.State, p.Reason!.Value, p.NameCheck!.Value));
+        Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(id)).State);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task A_missing_or_second_name_check_says_no(int notes)
+    {
+        Bank.ApproveAfter = 0;
+        while (Bank.Notes.Count < notes) Bank.Notes.Add(Bank.Notes[0]);
+        if (notes == 0) Bank.Notes.Clear();
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        Assert.Equal(PaymentReason.NameCheck, (await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.No)).Reason);
+        await _rig.DoneAsync(id);
+    }
+
+    [Theory]
+    [InlineData("Zahlungsempfänger", "Jemand anderes")]
+    [InlineData("IBAN", FakeTransferBank.PayingIban)]
+    [InlineData("IBAN", "DE89 **** 00")]
+    [InlineData("Betrag", "20,01 EUR")]
+    [InlineData("Betrag", "20.00 USD")]
+    [InlineData("Ausführung am", "01.01.2030")]
+    [InlineData("Ausführung am", "sofort")]
+    [InlineData("Referenz", "NOTPROVIDED")]
+    [InlineData("Verwendungszweck", "Etwas anderes")]
+    [InlineData("Bank", null)]
+    [InlineData("Auftraggeber", "")]
+    public async Task A_different_or_incomplete_summary_is_never_approved_or_accepted(string label, string? value)
+    {
+        Bank.Summary = rows =>
+        {
+            rows.RemoveAll(r => r[0] == label);
+            rows.Add([label, value]);
+        };
+        Bank.ApproveAfter = 0;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        Assert.Equal(PaymentReason.SummaryMismatch, (await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.No)).Reason);
+        // "Vielen Dank" for that transfer isn't this payment's result
+        Bank.ApproveAfter = 1;
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Unknown, PaymentReason.SummaryMismatch), (p.State, p.Reason!.Value));
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    [Theory]
+    [InlineData("Referenz")]
+    [InlineData("Betrag")]
+    public async Task A_missing_or_repeated_label_isnt_accepted(string label)
+    {
+        Bank.Summary = rows => rows.RemoveAll(r => r[0] == label);
+        Assert.Equal((PaymentState.Unknown, PaymentReason.SummaryMismatch), StateOf(await _rig.PayAsync("a")));
+        Bank.Summary = rows => rows.Add(rows.First(r => r[0] == label));
+        Assert.Equal((PaymentState.Unknown, PaymentReason.SummaryMismatch), StateOf(await _rig.PayAsync("b")));
+        Bank.Summary = rows => rows.Add(["Verwendungszweck", "c"]);
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync("c")).State);
+    }
+
+    private static (PaymentState, PaymentReason) StateOf(Payment p) => (p.State, p.Reason!.Value);
+
+    [Theory]
+    [InlineData("Other", "Vielen Dank")]
+    [InlineData("SignIn", "Vielen Dank")]
+    [InlineData("Confirmation", "Der Auftrag wurde abgelehnt")]
+    public async Task A_rejection_expiry_or_unknown_page_is_unknown_never_failed(string page, string heading)
+    {
+        Bank.AfterApproval = Enum.Parse<FakePage>(page);
+        Bank.Heading = heading;
+        var p = await _rig.PayAsync();
+        Assert.Equal((PaymentState.Unknown, PaymentReason.PageChanged), StateOf(p));
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task Another_host_never_shows_a_result()
+    {
+        Bank.AppsOrigin = "https://apps.ing.de.example.test";
+        Bank.AfterNext = FakePage.Confirmation;
+        Assert.Equal(PaymentState.Unknown, (await _rig.PayAsync("a")).State);
+        Bank.AppsOrigin = "http://apps.ing.de";
+        Assert.Equal(PaymentState.Unknown, (await _rig.PayAsync("b")).State);
+    }
+
+    // ---- before Next ----
+
+    [Fact]
+    public async Task A_missing_account_header_stops_for_the_owner_and_a_wrong_one_ends_it()
+    {
+        Bank.Headers.Clear();
+        Assert.Equal((PaymentState.Failed, PaymentReason.AccountMismatch), StateOf(await _rig.PayAsync("a")));
+        Assert.All(Bank.Browser.Values.Values, v => Assert.NotEqual("", v)); // filled in, so the owner could have gone on
+        Bank.Headers.AddRange([FakeTransferBank.PayingIban, FakeTransferBank.PayingIban]);
+        Assert.Equal((PaymentState.Failed, PaymentReason.AccountMismatch), StateOf(await _rig.PayAsync("b")));
+        Bank.Headers.Clear();
+        Bank.Headers.Add("DE89 3704 0044 0532 0130 00");
+        Assert.Equal((PaymentState.Failed, PaymentReason.AccountMismatch), StateOf(await _rig.PayAsync("c")));
+        Assert.All(Bank.Browser.Values.Values, v => Assert.Equal("", v)); // nothing was typed
+        Assert.Equal(0, Bank.NextClicks);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task The_account_is_found_by_its_full_iban(int rows)
+    {
+        Bank.OverviewIbans.RemoveAll(i => i == FakeTransferBank.PayingIban);
+        for (var i = 0; i < rows; i++) Bank.OverviewIbans.Add(FakeTransferBank.PayingIban);
+        Assert.Equal((PaymentState.Failed, PaymentReason.AccountMismatch), StateOf(await _rig.PayAsync()));
+        Assert.Empty(Bank.Browser.Clicks);
+    }
+
+    [Fact]
+    public async Task Only_known_formatting_differences_are_accepted()
+    {
+        Bank.Rewrite = (f, v) => f == IngTransferPage.IbanField ? "DE89 3704 0044 0532 0130 00" : f == IngTransferPage.AmountField ? "1.000,00" : v;
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync(amount: "1000.00")).State);
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task Every_changed_value_stops_before_Next()
+    {
+        foreach (var (field, i) in IngTransferPage.Fields.Select((f, i) => (f, i)))
+        {
+            foreach (var changed in new[] { "", "x", FakeTransferBank.PayingIban, "02.01.2031" })
+            {
+                Bank.Rewrite = (f, v) => f == field ? changed : v;
+                Assert.Equal((PaymentState.Failed, PaymentReason.ValueMismatch), StateOf(await _rig.PayAsync($"Zweck {i} {changed.Length}")));
+            }
+        }
+        Bank.Rewrite = (f, v) => f == IngTransferPage.AmountField ? "20" : v;
+        Assert.Equal(PaymentReason.ValueMismatch, (await _rig.PayAsync("ohne Cent")).Reason);
+        Assert.Equal(0, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task Missing_or_repeated_fields_and_links_stop_before_Next()
+    {
+        foreach (var field in IngTransferPage.Fields)
+        {
+            foreach (var count in new[] { 0, 2 })
+            {
+                Bank.FieldCounts[field] = count;
+                Assert.Equal((PaymentState.Failed, PaymentReason.PageChanged), StateOf(await _rig.PayAsync(field.Length + " " + count + field[^3..])));
+            }
+            Bank.FieldCounts.Clear();
+        }
+        foreach (var text in new[] { "Terminüberweisungen", "Neue Terminüberweisung" })
+        {
+            foreach (var count in new[] { 0, 2 })
+            {
+                Bank.Links = t => t == text ? count : 1;
+                Assert.Equal((PaymentState.Failed, PaymentReason.PageChanged), StateOf(await _rig.PayAsync(text + count)));
+            }
+        }
+        Assert.Equal(0, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task A_value_that_changes_while_submitting_is_saved_is_not_submitted()
+    {
+        // The form's second check comes after the save: no click, but it counts as unknown.
+        Bank.Before = async (step, b) =>
+        {
+            if (step != "page" || b.Page != FakePage.Form) return;
+            if ((await _rig.Store.ListAsync(_rig.Alice))[0].State == PaymentState.Submitting) b.Values[IngTransferPage.AmountField] = "99,00";
+        };
+        var p = await _rig.PayAsync();
+        Assert.Equal((PaymentState.Unknown, PaymentReason.ValueMismatch), StateOf(p));
+        Assert.Equal(0, Bank.NextClicks);
+    }
+
+    // ---- never twice ----
+
+    [Theory]
+    [InlineData("throw")]
+    [InlineData("lose")]
+    [InlineData("hang")]
+    [InlineData("restart")]
+    public async Task Next_is_clicked_at_most_once_whatever_fails_at_whichever_step(string failure)
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromMilliseconds(100);
+        _rig.Options.StepTimeout = TimeSpan.FromMilliseconds(30);
+        _rig.Options.PageTimeout = TimeSpan.FromMilliseconds(60);
+        var states = new HashSet<PaymentState>();
+        for (var at = 0; at < 60; at++)
+        {
+            var clicks = Bank.NextClicks;
+            var step = -1;
+            Bank.Before = async (_, b) =>
+            {
+                if (Interlocked.Increment(ref step) != at) return;
+                await FailAsync(failure, b);
+            };
+            var p = await _rig.PayAsync($"Schritt {at}");
+            var clicked = Bank.NextClicks - clicks;
+            Assert.InRange(clicked, 0, 1);
+            Assert.True(clicked == 0 || p.State is PaymentState.Unknown or PaymentState.Accepted, $"step {at}: {p.State} after a click");
+            Assert.True(p.State is PaymentState.Unknown or PaymentState.Accepted or PaymentState.Failed);
+            states.Add(p.State);
+            if (step < at) break; // it ended before this step
+        }
+        Assert.Contains(PaymentState.Failed, states);
+    }
+
+    private async Task FailAsync(string failure, FakeTransferBrowser browser)
+    {
+        switch (failure)
+        {
+            case "throw": throw new BrowserActionException("lost");
+            case "lose":
+                browser.Lost = true;
+                break;
+            case "hang":
+                await Task.Delay(120);
+                break;
+            default:
+                // what a new process does with this database, while the old one still runs
+                await _rig.Store.EndAfterRestartAsync(CancellationToken.None);
+                break;
+        }
+    }
+
+    [Theory]
+    [InlineData("throw")]
+    [InlineData("lose")]
+    [InlineData("hang")]
+    [InlineData("restart")]
+    public async Task A_failure_after_the_click_is_never_failed(string failure)
+    {
+        Bank.ApproveAfter = 0;
+        _rig.Options.StepTimeout = TimeSpan.FromMilliseconds(50);
+        Bank.AfterClick = b => FailAsync(failure, b);
+        Assert.Equal(PaymentState.Unknown, (await _rig.PayAsync()).State);
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task A_start_ends_what_was_open_by_whether_it_may_have_been_submitted()
+    {
+        await using var db = await _rig.Host.System.CreateDbContextAsync();
+        var expected = new Dictionary<Guid, PaymentState>();
+        foreach (var state in Enum.GetValues<PaymentState>())
+        {
+            foreach (var submitted in new[] { false, true })
+            {
+                // submitting always comes with the mark, and the steps before it never do
+                if (submitted != (state is PaymentState.Submitting or PaymentState.AwaitingApproval) && state != PaymentState.NeedsUser) continue;
+                var id = Guid.NewGuid();
+                db.Payments.Add(new Payment
+                {
+                    Id = id, OwnerUserId = _rig.Alice, DetailsHash = "x", Reference = PaymentStore.ReferenceOf(id), State = state, MayBeSubmitted = submitted,
+                });
+                expected[id] = state >= PaymentState.Unknown ? state : submitted ? PaymentState.Unknown : PaymentState.Failed;
+            }
+        }
+        await db.SaveChangesAsync();
+        await _rig.Service.StartAsync(CancellationToken.None);
+        foreach (var (id, state) in expected)
+        {
+            var p = (await _rig.Store.GetAsync(_rig.Alice, id))!;
+            Assert.Equal(state, p.State);
+            Assert.Equal(PaymentApproval.Wait, p.Approval);
+        }
+        Assert.Equal(3, await db.Payments.AsNoTracking().CountAsync(p => p.State == PaymentState.Unknown && p.Reason == PaymentReason.Restarted));
+        Assert.Empty(Bank.Browsers); // nothing is resumed
+    }
+
+    [Fact]
+    public async Task Stopping_the_app_ends_payments()
+    {
+        Bank.ApproveAfter = 0;
+        _rig.Options.OpenLimit = TimeSpan.FromMinutes(1);
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.State == PaymentState.AwaitingApproval);
+        await _rig.Service.StopAsync(CancellationToken.None);
+        Assert.Equal((PaymentState.Unknown, PaymentReason.Restarted), StateOf(await _rig.DoneAsync(id)));
+    }
+
+    // ---- cancelling ----
+
+    [Fact]
+    public async Task Cancelling_and_submitting_exclude_each_other()
+    {
+        var results = new HashSet<bool>();
+        for (var round = 0; round < 12; round++)
+        {
+            var id = Guid.NewGuid();
+            var clicks = Bank.NextClicks;
+            var cancels = new List<Task<(HttpStatusCode Status, System.Text.Json.JsonElement Json)>>();
+            var delay = round;
+            Bank.Before = async (step, b) =>
+            {
+                if (step != "page" || b.Page != FakePage.Form || cancels.Count > 0) return;
+                if (b.Values[IngTransferPage.ReferenceField].Length == 0) return;
+                cancels.Add(_rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/cancel"));
+                await Task.Delay(delay);
+            };
+            await _rig.PutAsync(id, PaymentRig.Request(purpose: "Runde " + round));
+            var p = await _rig.DoneAsync(id);
+            var cancelled = (await cancels.Single()).Status == HttpStatusCode.OK;
+            Assert.Equal(cancelled ? PaymentState.Cancelled : PaymentState.Accepted, p.State);
+            Assert.Equal(cancelled ? 0 : 1, Bank.NextClicks - clicks);
+            results.Add(cancelled);
+        }
+        Assert.NotEmpty(results);
+
+        // and directly on the database, many times at once
+        for (var i = 0; i < 20; i++)
+        {
+            var id = Guid.NewGuid();
+            await using (var db = await _rig.Host.System.CreateDbContextAsync())
+            {
+                db.Payments.Add(new Payment { Id = id, OwnerUserId = _rig.Alice, DetailsHash = "x", Reference = PaymentStore.ReferenceOf(id), State = PaymentState.Checking });
+                await db.SaveChangesAsync();
+            }
+            var cancel = Task.Run(() => _rig.Store.CancelAsync(_rig.Alice, id));
+            var submits = Enumerable.Range(0, 3).Select(_ => Task.Run(() => _rig.Store.SubmitAsync(id))).ToList();
+            Assert.Equal(1, (await Task.WhenAll([cancel, .. submits])).Count(ok => ok));
+        }
+    }
+
+    [Fact]
+    public async Task A_queued_payment_can_be_cancelled_and_one_after_submitting_cant()
+    {
+        using (_rig.Syncs.TryReserve(_rig.LoginId))
+        {
+            var id = Guid.NewGuid();
+            await _rig.PutAsync(id, PaymentRig.Request());
+            var (status, json) = await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/cancel");
+            Assert.Equal((HttpStatusCode.OK, "cancelled"), (status, json.GetProperty("state").GetString()));
+            Assert.Equal(HttpStatusCode.OK, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/cancel")).Status);
+            await _rig.DoneAsync(id);
+            Assert.Empty(Bank.Browsers);
+        }
+        Bank.ApproveAfter = 0;
+        var second = Guid.NewGuid();
+        await _rig.PutAsync(second, PaymentRig.Request());
+        await _rig.WaitAsync(second, p => p.State >= PaymentState.Submitting);
+        var (late, error) = await _rig.SendAsync(HttpMethod.Post, $"/payments/{second:D}/cancel");
+        Assert.Equal((HttpStatusCode.Conflict, "too_late"), (late, error.GetProperty("error").GetProperty("code").GetString()));
+        await _rig.DoneAsync(second);
+    }
+
+    // ---- one at a time ----
+
+    [Fact]
+    public async Task Payments_and_syncs_of_one_sign_in_never_overlap()
+    {
+        Bank.ApproveAfter = 0;
+        _rig.Options.OpenLimit = TimeSpan.FromMilliseconds(300);
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+        await _rig.PutAsync(a, PaymentRig.Request(purpose: "a"));
+        await _rig.WaitAsync(a, p => p.State == PaymentState.AwaitingApproval);
+        await _rig.PutAsync(b, PaymentRig.Request(purpose: "b"));
+        Assert.True(_rig.Syncs.IsBusy(_rig.LoginId));
+        Assert.Equal(StartResult.AlreadyRunning, await _rig.Syncs.SyncNowAsync(_rig.Alice, _rig.LoginId));
+        Assert.Equal(PaymentState.Queued, (await _rig.Store.GetAsync(_rig.Alice, b))!.State);
+        Assert.Single(Bank.Browsers);
+        await _rig.Service.WhenDoneAsync(a);
+        await _rig.DoneAsync(b);
+        Assert.Equal(2, Bank.Browsers.Count);
+        Assert.False(_rig.Syncs.IsBusy(_rig.LoginId));
+        Assert.Equal(2, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task A_payment_that_waits_too_long_fails()
+    {
+        _rig.Options.QueueLimit = TimeSpan.FromMilliseconds(30);
+        using (_rig.Syncs.TryReserve(_rig.LoginId))
+            Assert.Equal((PaymentState.Failed, PaymentReason.Connection), StateOf(await _rig.PayAsync()));
+        Assert.Empty(Bank.Browsers);
+    }
+
+    [Fact]
+    public async Task The_sign_ins_cookies_are_kept_encrypted_for_the_next_sync()
+    {
+        await _rig.PayAsync();
+        await using var db = await _rig.Host.System.CreateDbContextAsync();
+        var login = await db.BankLogins.SingleAsync(l => l.Id == _rig.LoginId);
+        Assert.DoesNotContain("cookie-secret", login.EncryptedSession, StringComparison.Ordinal);
+        Assert.True(_rig.Host.Services.GetRequiredService<SecretsProtector>().TryDecrypt(login.EncryptedSession, BankSyncRunner.SessionPurpose, out var json));
+        Assert.Contains("cookie-secret", json, StringComparison.Ordinal);
+    }
+
+    // ---- the owner's view ----
+
+    private RemoteScreen Screen => _rig.Host.Services.GetRequiredService<RemoteScreen>();
+
+    private PaymentScreens Screens => _rig.Host.Services.GetRequiredService<PaymentScreens>();
+
+    private async Task<ScreenView> ViewAsync(Guid id)
+    {
+        var screen = Screens.Find(_rig.Service.ScreenOf(_rig.Alice, id)!, _rig.Alice)!;
+        return await Screen.ShowAsync(screen.Id, _rig.Alice, screen.ScreenId, screen.Ended, CancellationToken.None);
+    }
+
+    private bool MayWatch(string user) => Screen.Authorize(user, s => Screens.Find(s, user) != null, out _);
+
+    [Fact]
+    public async Task The_owner_takes_over_only_after_it_was_saved_and_the_app_never_acts_again()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(20);
+        Bank.Headers.Clear();
+        var id = Guid.NewGuid();
+        Assert.False(await _rig.Service.TakeOverAsync(_rig.Alice, id));
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var stopped = await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Assert.False(stopped.MayBeSubmitted);
+        Assert.Null(_rig.Service.ScreenOf(_rig.Alice, id)); // stopping alone shows nothing
+        Assert.False(await _rig.Service.TakeOverAsync(_rig.Bob, id));
+        Assert.True(await UntilAsync(() => _rig.Service.TakeOverAsync(_rig.Alice, id)));
+
+        var taken = (await _rig.Store.GetAsync(_rig.Alice, id))!;
+        Assert.True(taken.MayBeSubmitted);
+        Assert.Equal((PaymentState.NeedsUser, PaymentReason.UserTookOver), StateOf(taken));
+        Assert.Null(_rig.Service.ScreenOf(_rig.Bob, id));
+        Assert.Null(Screens.Find(_rig.Service.ScreenOf(_rig.Alice, id)!, _rig.Bob));
+        Assert.Equal(HttpStatusCode.Conflict, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/cancel")).Status);
+
+        var actions = Bank.Browser.Actions;
+        await using (var view = await ViewAsync(id))
+        {
+            Assert.Equal(("chrome-1", view.Token), (_rig.Backend.Shown, _rig.Backend.ValidToken));
+            Assert.True(MayWatch(_rig.Alice));
+            Assert.False(MayWatch(_rig.Bob));
+            // the stream: 404 for others, and only from this site
+            using (var bob = await _rig.Host.LoggedInClientAsync("bob"))
+                Assert.Equal(HttpStatusCode.NotFound, (await AppTestHost.GetAsync(bob, "/weblogin/desktop/")).Status);
+            using (var alice = await _rig.Host.LoggedInClientAsync("alice"))
+            {
+                Assert.Equal(HttpStatusCode.BadGateway, (await AppTestHost.GetAsync(alice, "/weblogin/desktop/")).Status); // there's no sidecar
+                alice.DefaultRequestHeaders.Add("Origin", "https://evil.example.test");
+                Assert.Equal(HttpStatusCode.Forbidden, (await AppTestHost.GetAsync(alice, "/weblogin/desktop/")).Status);
+            }
+            // The owner submits it. The purpose isn't shown, and the app didn't check the form, so it can't confirm it.
+            Bank.ApproveAfter = 0;
+            Bank.Browser.GoTo(FakePage.Approval);
+            Assert.Equal(PaymentReason.SummaryMismatch, (await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.No)).Reason);
+            // With the purpose it can, and it still only reads.
+            Bank.Summary = rows => rows.Add(["Verwendungszweck", "Rechnung 1"]);
+            await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.Yes);
+            Assert.Equal(actions, Bank.Browser.Actions);
+            Bank.Browser.GoTo(FakePage.Confirmation);
+            Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
+            Assert.True(view.Ended.IsCancellationRequested);
+        }
+        Assert.Null(_rig.Backend.ValidToken);
+        Assert.False(MayWatch(_rig.Alice));
+        Assert.False(await _rig.Service.TakeOverAsync(_rig.Alice, id));
+        Assert.Equal(0, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task After_taking_over_without_a_result_it_is_unknown()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromMilliseconds(500);
+        Bank.Headers.Clear();
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Assert.True(await UntilAsync(() => _rig.Service.TakeOverAsync(_rig.Alice, id)));
+        Assert.Equal((PaymentState.Unknown, PaymentReason.UserTookOver), StateOf(await _rig.DoneAsync(id)));
+    }
+
+    [Fact]
+    public async Task While_the_app_works_or_waits_for_a_good_approval_nobody_can_watch()
+    {
+        Bank.ApproveAfter = 0;
+        Bank.Before = async (_, _) => Assert.False(await _rig.Service.TakeOverAsync(_rig.Alice, (await _rig.Store.ListAsync(_rig.Alice))[0].Id));
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.Yes);
+        Assert.False(await _rig.Service.TakeOverAsync(_rig.Alice, id));
+        Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(id)).State);
+    }
+
+    private static async Task<bool> UntilAsync(Func<Task<bool>> action)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            if (await action()) return true;
+            await Task.Delay(5);
+        }
+        return false;
+    }
+
+    [Fact]
+    public async Task The_owner_signs_in_on_the_page_and_loses_it_before_the_app_goes_on()
+    {
+        Bank.Start = FakePage.SignIn;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.WaitAsync(id, p => p.Reason == PaymentReason.SignIn);
+        Assert.Equal((PaymentState.NeedsUser, false), (p.State, p.MayBeSubmitted));
+        Assert.True(await UntilAsync(() => Task.FromResult(_rig.Service.ScreenOf(_rig.Alice, id) != null)));
+        Assert.Null(_rig.Service.ScreenOf(_rig.Bob, id));
+        Assert.False(await _rig.Service.TakeOverAsync(_rig.Alice, id)); // signing in isn't taking over
+        await using var view = await ViewAsync(id);
+        var watched = false;
+        Bank.Before = (step, _) =>
+        {
+            watched |= step != "navigate" && (MayWatch(_rig.Alice) || _rig.Backend.ValidToken != null || !view.Ended.IsCancellationRequested);
+            return Task.CompletedTask;
+        };
+        Bank.Browser.GoTo(FakePage.Overview);
+        Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
+        Assert.False(watched);
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    [Theory]
+    [InlineData("transfer")]
+    [InlineData("tab")]
+    [InlineData("site")]
+    public async Task Leaving_the_sign_in_for_somewhere_one_could_pay_ends_it_as_unknown(string where)
+    {
+        Bank.Start = FakePage.SignIn;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        Assert.True(await UntilAsync(() => Task.FromResult(_rig.Service.ScreenOf(_rig.Alice, id) != null)));
+        if (where == "transfer") Bank.Browser.GoTo(FakePage.Form);
+        else Bank.Browser.Report(where == "tab" ? null : new Uri("https://example.test/"));
+        Bank.Browser.GoTo(FakePage.Overview); // going back doesn't help
+        Assert.Equal((PaymentState.Unknown, PaymentReason.UserTookOver), StateOf(await _rig.DoneAsync(id)));
+        Assert.Equal((0, 0), (Bank.NextClicks, Bank.Browser.Actions));
+    }
+
+    [Fact]
+    public async Task A_sign_in_can_be_cancelled()
+    {
+        Bank.Start = FakePage.SignIn;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.Reason == PaymentReason.SignIn);
+        Assert.Equal(HttpStatusCode.OK, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/cancel")).Status);
+        Assert.Equal(PaymentState.Cancelled, (await _rig.DoneAsync(id)).State);
+        Assert.Null(_rig.Service.ScreenOf(_rig.Alice, id));
+    }
+}
+
+/// <summary>Logs at every level, including the framework's, of good, bad and broken payments.</summary>
+public sealed class PaymentLogTests
+{
+    [Fact]
+    public async Task Logs_never_contain_payment_details_page_texts_addresses_or_secrets()
+    {
+        using var rig = new PaymentRig(allLogs: true);
+        await rig.SeedAsync();
+        lock (rig.Logs.Lines) rig.Logs.Lines.Clear();
+        var token = rig.Token();
+        const string Purpose = "Geheimzweck 778899";
+        var id = Guid.NewGuid();
+        var body = PaymentRig.Request("123.45", Purpose);
+        await rig.PutAsync(id, body, token);
+        await rig.DoneAsync(id);
+        await rig.PutAsync(Guid.NewGuid(), body, token); // a duplicate
+        await rig.SendAsync(HttpMethod.Post, "/matches", body, token);
+        await rig.SendAsync(HttpMethod.Put, "/payments/" + Guid.NewGuid(), new[] { PaymentRig.PayeeIban }, token);
+        rig.Bank.Summary = rows => rows[1][1] = "Seitentext-Geheim";
+        rig.Bank.Heading = "Seitentext-Geheim Vielen Dank";
+        await rig.PayAsync(Purpose + " 2", "123.45");
+        rig.Bank.Rewrite = (_, _) => "Seitentext-Geheim";
+        await rig.PayAsync(Purpose + " 3", "123.45");
+        rig.Bank.Links = _ => 0;
+        await rig.PayAsync(Purpose + " 4", "123.45");
+        rig.Bank.Links = _ => 1;
+        rig.Bank.Rewrite = (_, v) => v;
+        foreach (var at in new[] { "navigate", "html", "type", "click next", "result" })
+        {
+            rig.Bank.Before = (step, b) => step == at ? throw new InvalidOperationException($"Seitentext-Geheim {b.Url}") : Task.CompletedTask;
+            await rig.PayAsync($"{Purpose} {at}", "123.45");
+        }
+
+        List<string> lines;
+        lock (rig.Logs.Lines) lines = [.. rig.Logs.Lines];
+        Assert.Contains(lines, l => l.Contains("PaymentService", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("UPDATE \"payments\"", StringComparison.Ordinal)); // EF's commands are there too
+        foreach (var secret in new[]
+        {
+            PaymentRig.Recipient, PaymentRig.PayeeIban, "DE89 3704", FakeTransferBank.PayingIban, "DE02 5001", "123.45", "123,45", "Geheimzweck", "778899",
+            PaymentStore.ReferenceOf(id), "Seitentext-Geheim", FakeTransferBank.Session, "Erika Muster", "stimmt mit dem", "Vielen Dank",
+            PaymentRig.Pin, PaymentRig.Username, "cookie-secret", token, "0123456789abcdef0123456789abcdef", "umsatzanzeige", "zahlungsverkehr?",
+        })
+            Assert.DoesNotContain(lines, l => l.Contains(secret, StringComparison.Ordinal));
+
+        // and the database only holds them encrypted
+        await using var db = await rig.Host.System.CreateDbContextAsync();
+        var row = await db.Payments.AsNoTracking().SingleAsync(p => p.Id == id);
+        var text = System.Text.Json.JsonSerializer.Serialize(row);
+        foreach (var secret in new[] { PaymentRig.Recipient, PaymentRig.PayeeIban, "123.45", "Geheimzweck" })
+            Assert.DoesNotContain(secret, text, StringComparison.Ordinal);
+    }
+}

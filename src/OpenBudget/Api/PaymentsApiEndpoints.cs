@@ -1,0 +1,198 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using OpenBudget.Auth;
+using OpenBudget.Models;
+using OpenBudget.Payments;
+using OpenBudget.Services;
+
+namespace OpenBudget.Api;
+
+/// <summary>
+/// The payments API under <c>/api/payments/v1/</c> (docs/payments-api.md). Off unless <c>PaymentsApi:Enabled</c> is true
+/// (then every <c>/api/payments/</c> path answers 404). It only takes access tokens for its own audience
+/// (<see cref="OidcSignIn.PaymentsJwtScheme"/>): never the login cookie, API tokens or the MCP API's access tokens.
+/// </summary>
+public static class PaymentsApiEndpoints
+{
+    public const string BasePath = "/api/payments/v1";
+
+    private const int MaxBodyBytes = 16 * 1024;
+
+    public static IServiceCollection AddPayments(this IServiceCollection services)
+    {
+        services.AddSingleton(new PaymentOptions());
+        services.AddSingleton<PaymentStore>();
+        services.AddSingleton<PaymentService>();
+        services.AddHostedService(sp => sp.GetRequiredService<PaymentService>());
+        services.AddScoped<PaymentMatchService>();
+        return services;
+    }
+
+    /// <summary>With the API off, its paths answer 404 before authentication runs. Goes before UseRouting.</summary>
+    public static IApplicationBuilder UsePaymentsApiGate(this WebApplication app)
+    {
+        if (PaymentsApiOptions.Enabled(app.Configuration)) return app;
+        return app.Use(async (ctx, next) =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api/payments", StringComparison.OrdinalIgnoreCase))
+            {
+                await WriteErrorAsync(ctx, StatusCodes.Status404NotFound, "not_found", "The payments API is not enabled.");
+                return;
+            }
+            await next(ctx);
+        });
+    }
+
+    public static void MapPaymentsApi(this WebApplication app)
+    {
+        var config = app.Configuration;
+        if (!PaymentsApiOptions.Enabled(config)) return;
+        var maxAmount = PaymentsApiOptions.MaxAmount(config)!.Value;
+        var publicUrl = PaymentsApiOptions.PublicAddress(config)!;
+
+        var policy = new AuthorizationPolicyBuilder(OidcSignIn.PaymentsJwtScheme).RequireAuthenticatedUser().Build();
+        var api = app.MapGroup(BasePath).RequireAuthorization(policy).DisableAntiforgery();
+        // Each request acts for the token's user: the user-scoped services resolve their access scope from it.
+        api.AddEndpointFilter(async (ctx, next) =>
+        {
+            ctx.HttpContext.RequestServices.GetRequiredService<ActingUser>().Set(UserId(ctx.HttpContext));
+            ctx.HttpContext.Response.Headers.CacheControl = "no-store";
+            return await next(ctx);
+        });
+
+        api.MapGet("/accounts", async (HttpContext http, PaymentService payments, CancellationToken ct) => Results.Ok(new
+        {
+            accounts = (await payments.AccountsAsync(UserId(http), ct)).Where(a => a.Ready)
+                .Select(a => new { id = a.Id.ToString(CultureInfo.InvariantCulture), name = a.Name, bank = "ING", ibanEnd = a.Iban[^4..] }),
+            maxAmount = maxAmount.ToString("0.00", CultureInfo.InvariantCulture),
+        }));
+
+        api.MapPost("/matches", async (HttpContext http, PaymentMatchService matches, CancellationToken ct) =>
+        {
+            using var body = await ReadBodyAsync(http.Request, ct);
+            if (body == null) return Invalid(null);
+            var invoice = PaymentValidation.ReadDetails(body.RootElement, out var field);
+            // an invoice above the limit can't be paid here, but may have been paid elsewhere
+            if (invoice == null || (field = PaymentValidation.Invalid(invoice, null)) != null) return Invalid(field);
+            return await matches.FindAsync(UserId(http), invoice, ct) is { } found ? Results.Ok(found) : Unavailable();
+        });
+
+        api.MapPut("/payments/{id}", async (string id, HttpContext http, PaymentService payments, PaymentStore store, TimeProvider time, CancellationToken ct) =>
+        {
+            if (!Guid.TryParseExact(id, "D", out var paymentId)) return NotFound();
+            var userId = UserId(http);
+            using var body = await ReadBodyAsync(http.Request, ct);
+            if (body == null) return Invalid(null);
+            var root = body.RootElement;
+            if (PaymentValidation.Text(root, "accountId") is not { } accountId) return Invalid("accountId");
+            if (PaymentValidation.ReadDetails(root, out var field) is not { } details) return Invalid(field);
+            if (PaymentValidation.Text(root, "executionDate") is not { } dateText) return Invalid("executionDate");
+            if (!root.TryGetProperty("allowDuplicate", out var allow) || allow.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return Invalid(null);
+            var request = new PaymentRequest(accountId, details, dateText, allow.GetBoolean());
+
+            // A repeated request gets its payment, even if it wouldn't be valid any more (its date has passed, say).
+            if (await store.FindExistingAsync(userId, paymentId, request, ct) is { } known) return Created(known.Result, known.Payment);
+
+            if (PaymentValidation.Invalid(details, maxAmount) is { } invalid) return Invalid(invalid);
+            if (PaymentValidation.ExecutionDate(dateText, time.GetUtcNow()) is not { } date) return Invalid("executionDate");
+            var account = (await payments.AccountsAsync(userId, ct)).Find(a => a.Id.ToString(CultureInfo.InvariantCulture) == accountId);
+            if (account == null) return Invalid("accountId");
+            if (!account.Ready || !payments.BrowserAvailable) return Unavailable();
+
+            // Not cancelled when the client hangs up: a payment that was saved must also start.
+            var (result, payment) = await store.CreateAsync(userId, paymentId, request, date, account.Id, account.LoginId, CancellationToken.None);
+            if (result == PaymentCreation.Created) payments.Start(payment!);
+            return Created(result, payment);
+        });
+
+        api.MapGet("/payments/{id}", async (string id, HttpContext http, PaymentStore store, CancellationToken ct) =>
+            Guid.TryParseExact(id, "D", out var paymentId) && await store.GetAsync(UserId(http), paymentId, ct) is { } payment
+                ? Results.Ok(View(payment))
+                : NotFound());
+
+        api.MapPost("/payments/{id}/cancel", async (string id, HttpContext http, PaymentService payments, PaymentStore store) =>
+        {
+            if (!Guid.TryParseExact(id, "D", out var paymentId)) return NotFound();
+            await payments.CancelAsync(UserId(http), paymentId);
+            return await store.GetAsync(UserId(http), paymentId) is not { } payment ? NotFound()
+                : payment.State == PaymentState.Cancelled ? Results.Ok(View(payment))
+                : Error(StatusCodes.Status409Conflict, "too_late", "The payment can't be cancelled any more.");
+        });
+
+        api.Map("/{**rest}", NotFound);
+
+        IResult Created(PaymentCreation result, Payment? payment) => result switch
+        {
+            PaymentCreation.Created => Results.Json(View(payment!), statusCode: StatusCodes.Status202Accepted),
+            PaymentCreation.Existing => Results.Ok(View(payment!)),
+            PaymentCreation.IdConflict => Error(StatusCodes.Status409Conflict, "id_conflict", "This ID was already used."),
+            PaymentCreation.Duplicate => Error(StatusCodes.Status409Conflict, "duplicate", "A payment with the same IBAN, amount and purpose exists.",
+                existing: payment),
+            _ => Unavailable(),
+        };
+
+        object View(Payment p) => new
+        {
+            id = p.Id.ToString("D"),
+            state = PaymentText.Of(p.State),
+            approve = PaymentText.Approve(p),
+            reason = p.Reason is { } reason ? PaymentText.Of(reason) : null,
+            nameCheck = p.NameCheck is { } name ? PaymentText.Of(name) : null,
+            transferType = p.TransferType,
+            executionDate = p.ExecutionDate,
+            openUrl = publicUrl + "/payments/" + p.Id.ToString("D"),
+            updatedAt = new DateTimeOffset(DateTime.SpecifyKind(p.UpdatedAt, DateTimeKind.Utc)),
+        };
+    }
+
+    private static string UserId(HttpContext http) =>
+        http.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new InvalidOperationException("No user.");
+
+    /// <summary>The body as a JSON object, or null. Parsed by hand, so that no framework error can repeat any of it.</summary>
+    private static async Task<JsonDocument?> ReadBodyAsync(HttpRequest request, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > MaxBodyBytes) return null;
+            await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
+        }
+        JsonDocument document;
+        try { document = JsonDocument.Parse(buffer.ToArray()); }
+        catch (JsonException) { return null; }
+        if (document.RootElement.ValueKind == JsonValueKind.Object) return document;
+        document.Dispose();
+        return null;
+    }
+
+    private static IResult NotFound() => Error(StatusCodes.Status404NotFound, "not_found", "Not found.");
+
+    private static IResult Invalid(string? field) => Error(StatusCodes.Status422UnprocessableEntity, "invalid", "The request is not valid.", field);
+
+    private static IResult Unavailable() => Error(StatusCodes.Status503ServiceUnavailable, "unavailable", "Payments are not available at the moment.");
+
+    private static object Body(string code, string message, string? field = null, Payment? existing = null) => new
+    {
+        error = new
+        {
+            code,
+            message,
+            field,
+            existingId = existing?.Id.ToString("D"),
+            existingState = existing == null ? null : PaymentText.Of(existing.State),
+        },
+    };
+
+    private static IResult Error(int status, string code, string message, string? field = null, Payment? existing = null) =>
+        Results.Json(Body(code, message, field, existing), statusCode: status);
+
+    internal static Task WriteErrorAsync(HttpContext http, int status, string code, string message)
+    {
+        http.Response.StatusCode = status;
+        return http.Response.WriteAsJsonAsync(Body(code, message), JsonSerializerOptions.Web, http.RequestAborted);
+    }
+}

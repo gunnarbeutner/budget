@@ -96,6 +96,14 @@ public partial class BudgetDbContext
         modelBuilder.Entity<ExternalLogin>().HasIndex(l => l.OwnerUserId);
         modelBuilder.Entity<ExternalLogin>().HasOne<AppUser>().WithMany().HasForeignKey(l => l.OwnerUserId).OnDelete(DeleteBehavior.Cascade);
 
+        // Payments are strictly personal. No foreign keys: the ids must stay used, whatever is deleted.
+        modelBuilder.Entity<Payment>().HasQueryFilter(p => ScopeUnrestricted || p.OwnerUserId == ScopeUserId);
+        modelBuilder.Entity<Payment>().Property(p => p.State).HasConversion<int>();
+        modelBuilder.Entity<Payment>().HasIndex(p => p.OwnerUserId);
+        modelBuilder.Entity<Payment>().HasIndex(p => p.Reference).IsUnique();
+        // Only one open or unknown payment with the same details (see PaymentState).
+        modelBuilder.Entity<Payment>().HasIndex(p => p.DuplicateKey).IsUnique().HasFilter("State <= 7");
+
         // PortfolioPerformance data feeds the project-scoped rebalance view, so it follows the
         // visibility of its owner's data; the owner-only mapping/tax pages are guarded separately.
         modelBuilder.Entity<SecurityTaxonomy>().HasQueryFilter(e => ScopeUnrestricted || ScopeVisibleOwnerIds.Contains(e.OwnerUserId));

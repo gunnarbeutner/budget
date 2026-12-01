@@ -406,7 +406,8 @@ public sealed class BankSyncRunner
             {
                 if (errors.Count == 0)
                 {
-                    login.LastBackgroundSyncAt = now;
+                    // one account's refresh doesn't put off the others'
+                    if (request.RefreshAccounts == null) login.LastBackgroundSyncAt = now;
                     login.BackgroundFailures = 0;
                     login.NextBackgroundAttemptAt = null;
                 }

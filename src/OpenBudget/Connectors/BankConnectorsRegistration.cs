@@ -77,6 +77,7 @@ public static class BankConnectorsRegistration
         services.AddSingleton(sp => sp.GetService<IRemoteScreenBackend>() is { } backend
             ? new RemoteScreen(backend, sp.GetRequiredService<ILogger<RemoteScreen>>())
             : null!);
+        services.AddSingleton(sp => new PaymentScreens(sp.GetService<RemoteScreen>()));
         services.AddSingleton(sp => new BrowserService(sp.GetRequiredService<ILogger<BrowserService>>(), sp.GetService<IBrowserLauncher>(),
             sp.GetRequiredService<BrowserOptions>(), sp.GetRequiredService<BrowserProfileStore>()));
         services.AddSingleton<IBrowserHost>(sp => sp.GetRequiredService<BrowserService>());

@@ -2,8 +2,9 @@
 @inject IStringLocalizer<RemoteBrowser> L
 @inject IServiceProvider Services
 @inject OpenBudget.Browser.IWebLoginService Logins
+@inject OpenBudget.Browser.PaymentScreens Payments
 @inject OpenBudget.Services.ICurrentUser CurrentUser
-@* Live view of the browser of a web login (bank sign-in page) on the browser sidecar: its stream (selkies) in an iframe,
+@* Live view of the browser of a web login (bank sign-in page) or of a payment on the browser sidecar: its stream (selkies) in an iframe,
    once the sidecar's one screen is free for it (RemoteScreen). The stream only serves the signed-in owner of the session
    (see WebLoginEndpoints). Nothing typed or shown here is stored. *@
 <div class="rb-screen position-relative border rounded bg-body-tertiary" data-testid="remote-browser" data-mode="stream">
@@ -30,7 +31,7 @@
 </div>
 
 @code {
-    /// <summary>The web login session whose browser to show (its owner is checked again by the stream endpoint).</summary>
+    /// <summary>The web login or payment screen whose browser to show (its owner is checked again by the stream endpoint).</summary>
     [Parameter, EditorRequired] public string SessionId { get; set; } = "";
 
     private string? _error;
@@ -52,23 +53,30 @@
         if (string.IsNullOrEmpty(SessionId)) return;
         var userId = await CurrentUser.GetUserIdAsync();
         if (Services.GetService<OpenBudget.Browser.RemoteScreen>() is not { } screen || userId == null
-            || Logins.Find(SessionId, userId) is not { ScreenId: { } screenId } session)
+            || Find(userId) is not { ScreenId: { } screenId } session)
         {
             _error = L["Unavailable"];
             return;
         }
         var cts = _streamCts = new CancellationTokenSource();
-        _ = ShowAsync(screen, session, userId, screenId, cts.Token);
+        _ = ShowAsync(screen, session.Ended, userId, screenId, cts.Token);
     }
 
-    private async Task ShowAsync(OpenBudget.Browser.RemoteScreen screen, OpenBudget.Browser.WebLoginSession session, string userId, string screenId, CancellationToken ct)
+    /// <summary>The user's own web login or payment browser with this id.</summary>
+    private (string? ScreenId, Task Ended)? Find(string userId) =>
+        Logins.Find(SessionId, userId) is { } login ? (login.ScreenId, login.Completion)
+        : Payments.Find(SessionId, userId) is { } payment ? (payment.ScreenId, payment.Ended)
+        : null;
+
+    private async Task ShowAsync(OpenBudget.Browser.RemoteScreen screen, Task ended, string userId, string screenId, CancellationToken ct)
     {
         try
         {
-            var waiting = screen.ShowAsync(session.Id, userId, screenId, session.Completion, ct);
+            var id = SessionId;
+            var waiting = screen.ShowAsync(id, userId, screenId, ended, ct);
             if (!waiting.IsCompleted)
             {
-                _queued = screen.Position(session.Id) > 0;
+                _queued = screen.Position(id) > 0;
                 await InvokeAsync(StateHasChanged);
             }
             var view = await waiting;

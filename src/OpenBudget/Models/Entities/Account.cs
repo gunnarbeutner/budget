@@ -91,6 +91,17 @@ public class Account
     public long? RefreshTimestamp { get; set; }
 
     /// <summary>
+    /// When the refresh last read all standing orders, also if there were none. Null: they aren't known. Orders read from
+    /// the web banking don't count.
+    /// </summary>
+    [Column("standing_orders_read_at")]
+    public DateTime? StandingOrdersReadAt { get; set; }
+
+    /// <summary>Like <see cref="StandingOrdersReadAt"/>, for scheduled transfers.</summary>
+    [Column("scheduled_transfers_read_at")]
+    public DateTime? ScheduledTransfersReadAt { get; set; }
+
+    /// <summary>
     /// Last refresh error message from the source app (e.g. login failure, MFA timeout). Null when
     /// the most recent refresh succeeded.
     /// </summary>

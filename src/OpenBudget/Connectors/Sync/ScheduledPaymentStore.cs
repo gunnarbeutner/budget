@@ -12,20 +12,28 @@ public static class ScheduledPaymentStore
 {
     /// <summary>
     /// Replaces the account's refresh rows with <see cref="AccountRefresh.Scheduled"/>. A refresh without that list (the
-    /// connector does not report them, or reading them failed) leaves the stored rows alone; rows read from the web
-    /// banking always stay. Saves nothing itself.
+    /// connector does not report them, or reading them failed) leaves the stored rows alone, as does a kind that is not
+    /// among its <see cref="AccountRefresh.ScheduledKinds"/>; rows read from the web banking always stay. Notes on the
+    /// account when each kind was read. Saves nothing itself.
     /// </summary>
-    public static Task ApplyAsync(BudgetDbContext db, Account account, AccountRefresh refresh, DateTime nowUtc, CancellationToken ct) =>
-        refresh.Scheduled == null ? Task.CompletedTask : ReplaceAsync(db, account, refresh.Scheduled, fromWeb: false, nowUtc, ct);
+    public static async Task ApplyAsync(BudgetDbContext db, Account account, AccountRefresh refresh, DateTime nowUtc, CancellationToken ct)
+    {
+        if (refresh.Scheduled == null) return;
+        var kinds = refresh.ScheduledKinds;
+        await ReplaceAsync(db, account, refresh.Scheduled.Where(r => kinds.Contains(r.Kind)).ToList(), fromWeb: false, kinds, nowUtc, ct);
+        if (kinds.Contains(ScheduledPaymentKind.Standing)) account.StandingOrdersReadAt = nowUtc;
+        if (kinds.Contains(ScheduledPaymentKind.Scheduled)) account.ScheduledTransfersReadAt = nowUtc;
+    }
 
     /// <summary>Replaces the account's rows read from the web banking with <paramref name="plans"/>; the refresh rows stay. Saves nothing itself.</summary>
     public static Task ApplyWebAsync(BudgetDbContext db, Account account, IReadOnlyList<RemoteScheduledPayment> plans, DateTime nowUtc, CancellationToken ct) =>
-        ReplaceAsync(db, account, plans, fromWeb: true, nowUtc, ct);
+        ReplaceAsync(db, account, plans, fromWeb: true, [ScheduledPaymentKind.Standing, ScheduledPaymentKind.Scheduled], nowUtc, ct);
 
     private static async Task ReplaceAsync(
-        BudgetDbContext db, Account account, IReadOnlyList<RemoteScheduledPayment> list, bool fromWeb, DateTime nowUtc, CancellationToken ct)
+        BudgetDbContext db, Account account, IReadOnlyList<RemoteScheduledPayment> list, bool fromWeb,
+        IReadOnlyList<ScheduledPaymentKind> kinds, DateTime nowUtc, CancellationToken ct)
     {
-        await db.ScheduledPayments.Where(p => p.AccountId == account.Id && p.FromWebBanking == fromWeb).ExecuteDeleteAsync(ct);
+        await db.ScheduledPayments.Where(p => p.AccountId == account.Id && p.FromWebBanking == fromWeb && kinds.Contains(p.Kind)).ExecuteDeleteAsync(ct);
         foreach (var r in list)
         {
             db.ScheduledPayments.Add(new ScheduledPayment

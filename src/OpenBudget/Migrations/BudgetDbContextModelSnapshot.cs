@@ -16,7 +16,7 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261129002432_SeafileAndJmap";
+    public override string LastMigrationId => "20261201151526_Payments";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -222,9 +222,17 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                     .HasDefaultValue(false)
                     .HasColumnName("role_by_user");
 
+                b.Property<DateTime?>("ScheduledTransfersReadAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("scheduled_transfers_read_at");
+
                 b.Property<long?>("Sort")
                     .HasColumnType("INTEGER")
                     .HasColumnName("sort");
+
+                b.Property<DateTime?>("StandingOrdersReadAt")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("standing_orders_read_at");
 
                 b.Property<long?>("Type")
                     .HasColumnType("INTEGER")
@@ -1331,6 +1339,85 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("BudgetId");
 
                 b.ToTable("monthly_budget_entries");
+            });
+
+        modelBuilder.Entity("OpenBudget.Models.Payment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("AccountId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Approval")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("BankLoginId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Deleted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("DetailsHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DuplicateKey")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EncryptedDetails")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateOnly>("ExecutionDate")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("MayBeSubmitted")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("NameCheck")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("OwnerUserId")
+                    .IsRequired()
+                    .HasMaxLength(450)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("Reason")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Reference")
+                    .IsRequired()
+                    .HasMaxLength(35)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("State")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("TransferType")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("DuplicateKey")
+                    .IsUnique()
+                    .HasFilter("State <= 7");
+
+                b.HasIndex("OwnerUserId");
+
+                b.HasIndex("Reference")
+                    .IsUnique();
+
+                b.ToTable("payments");
             });
 
         modelBuilder.Entity("OpenBudget.Models.PortfolioChartPoint", b =>

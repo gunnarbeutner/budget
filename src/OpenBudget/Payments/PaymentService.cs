@@ -1,0 +1,622 @@
+#pragma warning disable S6667 // exceptions aren't logged: their messages may contain addresses or page texts
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using OpenBudget.Browser;
+using OpenBudget.Connectors;
+using OpenBudget.Connectors.Ing;
+using OpenBudget.Connectors.Sync;
+using OpenBudget.Models;
+using OpenBudget.Services;
+
+namespace OpenBudget.Payments;
+
+public sealed class PaymentOptions
+{
+    /// <summary>How long to wait for each expected page.</summary>
+    public TimeSpan PageTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>The longest one step in the browser may take.</summary>
+    public TimeSpan StepTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long the form may react to the typed values before they are read back.</summary>
+    public TimeSpan StableFor { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long the approval or confirmation page may be incomplete (still loading) before that counts.</summary>
+    public TimeSpan SettleTime { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>After this long on an unknown page after submitting, the owner is asked to look.</summary>
+    public TimeSpan UnknownPageAfter { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long the browser stays open for the approval or the owner.</summary>
+    public TimeSpan OpenLimit { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>How long a payment waits for a sync or another payment that uses the sign-in.</summary>
+    public TimeSpan QueueLimit { get; set; } = TimeSpan.FromMinutes(10);
+
+    public IngSites Sites { get; set; } = IngSites.Default;
+}
+
+/// <summary>An account that can pay. <see cref="Ready"/>: its ING sign-in is saved and wasn't rejected.</summary>
+public sealed record PaymentAccount(long Id, string Name, string Iban, int LoginId, bool Ready)
+{
+    public override string ToString() => nameof(PaymentAccount);
+}
+
+/// <summary>
+/// Runs payments on ING's website in the background, at most one per ING sign-in, and never during a sync that uses it.
+/// Each one signs in, fills in and checks the form, submits it once, and then only reads the page. See
+/// <see cref="PaymentStore"/> for the rules that make sure that a payment is never submitted twice. Its logs contain no
+/// payment details, page texts, addresses or exception messages.
+/// </summary>
+public sealed class PaymentService : IHostedService, IDisposable
+{
+    private readonly PaymentStore _store;
+    private readonly SystemDbContextFactory _system;
+    private readonly SecretsProtector _secrets;
+    private readonly BankSyncCoordinator _syncs;
+    private readonly BackgroundSyncService _background;
+    private readonly IWebLoginService _logins;
+    private readonly PaymentScreens _screens;
+    private readonly ChangeNotificationService _notifier;
+    private readonly PaymentOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<PaymentService> _log;
+    private readonly ConcurrentDictionary<Guid, Job> _jobs = new();
+    private readonly CancellationTokenSource _shutdown = new();
+
+    public PaymentService(
+        PaymentStore store, SystemDbContextFactory system, SecretsProtector secrets, BankSyncCoordinator syncs, BackgroundSyncService background, IWebLoginService logins,
+        PaymentScreens screens, ChangeNotificationService notifier, PaymentOptions options, TimeProvider clock, ILogger<PaymentService> log)
+    {
+        _store = store;
+        _system = system;
+        _secrets = secrets;
+        _syncs = syncs;
+        _background = background;
+        _logins = logins;
+        _screens = screens;
+        _notifier = notifier;
+        _options = options;
+        _clock = clock;
+        _log = log;
+    }
+
+    /// <summary>A running payment.</summary>
+    private sealed class Job(Payment payment, CancellationToken shutdown) : IDisposable
+    {
+        private readonly CancellationTokenSource _cts = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+
+        public Payment Payment { get; } = payment;
+
+        public Guid Id => Payment.Id;
+
+        public CancellationToken Token => _cts.Token;
+
+        /// <summary>Guards <see cref="Screen"/> and <see cref="CanShow"/>.</summary>
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+
+        public PaymentScreen? Screen { get; set; }
+
+        /// <summary>The app has stopped using the page and only reads it: its owner may take it over.</summary>
+        public bool CanShow { get; set; }
+
+        public volatile bool TookOver;
+
+        public bool Accepted { get; set; }
+
+        public IBrowserSession? Browser { get; set; }
+
+        public Task Task { get; set; } = Task.CompletedTask;
+
+        public void Cancel()
+        {
+            try { _cts.Cancel(); }
+            catch (ObjectDisposedException) { /* already ended */ }
+        }
+
+        // the gate stays usable: the owner's page may still be waiting for it
+        public void Dispose() => _cts.Dispose();
+    }
+
+    // ---- starting and stopping ----
+
+    public Task StartAsync(CancellationToken cancellationToken) => _store.EndAfterRestartAsync(cancellationToken);
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        try { await _shutdown.CancelAsync(); }
+        catch (ObjectDisposedException) { return; }
+        try { await Task.WhenAll(_jobs.Values.Select(j => j.Task)).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken); }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { /* the next start ends them */ }
+    }
+
+    public void Dispose() => _shutdown.Dispose();
+
+    /// <summary>Completes when the payment isn't running (any more).</summary>
+    internal Task WhenDoneAsync(Guid id) => _jobs.TryGetValue(id, out var job) ? job.Task : Task.CompletedTask;
+
+    // ---- accounts ----
+
+    /// <summary>The user's own open ING current accounts. Accounts shared with them can't pay.</summary>
+    public async Task<List<PaymentAccount>> AccountsAsync(string userId, CancellationToken ct)
+    {
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var rows = await db.BankLoginAccounts.AsNoTracking()
+            .Where(a => a.BankLogin.OwnerUserId == userId && a.BankLogin.ConnectorType == IngConnector.TypeName
+                && !a.Closed && a.Type == RemoteAccountType.Giro && a.Iban != null && a.LinkedAccountId != null)
+            .Join(db.Accounts.Where(a => a.OwnerUserId == userId && !a.Closed && a.Provider == IngConnector.TypeName),
+                l => l.LinkedAccountId, a => (long?)a.Id,
+                (l, a) => new { a.Id, a.Name, RemoteName = l.Name, l.Iban, l.Currency, l.BankLoginId, l.BankLogin.EncryptedCredentials, l.BankLogin.CredentialsInvalid })
+            .OrderBy(x => x.Id).ThenBy(x => x.BankLoginId)
+            .ToListAsync(ct);
+        return rows.Where(r => r.Currency is null or "" or "EUR" && PaymentValidation.ValidIban(Iban.Normalize(r.Iban)))
+            .Select(r => new PaymentAccount(r.Id, string.IsNullOrWhiteSpace(r.Name) ? r.RemoteName : r.Name, Iban.Normalize(r.Iban), r.BankLoginId,
+                !r.CredentialsInvalid && BankSyncRunner.DecodeCredentials(_secrets, r.EncryptedCredentials) is { Username.Length: > 0, Secret.Length: > 0 }))
+            .OrderByDescending(a => a.Ready).DistinctBy(a => a.Id).OrderBy(a => a.Id)
+            .ToList();
+    }
+
+    public bool BrowserAvailable => _logins.IsAvailable;
+
+    // ---- what the owner does ----
+
+    /// <summary>Starts a payment that was just created. Nothing else ever starts one.</summary>
+    internal void Start(Payment payment)
+    {
+#pragma warning disable CA2000 // disposed when its run ends
+        var job = new Job(payment, _shutdown.Token);
+#pragma warning restore CA2000
+        if (!_jobs.TryAdd(payment.Id, job)) throw new InvalidOperationException("The payment was already started.");
+        job.Task = Task.Run(() => RunAsync(job));
+    }
+
+    /// <summary>Cancels the user's payment; false when it's too late.</summary>
+    public async Task<bool> CancelAsync(string userId, Guid id)
+    {
+        if (!await _store.CancelAsync(userId, id)) return false;
+        if (_jobs.TryGetValue(id, out var job)) job.Cancel();
+        return true;
+    }
+
+    /// <summary>The owner checked with the bank what happened to an unknown payment. This never sends anything.</summary>
+    public async Task<bool> ResolveAsync(string userId, Guid id, bool sent)
+    {
+        if (!await _store.ResolveAsync(userId, id, sent)) return false;
+        if (sent && await _store.GetAsync(userId, id) is { } payment) _ = RefreshAccountAsync(payment);
+        return true;
+    }
+
+    /// <summary>The id of the screen that shows the payment's browser now (see <see cref="PaymentScreens"/>), only for its owner.</summary>
+    public string? ScreenOf(string userId, Guid id) =>
+        _jobs.TryGetValue(id, out var job) && job.Payment.OwnerUserId == userId ? job.Screen?.Id : null;
+
+    /// <summary>
+    /// Gives the owner control of the page. It's saved first that they could submit the transfer. False when that
+    /// isn't possible: the app may still use the page, or the browser is gone.
+    /// </summary>
+    public async Task<bool> TakeOverAsync(string userId, Guid id)
+    {
+        if (!_jobs.TryGetValue(id, out var job) || job.Payment.OwnerUserId != userId) return false;
+        try { await job.Gate.WaitAsync(job.Token); }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException) { return false; }
+        try
+        {
+            if (job.Screen != null) return job.CanShow;
+            if (!job.CanShow || job.Browser is not { IsConnected: true, ScreenId: { } screenId } || !await _store.TakeOverAsync(userId, id)) return false;
+            job.TookOver = true;
+            job.Screen = _screens.Open(userId, screenId);
+        }
+        finally { job.Gate.Release(); }
+        Publish(job);
+        return true;
+    }
+
+    private void Publish(Job job) => _notifier.Publish(new DataChange(DataArea.Payments, UserId: job.Payment.OwnerUserId));
+
+    // ---- running a payment ----
+
+    private async Task RunAsync(Job job)
+    {
+        var end = PaymentReason.Connection;
+        IDisposable? login = null;
+        try
+        {
+            login = await ReserveAsync(job);
+            if (login != null) end = await PayAsync(job);
+        }
+        catch (OperationCanceledException)
+        {
+            if (_shutdown.IsCancellationRequested) end = PaymentReason.Restarted;
+        }
+        catch (TransferStoppedException ex)
+        {
+            end = ex.Reason;
+        }
+        catch (Exception ex)
+        {
+            // only the type: messages may contain addresses or page texts
+            _log.LogWarning("Payment {Id}: stopped ({Kind}).", job.Id, ex.GetType().Name);
+        }
+        finally
+        {
+            await EndAsync(job.Id, end);
+            login?.Dispose();
+            _jobs.TryRemove(job.Id, out _);
+            Publish(job);
+            job.Dispose();
+            // only now: the browser is closed and the sign-in is free
+            if (job.Accepted) _ = RefreshAccountAsync(job.Payment);
+        }
+    }
+
+    /// <summary>
+    /// Lets the regular background sync refresh the account that paid (over FinTS, without asking for anything). It runs
+    /// separately and never changes the payment. If it can't run now, the next regular sync does it.
+    /// </summary>
+    private async Task RefreshAccountAsync(Payment payment)
+    {
+        try
+        {
+            await WhenDoneAsync(payment.Id); // a payment marked as sent may still be closing its browser
+            if (!_shutdown.IsCancellationRequested)
+                await _background.StartAfterPaymentAsync(payment.OwnerUserId, payment.BankLoginId, payment.AccountId, _shutdown.Token);
+        }
+        catch (Exception ex)
+        {
+            _log.LogInformation("Payment {Id}: its account was not refreshed ({Kind}).", payment.Id, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Ends the payment, unless it already ended. If the database fails for longer, the next start does it.</summary>
+    private async Task EndAsync(Guid id, PaymentReason reason)
+    {
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                if (await _store.EndAsync(id, reason)) _log.LogInformation("Payment {Id}: ended ({Reason}).", id, reason);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.LogError("Payment {Id}: its end could not be saved ({Kind}).", id, ex.GetType().Name);
+                await Task.Delay(TimeSpan.FromSeconds(attempt));
+            }
+        }
+    }
+
+    /// <summary>Waits until no sync or other payment uses the sign-in; null when that takes too long.</summary>
+    private async Task<IDisposable?> ReserveAsync(Job job)
+    {
+        var until = DateTime.UtcNow + _options.QueueLimit;
+        while (true)
+        {
+            job.Token.ThrowIfCancellationRequested();
+            var login = _syncs.TryReserve(job.Payment.BankLoginId);
+            if (login != null) return login;
+            if (DateTime.UtcNow >= until) return null;
+            await Task.Delay(_options.PollInterval, job.Token);
+        }
+    }
+
+    /// <summary>Goes on to the next step, or stops when the payment was cancelled.</summary>
+    private static async Task NextAsync(Task<bool> step, Job job)
+    {
+        if (!await step) throw new OperationCanceledException(job.Token);
+        job.Token.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Signs in, pays and closes the browser. Returns why it ends, for a payment without a result.</summary>
+    private async Task<PaymentReason> PayAsync(Job job)
+    {
+        var details = _store.Details(job.Payment) ?? throw new InvalidOperationException("The payment cannot be read.");
+        // checked again: the account may have been closed or unlinked while the payment waited
+        var account = (await AccountsAsync(job.Payment.OwnerUserId, job.Token)).Find(a => a.Id == job.Payment.AccountId);
+        if (account is not { Ready: true } || account.LoginId != job.Payment.BankLoginId) return PaymentReason.SignIn;
+        if (PaymentValidation.Today(_clock.GetUtcNow()) >= job.Payment.ExecutionDate) return PaymentReason.ValueMismatch;
+
+        using var http = new BankHttpClient();
+        var signIn = await LoadSignInAsync(account.LoginId, http, job.Token);
+        if (signIn == null) return PaymentReason.SignIn;
+        await NextAsync(_store.StepAsync(job.Id, PaymentState.Queued, PaymentState.SigningIn), job);
+        try
+        {
+            job.Browser = await SignInAsync(job, signIn);
+            if (job.Browser == null) return PaymentReason.SignIn;
+            return await TransferAsync(job, details, account.Iban);
+        }
+        finally
+        {
+            await CloseScreenAsync(job);
+            if (job.Browser is { } browser)
+            {
+                try
+                {
+                    signIn.Keep(await browser.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(5)), browser.UserAgent);
+                }
+                catch (Exception ex) { _log.LogInformation("Payment {Id}: no cookies ({Kind}).", job.Id, ex.GetType().Name); }
+                try { await browser.DisposeAsync(); }
+                catch (Exception ex) { _log.LogWarning("Payment {Id}: closing the browser failed ({Kind}).", job.Id, ex.GetType().Name); }
+            }
+            await SaveSignInAsync(signIn);
+        }
+    }
+
+    // ---- signing in ----
+
+    /// <summary>The saved ING sign-in, with the cookies and the chosen device that syncs use too.</summary>
+    private sealed class SignIn(int loginId, ConnectorSession session, BankHttpClient http, WebLoginSpec spec)
+    {
+        public int LoginId => loginId;
+        public ConnectorSession Session => session;
+        public BankHttpClient Http => http;
+        public WebLoginSpec Spec => spec;
+        public bool Changed { get; set; }
+
+        public void Keep(IReadOnlyList<CookieState> cookies, string? userAgent)
+        {
+            http.ReplaceCookies(spec, cookies.Where(spec.Matches));
+            if (userAgent is { Length: > 0 }) session.UserAgent = userAgent;
+            Changed = true;
+        }
+    }
+
+    private async Task<SignIn?> LoadSignInAsync(int loginId, BankHttpClient http, CancellationToken ct)
+    {
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var login = await db.BankLogins.AsNoTracking().FirstOrDefaultAsync(l => l.Id == loginId, ct);
+        if (login == null || BankSyncRunner.DecodeCredentials(_secrets, login.EncryptedCredentials) is not { } credentials) return null;
+        var session = new ConnectorSession();
+        if (_secrets.TryDecrypt(login.EncryptedSession, BankSyncRunner.SessionPurpose, out var json))
+        {
+            try { session = JsonSerializer.Deserialize<ConnectorSession>(json) ?? session; }
+            catch (JsonException) { /* signs in without it */ }
+        }
+        http.ImportCookies(session.Cookies);
+        var client = new IngWebClient(_options.Sites.Banking, _clock, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
+        {
+            PreferredDevice = session.Values.GetValueOrDefault(IngConnector.DeviceKey),
+        };
+        return new SignIn(loginId, session, http, client.WebLogin(credentials, quiet: true));
+    }
+
+    private async Task SaveSignInAsync(SignIn signIn)
+    {
+        if (!signIn.Changed) return;
+        try
+        {
+            signIn.Session.Cookies = signIn.Http.ExportCookies().ToList();
+            var encrypted = _secrets.Encrypt(JsonSerializer.Serialize(signIn.Session), BankSyncRunner.SessionPurpose);
+            await using var db = await _system.CreateDbContextAsync();
+            await db.BankLogins.Where(l => l.Id == signIn.LoginId).ExecuteUpdateAsync(s => s.SetProperty(l => l.EncryptedSession, encrypted));
+        }
+        catch (Exception ex) { _log.LogWarning("Payment: the ING session could not be saved ({Kind}).", ex.GetType().Name); }
+    }
+
+    /// <summary>
+    /// Signs in to ING; null when that fails. When ING needs something that the app can't do, the owner sees the sign-in
+    /// page and the payment waits for them. They can't use the page any more once the app goes on. The form isn't filled
+    /// in at that point, so nothing could be submitted by accident. If they leave the sign-in for a transfer page or open
+    /// another tab, they could pay by hand, so the app stops for good and the result is unknown.
+    /// </summary>
+    private async Task<IBrowserSession?> SignInAsync(Job job, SignIn signIn)
+    {
+        var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shown = false;
+        await using var login = await _logins.StartAsync(job.Payment.OwnerUserId, signIn.Spec, signIn.Http.ExportCookies(), job.Token,
+            profile: BrowserProfileStore.ForLogin(signIn.LoginId));
+        login.ObservePages(url =>
+        {
+            if (Volatile.Read(ref shown) && CouldPay(url)) left.TrySetResult();
+        });
+        async Task StopIfLeftAsync()
+        {
+            if (!left.Task.IsCompleted) return;
+            await CloseScreenAsync(job);
+            await _store.EndAsync(job.Id, PaymentReason.UserTookOver, mayBeSubmitted: true);
+            throw new OperationCanceledException();
+        }
+        while (!login.Completion.IsCompleted)
+        {
+            var interactive = login.Mode == WebLoginMode.Interactive;
+            if (interactive && job.Screen == null && login.ScreenId is { } screenId)
+            {
+                await NextAsync(_store.NeedUserAsync(job.Id, PaymentReason.SignIn), job);
+                Volatile.Write(ref shown, true);
+                await job.Gate.WaitAsync(job.Token);
+                try { job.Screen = _screens.Open(job.Payment.OwnerUserId, screenId); }
+                finally { job.Gate.Release(); }
+                Publish(job);
+            }
+            else if (!interactive && job.Screen != null)
+            {
+                await CloseScreenAsync(job);
+                await NextAsync(_store.StepAsync(job.Id, PaymentState.NeedsUser, PaymentState.SigningIn), job);
+            }
+            await Task.WhenAny(login.Completion, left.Task, Task.Delay(_options.PollInterval, job.Token));
+            job.Token.ThrowIfCancellationRequested();
+            await StopIfLeftAsync();
+        }
+        var wasShown = job.Screen != null;
+        await CloseScreenAsync(job);
+        var result = await login.Completion;
+        if (result.CredentialsRejected) await RejectedAsync(signIn.LoginId);
+        if (!result.Success)
+        {
+            if (result.HasCookieSnapshot) signIn.Keep(result.Cookies, result.UserAgent);
+            await StopIfLeftAsync();
+            return null;
+        }
+        if (login.TakeBrowser()?.Detach() is not { } browser) return null;
+        job.Browser = browser;
+        // Also remembers the device the owner chose. The browser answers after everything that happened before.
+        var device = await browser.CheckAsync(IngWebClient.ChosenDevice, "").WaitAsync(_options.StepTimeout, job.Token);
+        if (device is { Ok: true, Reason.Length: > 0 }) signIn.Session.Values[IngConnector.DeviceKey] = device.Reason;
+        await StopIfLeftAsync();
+        if (wasShown) await NextAsync(_store.StepAsync(job.Id, PaymentState.NeedsUser, PaymentState.SigningIn), job);
+        return browser;
+    }
+
+    /// <summary>Whether somebody could pay on this page (null: another tab): a transfer page, or a site that isn't ING's.</summary>
+    private bool CouldPay(Uri? url)
+    {
+        if (url == null) return true;
+        if (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp) return false;
+        return url.AbsoluteUri.Contains("zahlungsverkehr", StringComparison.OrdinalIgnoreCase)
+            || url.AbsoluteUri.Contains("ueberweisung", StringComparison.OrdinalIgnoreCase)
+            || (url.Host != _options.Sites.Banking.Host && !url.Host.EndsWith(".ing.de", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>ING rejected the saved sign-in: it isn't tried again (also by syncs) until the owner enters it again.</summary>
+    private async Task RejectedAsync(int loginId)
+    {
+        await using var db = await _system.CreateDbContextAsync();
+        await db.BankLogins.Where(l => l.Id == loginId).ExecuteUpdateAsync(s => s.SetProperty(l => l.CredentialsInvalid, true));
+    }
+
+    /// <summary>Ends the owner's control of the page, if they had it.</summary>
+    private async Task CloseScreenAsync(Job job)
+    {
+        await job.Gate.WaitAsync(CancellationToken.None);
+        try
+        {
+            job.CanShow = false;
+            if (job.Screen is not { } screen) return;
+            await _screens.CloseAsync(screen);
+            job.Screen = null;
+        }
+        finally { job.Gate.Release(); }
+        Publish(job);
+    }
+
+    // ---- the transfer ----
+
+    private async Task<PaymentReason> TransferAsync(Job job, PaymentDetails details, string payingIban)
+    {
+        var (date, reference) = (job.Payment.ExecutionDate, job.Payment.Reference);
+        var page = new IngTransferPage(job.Browser!, _options.Sites, _options, _log);
+        var formChecked = false;
+        PaymentReason? stopped = null;
+        try
+        {
+            await NextAsync(_store.StepAsync(job.Id, PaymentState.SigningIn, PaymentState.Filling), job);
+            await page.OpenFormAsync(payingIban, job.Token);
+            await page.FillAsync(details, date, reference, job.Token);
+            await NextAsync(_store.StepAsync(job.Id, PaymentState.Filling, PaymentState.Checking), job);
+            await page.CheckAsync(details, date, reference, payingIban, job.Token);
+
+            // From here on, it may have been submitted. This is the only place that clicks, and it can be reached only
+            // once per payment, because this update succeeds only once.
+            await NextAsync(_store.SubmitAsync(job.Id), job);
+            // Saving takes a moment, so check again that nothing changed.
+            await page.CheckAsync(details, date, reference, payingIban, job.Token);
+            formChecked = true;
+            _log.LogInformation("Payment {Id}: submitting.", job.Id);
+            try { await page.ClickNextAsync(job.Token); }
+            catch (BrowserActionException) when (job.Browser is { IsConnected: true })
+            {
+                // It may have clicked: only the page can tell. It never clicks again.
+                _log.LogWarning("Payment {Id}: not known whether the button was clicked.", job.Id);
+            }
+        }
+        catch (TransferStoppedException ex)
+        {
+            _log.LogInformation("Payment {Id}: stopped ({Reason}).", job.Id, ex.Reason);
+            if (ex.Final) return ex.Reason;
+            stopped = ex.Reason;
+        }
+        if (stopped is { } reason) await NextAsync(_store.NeedUserAsync(job.Id, reason), job);
+        return await WatchAsync(job, page, details, formChecked, stopped);
+    }
+
+    /// <summary>
+    /// Reads the page until there's a result, or for <see cref="PaymentOptions.OpenLimit"/>. It never clicks or types, so
+    /// the owner can take the page over. <paramref name="formChecked"/>: the app checked the form that was submitted, so
+    /// the purpose is right even if the summary doesn't show it. Returns why it ended, for a payment without a result.
+    /// </summary>
+    private async Task<PaymentReason> WatchAsync(Job job, IngTransferPage page, PaymentDetails details, bool formChecked, PaymentReason? stopped)
+    {
+        await job.Gate.WaitAsync(job.Token);
+        job.CanShow = true;
+        job.Gate.Release();
+        Publish(job);
+
+        var until = DateTime.UtcNow + _options.OpenLimit;
+        DateTime? knownSince = null, otherSince = null;
+        var last = TransferPage.Other;
+        var differed = 0;
+        var asked = stopped != null;
+        var seen = false;
+        var reason = stopped ?? PaymentReason.Connection;
+        (PaymentApproval, PaymentNameCheck?, PaymentReason?)? saved = null;
+        while (DateTime.UtcNow < until)
+        {
+            if (job.Browser is not { IsConnected: true }) return PaymentReason.Connection;
+            var r = await page.ResultAsync(details, job.Payment.ExecutionDate, job.Payment.Reference, job.Token);
+            var now = DateTime.UtcNow;
+            if (r.Page != last)
+            {
+                if (!seen) until = now + _options.OpenLimit; // the owner may have submitted it only now
+                seen = true;
+                last = r.Page;
+                knownSince = now;
+                otherSince = null;
+                // a different summary stays different, even if the page changes; but one odd reading isn't enough
+                if (differed < 2) differed = 0;
+            }
+            if (r.Page != TransferPage.Other && differed < 2) differed = r.Summary == TransferMatch.Different ? differed + 1 : 0;
+            var settled = now - knownSince >= _options.SettleTime;
+            var matches = differed == 0 && r.Summary == TransferMatch.Same && (r.PurposeShown || details.Purpose.Length == 0 || formChecked);
+
+            if (r.Page == TransferPage.Confirmation)
+            {
+                if (matches)
+                {
+                    job.Accepted = await _store.AcceptAsync(job.Id);
+                    if (job.Accepted) _log.LogInformation("Payment {Id}: accepted.", job.Id);
+                    return PaymentReason.Connection;
+                }
+                if (differed >= 2 || settled) return PaymentReason.SummaryMismatch;
+            }
+            else if (r.Page == TransferPage.Approval)
+            {
+                var name = r.NameMatches ? PaymentNameCheck.Match : settled ? PaymentNameCheck.Unclear : (PaymentNameCheck?)null;
+                var (approval, why) = differed >= 2 || (!matches && settled) ? (PaymentApproval.No, PaymentReason.SummaryMismatch)
+                    : matches && r.NameMatches ? (PaymentApproval.Yes, (PaymentReason?)null)
+                    : matches && settled ? (PaymentApproval.No, PaymentReason.NameCheck)
+                    : (PaymentApproval.Wait, null);
+                await SaveAsync((approval, name, why));
+            }
+            else
+            {
+                // Unknown, or still loading: don't approve anything meanwhile.
+                if (saved is { } before) await SaveAsync((PaymentApproval.Wait, before.Item2, null));
+                otherSince ??= now;
+                if (!asked && now - otherSince >= _options.UnknownPageAfter)
+                {
+                    asked = true;
+                    reason = PaymentReason.PageChanged;
+                    _log.LogWarning("Payment {Id}: unknown page after submitting ({Host}).", job.Id, HostName(job.Browser.Url));
+                    await NextAsync(_store.NeedUserAsync(job.Id, PaymentReason.PageChanged), job);
+                    saved = null;
+                }
+            }
+            await Task.Delay(_options.PollInterval, job.Token);
+        }
+        return job.TookOver ? PaymentReason.UserTookOver : saved is { Item3: { } shown } ? shown : reason;
+
+        async Task SaveAsync((PaymentApproval Approval, PaymentNameCheck? Name, PaymentReason? Reason) next)
+        {
+            next.Reason ??= job.TookOver ? PaymentReason.UserTookOver : asked && next.Approval != PaymentApproval.Yes ? reason : null;
+            if (saved == next) return;
+            if (await _store.ApprovalAsync(job.Id, next.Approval, next.Name, next.Reason)) saved = next;
+        }
+    }
+
+    /// <summary>One of ING's two hosts, or "other": never anything else from an address.</summary>
+    private string HostName(Uri url) =>
+        url.Host == _options.Sites.Apps.Host ? _options.Sites.Apps.Host : url.Host == _options.Sites.Banking.Host ? _options.Sites.Banking.Host : "other";
+}

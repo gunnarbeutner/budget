@@ -4,7 +4,7 @@ namespace OpenBudget.Browser;
 
 /// <summary>
 /// The signed-in browser of a finished web login, kept for a connector's requests (<see cref="WebLoginSpec.KeepBrowser"/>).
-/// Nobody can watch it any more (its web login has ended). Requests run one at a time; disposing it, or
+/// Nobody can watch it any more (its web login has ended), except when a payment takes it over (<see cref="Detach"/>). Requests run one at a time; disposing it, or
 /// <paramref name="idleLimit"/> passing without a request (a long sync keeps it open), destroys the browser context. Only method, path and status are logged.
 /// </summary>
 public sealed class KeptBrowser : IBrowserFetcher, IAsyncDisposable
@@ -97,6 +97,22 @@ public sealed class KeptBrowser : IBrowserFetcher, IAsyncDisposable
     }
 
     private static ConnectorException SessionEnded() => new("The bank's browser session has ended; the next sync signs in again.");
+
+    /// <summary>
+    /// Hands the browser itself to a payment, which keeps it open for as long as it needs and closes it. Null when it was
+    /// closed already. This object can't be used any more.
+    /// </summary>
+    internal IBrowserSession? Detach()
+    {
+        lock (_disposeGate)
+        {
+            if (_disposeTask != null) return null;
+            Interlocked.Exchange(ref _disposed, 1);
+            _disposeTask = Task.CompletedTask;
+            _expiry.Dispose();
+            return _browser;
+        }
+    }
 
     public ValueTask DisposeAsync()
     {

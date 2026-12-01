@@ -24,7 +24,9 @@ public enum DataArea
     /// <summary>A bank login's sync progress, challenge or settings changed (carries the owner's user id).</summary>
     BankSync,
     /// <summary>A user's cloud connection or linked cloud files changed (carries the owner's user id).</summary>
-    CloudFiles
+    CloudFiles,
+    /// <summary>A payment changed (carries the owner's user id).</summary>
+    Payments
 }
 
 /// <summary>

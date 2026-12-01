@@ -37,6 +37,9 @@ public sealed class WebLoginSpec
     /// </summary>
     public string? SuccessCheck { get; init; }
 
+    /// <summary>Nothing about this sign-in is logged (a payment's: not even page titles).</summary>
+    public bool Quiet { get; init; }
+
     /// <summary>
     /// Keeps the browser open and signed in after the login succeeded and hands it to the connector
     /// (<see cref="ChallengeAnswer.Browser"/>), for sites whose session only works from the browser it was signed in with.

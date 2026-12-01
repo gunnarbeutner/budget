@@ -97,6 +97,8 @@ public sealed class RemoteScreen : IAsyncDisposable
     private readonly SemaphoreSlim _switch = new(1, 1);
     private readonly Lock _gate = new();
     private readonly List<Slot> _queue = [];
+    // left the queue, but their token may not have been revoked yet
+    private readonly List<Slot> _ending = [];
 
     public RemoteScreen(IRemoteScreenBackend backend, ILogger<RemoteScreen> logger)
     {
@@ -109,6 +111,7 @@ public sealed class RemoteScreen : IAsyncDisposable
         public string SessionId { get; } = sessionId;
         public string UserId { get; } = userId;
         public string ScreenId { get; } = screenId;
+        public Task? End { get; set; }
         public int Views { get; set; }
         public string? Token { get; set; }
         public CancellationTokenSource Ended { get; } = new();
@@ -180,23 +183,47 @@ public sealed class RemoteScreen : IAsyncDisposable
         if (last) await EndAsync(slot);
     }
 
-    private async Task EndAsync(Slot slot)
+    /// <summary>
+    /// Ends the slot of <paramref name="sessionId"/>. Returns once its connections were cut and its token was revoked,
+    /// also when something else was already ending it.
+    /// </summary>
+    public Task EndSessionAsync(string sessionId)
     {
-        bool wasShown;
+        List<Slot> slots;
+        lock (_gate) slots = _queue.Concat(_ending).Where(s => s.SessionId == sessionId).ToList();
+        return Task.WhenAll(slots.Select(EndAsync));
+    }
+
+    private Task EndAsync(Slot slot)
+    {
         lock (_gate)
         {
+            if (slot.End != null) return slot.End;
             var index = _queue.IndexOf(slot);
-            if (index < 0) return;
-            wasShown = index == 0 && slot.Token != null;
+            if (index < 0) return Task.CompletedTask;
+            var wasShown = index == 0 && slot.Token != null;
             _queue.RemoveAt(index);
+            _ending.Add(slot);
+            return slot.End = Task.Run(() => EndAsync(slot, wasShown));
         }
-        await slot.Ended.CancelAsync();
-        slot.Shown.TrySetCanceled();
-        if (wasShown)
+    }
+
+    private async Task EndAsync(Slot slot, bool wasShown)
+    {
+        try
         {
-            await _switch.WaitAsync();
-            try { await HideAsync(); }
-            finally { _switch.Release(); }
+            await slot.Ended.CancelAsync();
+            slot.Shown.TrySetCanceled();
+            if (wasShown)
+            {
+                await _switch.WaitAsync();
+                try { await HideAsync(); }
+                finally { _switch.Release(); }
+            }
+        }
+        finally
+        {
+            lock (_gate) _ending.Remove(slot);
         }
         await PromoteAsync();
     }

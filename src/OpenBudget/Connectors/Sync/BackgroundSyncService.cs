@@ -183,6 +183,24 @@ public sealed class BackgroundSyncService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// After a payment: starts a background run that only refreshes the account that paid. The usual rules apply, except
+    /// for the quiet hours and the interval. If they don't allow it or the login is in use, it's left to the next
+    /// regular sync. Returns whether it started.
+    /// </summary>
+    public async Task<bool> StartAfterPaymentAsync(string userId, int loginId, long accountId, CancellationToken ct = default)
+    {
+        if (!_options.Enabled || !_coordinator.IsEnabled) return false;
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var (login, registration) = (await EligibleAsync(db, userId, ct)).Find(c => c.Login.Id == loginId);
+        if (login == null || (login.NextBackgroundAttemptAt is { } next && _clock.GetUtcNow().UtcDateTime < next)) return false;
+        if (login.Accounts.FirstOrDefault(a => a.LinkedAccountId == accountId && !a.Closed) is not { } link || _coordinator.IsBusy(loginId)) return false;
+        var request = new SyncRequest(loginId, Transactions: true, Statements: false, RefreshAccounts: [link.Id]);
+        if (_coordinator.LaunchBackground(userId, request, registration.FinTsBlz) != StartResult.Started) return false;
+        _logger.LogInformation("Background sync of bank login {LoginId} started after a payment.", loginId);
+        return true;
+    }
+
     private static DateTime? Latest(DateTime? a, DateTime? b) => a is { } x && b is { } y ? (x > y ? x : y) : a ?? b;
 
     public static bool InQuietHours(TimeOnly local, BackgroundSyncOptions options) =>

@@ -78,7 +78,15 @@ public sealed record AccountRefresh(
     IReadOnlyList<RemoteTransaction> Transactions,
     IReadOnlyList<RemotePosition> Positions,
     IReadOnlyList<RemoteScheduledPayment>? Scheduled = null,
-    string? ScheduledError = null);
+    string? ScheduledError = null)
+{
+    /// <summary>
+    /// The kinds <see cref="Scheduled"/> is complete for (an empty list counts). The stored orders of other kinds stay:
+    /// the bank does not offer them, or reading them failed.
+    /// </summary>
+    public IReadOnlyList<ScheduledPaymentKind> ScheduledKinds { get; init; } =
+        Scheduled == null ? [] : [ScheduledPaymentKind.Standing, ScheduledPaymentKind.Scheduled];
+}
 
 /// <summary>A standing order (recurring) or a single transfer with a future execution date.</summary>
 public enum ScheduledPaymentKind

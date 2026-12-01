@@ -92,6 +92,8 @@ public sealed class BankSyncCoordinator : IHostedService, IDisposable
     private readonly Dictionary<int, Job> _jobs = [];
     private readonly CancellationTokenSource _shutdown = new();
     private SemaphoreSlim? _backgroundSlots;
+    // logins a payment is using: no sync starts for them
+    private readonly HashSet<int> _reserved = [];
     private readonly HashSet<string> _busyBanks = new(StringComparer.Ordinal);
 
     private SemaphoreSlim BackgroundSlots
@@ -191,6 +193,7 @@ public sealed class BankSyncCoordinator : IHostedService, IDisposable
         Job? replaced = null;
         lock (_lock)
         {
+            if (_reserved.Contains(request.LoginId)) return StartResult.AlreadyRunning;
             if (_jobs.TryGetValue(request.LoginId, out var existing) && existing.Status.Phase != SyncPhase.Finished)
             {
                 // a background run that only waits for its slot gives way to the owner's own sync
@@ -217,10 +220,34 @@ public sealed class BankSyncCoordinator : IHostedService, IDisposable
         return Launch(userId, request with { Background = true }, bank);
     }
 
-    /// <summary>Whether a sync of this login is running or waiting.</summary>
+    /// <summary>
+    /// Reserves a login for a payment: no sync of it starts until the result is disposed. Null while a sync or another
+    /// payment uses the login.
+    /// </summary>
+    public IDisposable? TryReserve(int loginId)
+    {
+        lock (_lock)
+        {
+            if (_jobs.TryGetValue(loginId, out var j) && j.Status.Phase != SyncPhase.Finished) return null;
+            return _reserved.Add(loginId) ? new Reservation(this, loginId) : null;
+        }
+    }
+
+    private sealed class Reservation(BankSyncCoordinator owner, int loginId) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
+            lock (owner._lock) owner._reserved.Remove(loginId);
+        }
+    }
+
+    /// <summary>Whether a sync of this login is running or waiting, or a payment is using it.</summary>
     public bool IsBusy(int loginId)
     {
-        lock (_lock) return _jobs.TryGetValue(loginId, out var j) && j.Status.Phase != SyncPhase.Finished;
+        lock (_lock) return _reserved.Contains(loginId) || _jobs.TryGetValue(loginId, out var j) && j.Status.Phase != SyncPhase.Finished;
     }
 
     // ---- Observing and answering ----

@@ -77,16 +77,17 @@ internal sealed class FakeIdp : IDisposable
             o.Backchannel = new HttpClient(new TokenEndpoint(this));
         });
         services.Configure<JwtBearerOptions>(OidcSignIn.McpJwtScheme, o => o.Configuration = config);
+        services.Configure<JwtBearerOptions>(OidcSignIn.PaymentsJwtScheme, o => o.Configuration = config);
     }
 
-    public string Sign(IDictionary<string, object> claims, bool otherKey = false) =>
+    public string Sign(IDictionary<string, object> claims, bool otherKey = false, DateTime? expires = null) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
             Claims = claims,
             SigningCredentials = new SigningCredentials(otherKey ? _otherKey : _key, SecurityAlgorithms.RsaSha256),
             IssuedAt = DateTime.UtcNow,
-            NotBefore = DateTime.UtcNow.AddMinutes(-1),
-            Expires = DateTime.UtcNow.AddMinutes(30),
+            NotBefore = DateTime.UtcNow.AddMinutes(expires == null ? -1 : -60),
+            Expires = expires ?? DateTime.UtcNow.AddMinutes(30),
         });
 
     /// <summary>An MCP access token; each argument can be spoiled for the negative cases.</summary>

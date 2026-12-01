@@ -1,0 +1,282 @@
+#pragma warning disable CA2000, S1075 // test fakes
+using System.Globalization;
+using System.Text.Json;
+using OpenBudget.Browser;
+using OpenBudget.Connectors;
+using OpenBudget.Connectors.Ing;
+
+namespace OpenBudget.Tests.Payments;
+
+internal enum FakePage
+{
+    SignIn,
+    Overview,
+    Account,
+    List,
+    Form,
+    Approval,
+    Confirmation,
+    Other,
+}
+
+/// <summary>
+/// A made-up ING with its two hosts for the transfer, as the browser's scripts see it (the real scripts run against real
+/// pages in the E2E tests). Counts the clicks on Next, and lets a test change any page or break any step.
+/// </summary>
+internal sealed class FakeTransferBank : IBrowserHost
+{
+    public const string PayingIban = "DE02500105170137075030";
+    public const string Session = "session-value-4711";
+
+    public bool IsAvailable { get; set; } = true;
+
+    public BrowserOptions Options { get; } = new();
+
+    public List<FakeTransferBrowser> Browsers { get; } = [];
+
+    public FakeTransferBrowser Browser => Browsers[^1];
+
+    public int NextClicks;
+
+    public int OpenBrowsers => Browsers.Count(b => !b.Disposed);
+
+    /// <summary>Where a new browser starts: the sign-in page needs the user, the overview doesn't.</summary>
+    public FakePage Start { get; set; } = FakePage.Overview;
+
+    /// <summary>The account rows of the overview.</summary>
+    public List<string> OverviewIbans { get; } = ["DE89370400440532013000", PayingIban];
+
+    /// <summary>The IBANs in the form's header.</summary>
+    public List<string> Headers { get; } = ["DE02 5001 0517 0137 0750 30"];
+
+    /// <summary>How many fields of this name the form has (1 unless set).</summary>
+    public Dictionary<string, int> FieldCounts { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>What ING makes of a typed value.</summary>
+    public Func<string, string, string> Rewrite { get; set; } = (_, value) => value;
+
+    /// <summary>Links with each text on the page.</summary>
+    public Func<string, int> Links { get; set; } = _ => 1;
+
+    /// <summary>The page after Next.</summary>
+    public FakePage AfterNext { get; set; } = FakePage.Approval;
+
+    /// <summary>The user approves in the app after this many readings of the approval page (0: never).</summary>
+    public int ApproveAfter { get; set; } = 3;
+
+    /// <summary>The page after approving.</summary>
+    public FakePage AfterApproval { get; set; } = FakePage.Confirmation;
+
+    /// <summary>Changes the summary's rows.</summary>
+    public Action<List<string?[]>> Summary { get; set; } = _ => { };
+
+    public List<(string Type, string Text)> Notes { get; } = [("success", "Der Name stimmt mit dem Kontoinhaber überein.")];
+
+    public string Heading { get; set; } = "Vielen Dank, Ihr Auftrag ist eingegangen";
+
+    public string AppsOrigin { get; set; } = "https://apps.ing.de";
+
+    /// <summary>Runs before each step (its name and the browser); may throw.</summary>
+    public Func<string, FakeTransferBrowser, Task> Before { get; set; } = (_, _) => Task.CompletedTask;
+
+    /// <summary>Runs after each click on Next; may throw.</summary>
+    public Func<FakeTransferBrowser, Task> AfterClick { get; set; } = _ => Task.CompletedTask;
+
+    public Task<IBrowserSession> OpenSessionAsync(CancellationToken ct)
+    {
+        var browser = new FakeTransferBrowser(this);
+        lock (Browsers) Browsers.Add(browser);
+        return Task.FromResult<IBrowserSession>(browser);
+    }
+}
+
+internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSession
+{
+    private readonly List<Action<Uri?>> _observers = [];
+    private int _approvalReads;
+
+    public FakePage Page { get; private set; } = bank.Start;
+
+    public bool Disposed { get; private set; }
+
+    public bool Lost { get; set; }
+
+    public bool IsConnected => !Disposed && !Lost;
+
+    public string? ScreenId => "chrome-1";
+
+    public Dictionary<string, string> Values { get; } = IngTransferPage.Fields.ToDictionary(f => f, _ => "", StringComparer.Ordinal);
+
+    public List<string> Clicks { get; } = [];
+
+    /// <summary>Steps that used the page, not counting readings.</summary>
+    public int Actions { get; private set; }
+
+    public Uri Url => new(Page switch
+    {
+        FakePage.SignIn => "https://banking.ing.de/app/login",
+        FakePage.Overview => "https://banking.ing.de/app/obligo/obligo?x=" + FakeTransferBank.Session,
+        FakePage.Account => "https://banking.ing.de/app/obligo/umsatzanzeige?x=" + FakeTransferBank.Session,
+        FakePage.List => "https://banking.ing.de/app/zahlungsverkehr/terminueberweisungen?x=" + FakeTransferBank.Session,
+        FakePage.Form => "https://banking.ing.de/app/zahlungsverkehr/ueberweisung_giro?x=" + FakeTransferBank.Session,
+        FakePage.Approval or FakePage.Confirmation => bank.AppsOrigin + "/zahlungsverkehr?iban=" + FakeTransferBank.PayingIban + "&x=" + FakeTransferBank.Session,
+        _ => "https://apps.ing.de/fehler?iban=" + FakeTransferBank.PayingIban,
+    });
+
+    /// <summary>The browser goes to a page, also when the user does it.</summary>
+    public void GoTo(FakePage page)
+    {
+        Page = page;
+        Report(Url);
+    }
+
+    public void Report(Uri? url)
+    {
+        foreach (var o in _observers) o(url);
+    }
+
+    public void ObservePages(Action<Uri?> onPage) => _observers.Add(onPage);
+
+    public async Task NavigateAsync(Uri url, CancellationToken ct) => await bank.Before("navigate", this);
+
+    public Task SetCookiesAsync(IReadOnlyList<CookieState> cookies) => Task.CompletedTask;
+
+    public async Task<IReadOnlyList<CookieState>> GetCookiesAsync()
+    {
+        if (Lost) throw new BrowserActionException("gone: " + Url);
+        await Task.Yield();
+        return [new CookieState("ing", "cookie-secret", "banking.ing.de", "/", null, true, true)];
+    }
+
+    public Task DispatchKeyAsync(string type, string key, string? code, string? text, int modifiers, string[]? commands) => Task.CompletedTask;
+
+    public Task<bool> FillAsync(string selector, string value, TimeSpan timeout) => Task.FromResult(false);
+
+    public Task<bool> ClickAsync(string selector) => Task.FromResult(false);
+
+    public Task<bool> IsVisibleAsync(string selector) => Task.FromResult(false);
+
+    public Task<bool> HasVisibleTextAsync(string selector, IReadOnlyList<string> texts) => Task.FromResult(false);
+
+    public Task<WebLoginCheck> CheckAsync(string function, string argument) =>
+        Task.FromResult(new WebLoginCheck(function != IngWebClient.ChosenDevice, ""));
+
+    public async Task<string> GetHtmlAsync()
+    {
+        await StepAsync("html");
+        return string.Concat(bank.OverviewIbans.Select((iban, i) => string.Create(CultureInfo.InvariantCulture,
+            $"""<a class="g2p-account__row" href="./umsatz?{i}&amp;x={FakeTransferBank.Session}"><span class="g2p-account__headline"><span>Girokonto</span></span><span class="g2p-account__iban">{iban}</span></a>""")));
+    }
+
+    private async Task StepAsync(string name)
+    {
+        await bank.Before(name, this);
+        if (!IsConnected) throw new BrowserActionException("lost at " + Url);
+    }
+
+    public async Task<string?> ReadAsync(string function, string argument)
+    {
+        if (function == IngTransferPage.LinkScript)
+        {
+            await StepAsync("link " + argument);
+            Actions++;
+            var count = bank.Links(argument);
+            var next = (Page, argument) switch
+            {
+                (FakePage.Account, "Terminüberweisungen") => FakePage.List,
+                (FakePage.List, "Neue Terminüberweisung") => FakePage.Form,
+                _ => FakePage.Other,
+            };
+            if (count == 1) GoTo(next);
+            return count.ToString(CultureInfo.InvariantCulture);
+        }
+        await bank.Before(function == IngTransferPage.PageScript ? "page" : "result", this);
+        if (!IsConnected) return null;
+        return function == IngTransferPage.PageScript ? PageJson() : ResultJson();
+    }
+
+    private string PageJson() => JsonSerializer.Serialize(new
+    {
+        origin = Url.GetLeftPart(UriPartial.Authority),
+        path = Url.AbsolutePath,
+        title = Page switch
+        {
+            FakePage.Overview => "Meine Konten - ING Internetbanking",
+            FakePage.Account => "Umsatzanzeige - ING Internetbanking",
+            FakePage.List => "Übersicht Terminüberweisung - ING Internetbanking",
+            _ => "ING Internetbanking",
+        },
+        ready = true,
+        overview = Page == FakePage.Overview ? 2 : 0,
+        container = Page == FakePage.Form ? 1 : 0,
+        values = IngTransferPage.Fields.Select(f => Page == FakePage.Form && bank.FieldCounts.GetValueOrDefault(f, 1) == 1 ? Values[f] : null),
+        next = Page == FakePage.Form,
+        headers = bank.Headers.Count,
+        payingAccount = bank.Headers.Count == 1 ? bank.Headers[0] : null,
+    });
+
+    private string ResultJson()
+    {
+        if (Page == FakePage.Approval && bank.ApproveAfter > 0 && _approvalReads++ >= bank.ApproveAfter) GoTo(bank.AfterApproval);
+        List<string?[]> rows =
+        [
+            ["Auftraggeber", "Erika Muster"],
+            ["Zahlungsempfänger", Values[IngTransferPage.RecipientField]],
+            ["IBAN", "DE89 3704 0044 0532 0130 00"],
+            ["Bank", "Example Bank"],
+            ["Betrag", Values[IngTransferPage.AmountField] + " EUR"],
+            ["Ausführung am", Values[IngTransferPage.DateField]],
+            ["Referenz", Values[IngTransferPage.ReferenceField]],
+        ];
+        bank.Summary(rows);
+        var confirmed = Page == FakePage.Confirmation;
+        return JsonSerializer.Serialize(new
+        {
+            origin = Url.GetLeftPart(UriPartial.Authority),
+            path = Url.AbsolutePath,
+            push = Page == FakePage.Approval ? 2 : 0,
+            pushVisible = Page == FakePage.Approval,
+            complete = confirmed,
+            completeAny = confirmed ? 1 : 0,
+            image = confirmed,
+            heading = confirmed ? bank.Heading : null,
+            rows,
+            notes = bank.Notes.Select(n => new { type = n.Type, text = n.Text }),
+        });
+    }
+
+    public async Task<bool> ClickOnlyAsync(string selector)
+    {
+        await StepAsync("click " + (selector == IngTransferPage.NextSelector ? "next" : "row"));
+        Actions++;
+        lock (Clicks) Clicks.Add(selector);
+        if (selector == IngTransferPage.NextSelector)
+        {
+            if (Page != FakePage.Form) return false;
+            Interlocked.Increment(ref bank.NextClicks);
+            GoTo(bank.AfterNext);
+            await bank.AfterClick(this);
+            return true;
+        }
+        var own = bank.OverviewIbans.IndexOf(FakeTransferBank.PayingIban);
+        if (Page != FakePage.Overview || !selector.Contains(string.Create(CultureInfo.InvariantCulture, $"./umsatz?{own}&x="), StringComparison.Ordinal)) return false;
+        GoTo(FakePage.Account);
+        return true;
+    }
+
+    public async Task<bool> TypeOnlyAsync(string selector, string value)
+    {
+        await StepAsync("type");
+        Actions++;
+        var field = IngTransferPage.Fields.Single(f => selector == $"[name=\"{f}\"]");
+        if (Page != FakePage.Form || bank.FieldCounts.GetValueOrDefault(field, 1) != 1) return false;
+        Values[field] = bank.Rewrite(field, value);
+        return true;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Disposed = true;
+        return ValueTask.CompletedTask;
+    }
+}

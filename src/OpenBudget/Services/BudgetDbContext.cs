@@ -92,6 +92,7 @@ public partial class BudgetDbContext : IdentityUserContext<AppUser>
     public DbSet<ReceiptSourceAccount> ReceiptSourceAccounts => Set<ReceiptSourceAccount>();
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
     public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
+    public DbSet<Payment> Payments => Set<Payment>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

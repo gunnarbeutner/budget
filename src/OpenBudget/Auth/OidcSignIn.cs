@@ -20,6 +20,8 @@ public static class OidcSignIn
 {
     public const string Scheme = "Oidc";
     public const string McpJwtScheme = "McpOidc";
+    /// <summary>The payments API's scheme: access tokens only.</summary>
+    public const string PaymentsJwtScheme = "PaymentsOidc";
     /// <summary>The scheme the MCP API uses: picks the API-token or the JWT handler by the bearer's form.</summary>
     public const string McpBearerScheme = "McpBearer";
 
@@ -46,7 +48,7 @@ public static class OidcSignIn
     /// <summary>Password and passkey sign-in (and their management); default on.</summary>
     public const string LocalLoginSetting = "Auth:LocalLogin:Enabled";
 
-    private const string ForbiddenItem = "OpenBudget.McpForbidden";
+    private const string ForbiddenItem = "OpenBudget.TokenForbidden";
 
     public static bool LoginEnabled(IConfiguration c) => c.GetValue<bool>(EnabledSetting);
     public static bool LocalLoginEnabled(IConfiguration c) => c.GetValue(LocalLoginSetting, true);
@@ -67,11 +69,11 @@ public static class OidcSignIn
     private static string? ClientSecret(IConfiguration c) => c[ClientSecretSetting]?.Trim() is { Length: > 0 } s ? s : null;
     public static string DisplayName(IConfiguration c) => c[DisplayNameSetting]?.Trim() is { Length: > 0 } n ? n : DefaultDisplayName;
 
-    public static string[] McpAudiences(IConfiguration c)
-    {
-        // Required, no fallback to the sign-in client id (its id tokens carry that audience).
-        return (c[McpAudiencesSetting] ?? "").Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    }
+    // Required, no fallback to the sign-in client id (its id tokens carry that audience).
+    public static string[] McpAudiences(IConfiguration c) => SplitList(c[McpAudiencesSetting]);
+
+    internal static string[] SplitList(string? list) =>
+        (list ?? "").Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     public static string? McpAllowedClient(IConfiguration c) => c[McpAllowedClientSetting]?.Trim() is { Length: > 0 } id ? id : null;
 
@@ -87,7 +89,7 @@ public static class OidcSignIn
     public static void ValidateConfiguration(IConfiguration c)
     {
         var problems = new List<string>();
-        if (LoginEnabled(c) || McpEnabled(c))
+        if (LoginEnabled(c) || McpEnabled(c) || Payments.PaymentsApiOptions.Enabled(c))
         {
             if (Authority(c) == null) problems.Add($"{AuthoritySetting} (the issuer URL) is required");
             else if (Authority(c)!.Length > ExternalLogin.MaxKeyLength) problems.Add($"{AuthoritySetting} must be at most {ExternalLogin.MaxKeyLength} characters");
@@ -102,6 +104,7 @@ public static class OidcSignIn
             if (McpAllowedClient(c) == null) problems.Add($"{McpAllowedClientSetting} is required for MCP OIDC tokens");
             if (McpAudiences(c).Length == 0) problems.Add($"{McpAudiencesSetting} is required for MCP OIDC tokens");
         }
+        problems.AddRange(Payments.PaymentsApiOptions.Problems(c));
         if (!LocalLoginEnabled(c) && !LoginEnabled(c))
             problems.Add($"{LocalLoginSetting}=false requires {EnabledSetting}=true (otherwise nobody could sign in)");
         foreach (var link in c.GetSection(LinksSection).GetChildren())
@@ -144,41 +147,10 @@ public static class OidcSignIn
             o.TokenValidationParameters.ValidIssuers = [issuer, issuer + "/"];
         });
 
-        auth.AddJwtBearer(McpJwtScheme, o =>
-        {
-            o.MapInboundClaims = false;
-            o.IncludeErrorDetails = false;
-            o.Events = new JwtBearerEvents
-            {
-                // obk_ tokens belong to the API-token handler (the selector never sends them here; belt and braces).
-                OnMessageReceived = ctx =>
-                {
-                    if (ctx.Request.Headers.Authorization.ToString() is var h && h.Contains(" " + Services.ApiTokenService.TokenPrefix, StringComparison.Ordinal))
-                        ctx.NoResult();
-                    return Task.CompletedTask;
-                },
-                OnTokenValidated = ValidateMcpTokenAsync,
-                OnAuthenticationFailed = ctx =>
-                {
-                    ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBudget.McpAuth")
-                        .LogInformation("MCP OIDC token rejected ({Kind})", ctx.Exception.GetType().Name);
-                    return Task.CompletedTask;
-                },
-                OnChallenge = async ctx =>
-                {
-                    ctx.HandleResponse();
-                    await WriteMcpChallengeAsync(ctx.HttpContext);
-                },
-            };
-        });
-        auth.Services.AddOptions<JwtBearerOptions>(McpJwtScheme).Configure<IConfiguration>((o, c) =>
-        {
-            var issuer = Authority(c) ?? "https://invalid.invalid";
-            o.Authority = issuer;
-            o.TokenValidationParameters.ValidIssuers = [issuer, issuer + "/"];
-            o.TokenValidationParameters.ValidAudiences = McpAudiences(c);
-            o.TokenValidationParameters.ClockSkew = TimeSpan.FromMinutes(2);
-        });
+        AddAccessTokens(auth, new TokenApi(McpJwtScheme, "MCP", "OpenBudget.McpAuth", McpAudiences,
+            c => Payments.PaymentsApiOptions.Enabled(c) ? Payments.PaymentsApiOptions.Audiences(c) : [], McpRequiredScope, McpAllowedClient, WriteMcpErrorAsync));
+        AddAccessTokens(auth, new TokenApi(PaymentsJwtScheme, "Payments", "OpenBudget.PaymentsAuth", Payments.PaymentsApiOptions.Audiences, McpAudiences,
+            Payments.PaymentsApiOptions.RequiredScope, Payments.PaymentsApiOptions.AllowedClient, Api.PaymentsApiEndpoints.WriteErrorAsync));
 
         auth.AddPolicyScheme(McpBearerScheme, null, o => o.ForwardDefaultSelector = ctx =>
         {
@@ -191,17 +163,64 @@ public static class OidcSignIn
         return auth;
     }
 
-    /// <summary>A validated access token: required scope, the MCP gateway as client, a linked user.</summary>
-    private static async Task ValidateMcpTokenAsync(Microsoft.AspNetCore.Authentication.JwtBearer.TokenValidatedContext ctx)
+    /// <summary>
+    /// An API that takes access tokens: its audiences, the other API's audiences (never accepted, not even beside its
+    /// own), the required scope (null: none) and client, and how it writes an error (status, code, message).
+    /// </summary>
+    private sealed record TokenApi(
+        string BearerScheme, string Name, string LogCategory, Func<IConfiguration, string[]> Audiences, Func<IConfiguration, string[]> OtherAudiences,
+        Func<IConfiguration, string?> Scope, Func<IConfiguration, string?> Client, Func<HttpContext, int, string, string, Task> WriteErrorAsync);
+
+    private static void AddAccessTokens(AuthenticationBuilder auth, TokenApi api)
+    {
+        auth.AddJwtBearer(api.BearerScheme, o =>
+        {
+            o.MapInboundClaims = false;
+            o.IncludeErrorDetails = false;
+            o.Events = new JwtBearerEvents
+            {
+                // obk_ tokens belong to the API-token handler (the selector never sends them here; belt and braces).
+                OnMessageReceived = ctx =>
+                {
+                    if (ctx.Request.Headers.Authorization.ToString() is var h && h.Contains(" " + Services.ApiTokenService.TokenPrefix, StringComparison.Ordinal))
+                        ctx.NoResult();
+                    return Task.CompletedTask;
+                },
+                OnTokenValidated = ctx => ValidateAccessTokenAsync(ctx, api),
+                OnAuthenticationFailed = ctx =>
+                {
+                    ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(api.LogCategory)
+                        .LogInformation("{Api} OIDC token rejected ({Kind})", api.Name, ctx.Exception.GetType().Name);
+                    return Task.CompletedTask;
+                },
+                OnChallenge = async ctx =>
+                {
+                    ctx.HandleResponse();
+                    await WriteChallengeAsync(ctx.HttpContext, api);
+                },
+            };
+        });
+        auth.Services.AddOptions<JwtBearerOptions>(api.BearerScheme).Configure<IConfiguration>((o, c) =>
+        {
+            var issuer = Authority(c) ?? "https://invalid.invalid";
+            o.Authority = issuer;
+            o.TokenValidationParameters.ValidIssuers = [issuer, issuer + "/"];
+            o.TokenValidationParameters.ValidAudiences = api.Audiences(c);
+            o.TokenValidationParameters.ClockSkew = TimeSpan.FromMinutes(2);
+        });
+    }
+
+    /// <summary>A validated access token: not meant for the other API, the required scope, the allowed client, a linked user.</summary>
+    private static async Task ValidateAccessTokenAsync(Microsoft.AspNetCore.Authentication.JwtBearer.TokenValidatedContext ctx, TokenApi api)
     {
         var config = ctx.HttpContext.RequestServices.GetRequiredService<IConfiguration>();
-        var log = ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBudget.McpAuth");
+        var log = ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(api.LogCategory);
         var principal = ctx.Principal!;
         string? Claim(string type) => principal.FindFirst(type)?.Value;
 
         void Forbid(string code, string message)
         {
-            log.LogInformation("MCP OIDC token refused: {Code}", code);
+            log.LogInformation("{Api} OIDC token refused: {Code}", api.Name, code);
             ctx.HttpContext.Items[ForbiddenItem] = (code, message);
             ctx.Fail(code);
         }
@@ -212,7 +231,12 @@ public static class OidcSignIn
             ctx.Fail("id_token");
             return;
         }
-        if (McpRequiredScope(config) is { } required)
+        if (principal.FindAll("aud").Any(a => api.OtherAudiences(config).Contains(a.Value, StringComparer.Ordinal)))
+        {
+            ctx.Fail("other_api");
+            return;
+        }
+        if (api.Scope(config) is { } required)
         {
             var scopes = principal.FindAll("scope").Concat(principal.FindAll("scp"))
                 .SelectMany(s => s.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
@@ -223,7 +247,7 @@ public static class OidcSignIn
             }
         }
         var client = Claim("azp") ?? Claim("client_id");
-        if (!string.Equals(client, McpAllowedClient(config), StringComparison.Ordinal))
+        if (!string.Equals(client, api.Client(config), StringComparison.Ordinal))
         {
             Forbid("client_not_allowed", "The token was not issued to the allowed client.");
             return;
@@ -235,23 +259,23 @@ public static class OidcSignIn
             Forbid("user_not_linked", "This account is not linked to an OpenBudget user.");
             return;
         }
-        log.LogInformation("MCP request authenticated via OIDC access token");
+        log.LogInformation("{Api} request authenticated via OIDC access token", api.Name);
         ctx.Principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, userId), new Claim(ApiTokenAuthenticationHandler.MethodClaim, "oidc")], McpJwtScheme));
+            [new Claim(ClaimTypes.NameIdentifier, userId), new Claim(ApiTokenAuthenticationHandler.MethodClaim, "oidc")], api.BearerScheme));
     }
 
-    private static async Task WriteMcpChallengeAsync(HttpContext http)
+    private static Task WriteChallengeAsync(HttpContext http, TokenApi api)
     {
         if (http.Items[ForbiddenItem] is ValueTuple<string, string>(var code, var message))
-        {
-            http.Response.StatusCode = StatusCodes.Status403Forbidden;
-            await http.Response.WriteAsJsonAsync(new { error = code, message }, JsonSerializerOptions.Web, http.RequestAborted);
-            return;
-        }
-        http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return api.WriteErrorAsync(http, StatusCodes.Status403Forbidden, code, message);
         http.Response.Headers.WWWAuthenticate = "Bearer";
-        await http.Response.WriteAsJsonAsync(new { error = "unauthorized", message = "A valid access token or API token is required." },
-            JsonSerializerOptions.Web, http.RequestAborted);
+        return api.WriteErrorAsync(http, StatusCodes.Status401Unauthorized, "unauthorized", "A valid token is required.");
+    }
+
+    private static Task WriteMcpErrorAsync(HttpContext http, int status, string code, string message)
+    {
+        http.Response.StatusCode = status;
+        return http.Response.WriteAsJsonAsync(new { error = code, message }, JsonSerializerOptions.Web, http.RequestAborted);
     }
 
     /// <summary>The user a provider account (issuer, sub) is linked to, if that user still exists and isn't locked out.</summary>

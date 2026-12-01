@@ -140,7 +140,7 @@ internal sealed class IngWebClient
         """;
 
 
-    private static readonly string ChosenDevice = ChosenDeviceScript.Replace("__COOKIE__", DeviceCookie, StringComparison.Ordinal);
+    internal static readonly string ChosenDevice = ChosenDeviceScript.Replace("__COOKIE__", DeviceCookie, StringComparison.Ordinal);
 
     private readonly Uri _base;
     private readonly string _pace;
@@ -177,7 +177,7 @@ internal sealed class IngWebClient
     /// when there are several app devices, the confirmation in the Banking to go app, then the overview. A still-valid
     /// stored session opens the overview directly. Whatever the app cannot handle is shown to the user.
     /// </summary>
-    public WebLoginSpec WebLogin(ConnectorCredentials? credentials)
+    public WebLoginSpec WebLogin(ConnectorCredentials? credentials, bool quiet = false)
     {
         var cookieDomain = _base.Host.EndsWith("ing.de", StringComparison.OrdinalIgnoreCase) ? "ing.de" : _base.Host;
         var overview = new Uri(BankingBase, "obligo");
@@ -207,6 +207,7 @@ internal sealed class IngWebClient
             // (an <ing-button> inside the shadow DOM of <ing-cc-manager>)
             Dismiss = ["ing-cc-manager >>> ing-button.cc-l0__button__more", "ing-cc-manager >>> ing-button::-p-text(Optionale Cookies ablehnen)"],
             KeepBrowser = true,
+            Quiet = quiet,
             ResumeUrl = overview,
             ReportFailure = true,
         };

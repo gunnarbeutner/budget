@@ -1,0 +1,148 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using OpenBudget.Connectors;
+using OpenBudget.Models;
+using OpenBudget.Services;
+
+namespace OpenBudget.Payments;
+
+public sealed record PaymentMatch(
+    string Kind, string Strength, string AccountName, string Recipient, string Amount, string Currency, string Purpose, DateOnly Date,
+    DateOnly? LastDate, string? IntervalUnit, int? IntervalCount, string? PaymentId, string? State);
+
+public sealed record PaymentMatchSource(
+    string AccountName, DateTimeOffset? TransactionsAsOf, DateTimeOffset? StandingOrdersAsOf, DateTimeOffset? ScheduledTransfersAsOf);
+
+public sealed record PaymentMatches(IReadOnlyList<PaymentMatch> Matches, IReadOnlyList<PaymentMatchSource> Sources);
+
+/// <summary>
+/// Finds what may already cover an invoice, in data OpenBudget already has: standing orders, scheduled transfers and
+/// transactions the user can see (through the user-scoped context), and their own payments. It changes nothing.
+/// </summary>
+public sealed partial class PaymentMatchService
+{
+    public const int MaxMatches = 10;
+    public const int TransactionDays = 180;
+    private const string Likely = "likely";
+    private const string Possible = "possible";
+
+    private readonly IDbContextFactory<BudgetDbContext> _dbFactory;
+    private readonly PaymentStore _store;
+    private readonly TimeProvider _clock;
+
+    public PaymentMatchService(IDbContextFactory<BudgetDbContext> dbFactory, PaymentStore store, TimeProvider clock)
+    {
+        _dbFactory = dbFactory;
+        _store = store;
+        _clock = clock;
+    }
+
+    /// <summary>The matches, or null when the user's payments can't be read (another secrets key).</summary>
+    public async Task<PaymentMatches?> FindAsync(string userId, PaymentDetails invoice, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(invoice);
+        var now = _clock.GetUtcNow();
+        var today = PaymentValidation.Today(now);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var accounts = await db.Accounts.AsNoTracking().Where(a => a.Type == null || a.Type != (long)AccountType.Group).ToDictionaryAsync(a => a.Id, ct);
+        string Name(long id) => accounts.GetValueOrDefault(id)?.Name ?? "";
+        var found = new List<PaymentMatch>();
+
+        foreach (var o in await db.ScheduledPayments.AsNoTracking().Where(p => p.Amount < 0).ToListAsync(ct))
+        {
+            if (!accounts.ContainsKey(o.AccountId) || !SameCurrency(o.Currency, invoice)) continue;
+            var standing = o.Kind == ScheduledPaymentKind.Standing;
+            // a sync a while ago may have left a date in the past
+            var next = o.Occurrences(today, today.AddYears(3)).Select(d => (DateOnly?)d).FirstOrDefault();
+            if (standing && (o.LastDate < today || (next == null && o.LastDate != null))) continue;
+            if (Strength(invoice, o.CounterpartyIban, o.CounterpartyName, -o.Amount, otherAmounts: true) is not { } strength) continue;
+            found.Add(new PaymentMatch(standing ? "standingOrder" : "scheduledTransfer", strength, Name(o.AccountId), o.CounterpartyName ?? "", Money(-o.Amount),
+                invoice.Currency, o.Purpose ?? "", next ?? o.NextDate, standing ? o.LastDate : null,
+                !standing ? null : o.IntervalUnit switch { ScheduleUnit.Week => "week", ScheduleUnit.Month => "month", _ => null },
+                standing ? o.IntervalCount : null, null, null));
+        }
+
+        foreach (var p in await _store.ListAsync(userId, ct))
+        {
+            if (p.State is PaymentState.Failed or PaymentState.Cancelled) continue;
+            if (_store.Details(p) is not { } d) return null;
+            if (d.Iban != invoice.Iban || d.Cents != invoice.Cents) continue;
+            found.Add(new PaymentMatch("payment", Likely, Name(p.AccountId), d.Recipient, d.Amount, d.Currency, d.Purpose, p.ExecutionDate,
+                null, null, null, p.Id.ToString("D"), PaymentText.Of(p.State)));
+        }
+
+        // Parts of a split booking are left out; its whole keeps the original amount.
+        var since = new DateTimeOffset(today.AddDays(-TransactionDays).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds();
+        var transactions = await db.Transactions.AsNoTracking()
+            .Where(t => t.AccountId != null && t.Timestamp >= since && (t.Splitted == null || t.Splitted != SplitState.Child)
+                && (t.SplitOriginalAmount ?? t.Amount) == -invoice.Cents)
+            .Select(t => new { t.AccountId, t.Currency, t.Timestamp, t.Name, t.Purpose, t.CounterpartyIban, t.EndToEndReference })
+            .ToListAsync(ct);
+        foreach (var t in transactions)
+        {
+            if (!accounts.TryGetValue(t.AccountId!.Value, out var account) || !SameCurrency(string.IsNullOrEmpty(t.Currency) ? account.Currency : t.Currency, invoice)) continue;
+            if (Strength(invoice, t.CounterpartyIban, t.Name, invoice.Cents, otherAmounts: false) is not { } strength) continue;
+            if (strength == Likely && !SamePurpose(invoice.Purpose, t.Purpose) && !SamePurpose(invoice.Purpose, t.EndToEndReference)) strength = Possible;
+            found.Add(new PaymentMatch("transaction", strength, Name(account.Id), t.Name ?? "", Money(invoice.Cents), invoice.Currency, t.Purpose ?? "",
+                DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(t.Timestamp).UtcDateTime), null, null, null, null, null));
+        }
+
+        return new PaymentMatches(
+            found.OrderBy(m => m.Strength == Likely ? 0 : 1).ThenBy(m => Math.Abs(m.Date.DayNumber - today.DayNumber)).Take(MaxMatches).ToList(),
+            accounts.Values.OrderBy(a => a.Sort ?? long.MaxValue).ThenBy(a => a.Id)
+                .Select(a => new PaymentMatchSource(a.Name ?? "", Utc(a.LastRefreshUtc), Utc(a.StandingOrdersReadAt), Utc(a.ScheduledTransfersReadAt)))
+                .ToList());
+    }
+
+    private static DateTimeOffset? Utc(DateTime? time) => time is { } t ? new DateTimeOffset(DateTime.SpecifyKind(t, DateTimeKind.Utc)) : null;
+
+    private static string Money(long cents) => (cents / 100m).ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static bool SameCurrency(string? currency, PaymentDetails invoice) => CurrencySums.Normalize(currency) == invoice.Currency;
+
+    private static string? Strength(PaymentDetails invoice, string? iban, string? name, long cents, bool otherAmounts)
+    {
+        if (Iban.Normalize(iban) is { Length: > 0 } known)
+            return known != invoice.Iban ? null : cents == invoice.Cents ? Likely : otherAmounts ? Possible : null;
+        return cents == invoice.Cents && SameName(invoice.Recipient, name) ? Possible : null;
+    }
+
+    /// <summary>Both names without spaces, punctuation and case are the same, or the longer one contains the other (at least 5 characters).</summary>
+    internal static bool SameName(string a, string? b)
+    {
+        var (x, y) = (Compact(a), Compact(b));
+        var (shorter, longer) = x.Length <= y.Length ? (x, y) : (y, x);
+        return shorter.Length > 0 && (shorter == longer || (shorter.Length >= 5 && longer.Contains(shorter, StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="stored"/> contains the whole purpose, or all its words with digits (with at least four
+    /// digits in total: an invoice number), ignoring spaces, punctuation and case. A number must not be part of a longer
+    /// one, so "2026-1" doesn't match "2026-12" or "2026-1-7".
+    /// </summary>
+    internal static bool SamePurpose(string purpose, string? stored)
+    {
+        var text = SearchText.Fold(stored);
+        if (text.Length == 0 || Compact(purpose).Length < 3) return false;
+        if (Contains(text, purpose)) return true;
+        var numbers = purpose.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => w.Any(char.IsAsciiDigit)).ToList();
+        return numbers.Sum(w => w.Count(char.IsAsciiDigit)) >= 4 && numbers.TrueForAll(w => Contains(text, w));
+    }
+
+    private static bool Contains(string foldedText, string part)
+    {
+        var chars = Compact(part);
+        if (chars.Length == 0) return false;
+        static string Edge(char c, bool start) => char.IsAsciiDigit(c)
+            ? start ? "(?<![0-9][-/._]?)" : "(?![-/._]?[0-9])"
+            : start ? "(?<![a-z])" : "(?![a-z])";
+        var pattern = Edge(chars[0], true) + string.Join("[^a-z0-9]*", chars.Select(c => Regex.Escape(c.ToString()))) + Edge(chars[^1], false);
+        return Regex.IsMatch(foldedText, pattern, RegexOptions.None, TimeSpan.FromSeconds(1));
+    }
+
+    private static string Compact(string? text) => NotAlphanumeric().Replace(SearchText.Fold(text), "");
+
+    [GeneratedRegex("[^a-z0-9]", RegexOptions.None, 1000)]
+    private static partial Regex NotAlphanumeric();
+}

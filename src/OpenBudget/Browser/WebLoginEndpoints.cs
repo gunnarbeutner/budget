@@ -13,16 +13,17 @@ public static class WebLoginEndpoints
 
     /// <summary>
     /// GET /weblogin/desktop/...: the browser sidecar's stream (<see cref="DesktopProxy"/>), only for the signed-in owner
-    /// of the web login on its screen and only while it is there (<see cref="RemoteScreen.Authorize"/>); anyone else, and
+    /// of the web login or payment on its screen and only while it is there (<see cref="RemoteScreen.Authorize"/>); anyone else, and
     /// everyone when the sidecar is not configured, gets 404. A cross-origin request is refused by the Origin check.
     /// </summary>
     private static async Task ServeStreamAsync(HttpContext http, IWebLoginService logins, IServiceProvider services)
     {
         var screen = services.GetService<RemoteScreen>();
         var options = services.GetService<RemoteBrowserOptions>();
+        var payments = services.GetService<PaymentScreens>();
         var userId = http.User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (screen == null || options is not { IsEnabled: true } || userId == null
-            || !screen.Authorize(userId, id => logins.Find(id, userId) != null, out var ended))
+            || !screen.Authorize(userId, id => logins.Find(id, userId) != null || payments?.Find(id, userId) != null, out var ended))
         {
             http.Response.StatusCode = StatusCodes.Status404NotFound;
             return;

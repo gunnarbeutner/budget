@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:import namespace="http://www.w3.org/XML/1998/namespace" />
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="metadata">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" />
+              </xsd:sequence>
+              <xsd:attribute name="name" use="required" type="xsd:string" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="assembly">
+            <xsd:complexType>
+              <xsd:attribute name="alias" type="xsd:string" />
+              <xsd:attribute name="name" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+              <xsd:attribute ref="xml:space" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="PageTitle" xml:space="preserve">
+    <value>Überweisungen</value>
+  </data>
+  <data name="Heading" xml:space="preserve">
+    <value>Überweisungen</value>
+  </data>
+  <data name="Loading" xml:space="preserve">
+    <value>Lädt…</value>
+  </data>
+  <data name="Intro" xml:space="preserve">
+    <value>Überweisungen, die in einer anderen App wie Paperwork gestartet und von OpenBudget bei der ING beauftragt wurden.</value>
+  </data>
+  <data name="None" xml:space="preserve">
+    <value>Es gibt keine Überweisungen.</value>
+  </data>
+  <data name="Unreadable" xml:space="preserve">
+    <value>Details nicht lesbar</value>
+  </data>
+  <data name="Delete" xml:space="preserve">
+    <value>Löschen</value>
+  </data>
+  <data name="Delete_Warning" xml:space="preserve">
+    <value>Das löscht die Überweisung nur in OpenBudget, nicht bei der ING. OpenBudget erkennt danach keine Duplikate davon mehr. Dieselbe Rechnung könnte also mit einem neuen Auftrag noch einmal bezahlt werden.</value>
+  </data>
+  <data name="Delete_Confirm" xml:space="preserve">
+    <value>Überweisung löschen</value>
+  </data>
+  <data name="Back" xml:space="preserve">
+    <value>Zurück</value>
+  </data>
+  <data name="All" xml:space="preserve">
+    <value>Alle Überweisungen</value>
+  </data>
+  <data name="Too_Late" xml:space="preserve">
+    <value>Das geht nicht mehr. Die Überweisung hat sich geändert.</value>
+  </data>
+  <data name="Recipient" xml:space="preserve">
+    <value>Empfänger</value>
+  </data>
+  <data name="Amount" xml:space="preserve">
+    <value>Betrag</value>
+  </data>
+  <data name="Purpose" xml:space="preserve">
+    <value>Verwendungszweck</value>
+  </data>
+  <data name="Date" xml:space="preserve">
+    <value>Datum</value>
+  </data>
+  <data name="Account" xml:space="preserve">
+    <value>Von Konto</value>
+  </data>
+  <data name="Reference" xml:space="preserve">
+    <value>Referenz</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Überweisung abbrechen</value>
+  </data>
+  <data name="SignIn_Hint" xml:space="preserve">
+    <value>Melde dich hier bei der ING an. Nutze diese Seite nur zum Anmelden. Danach macht OpenBudget mit der Überweisung weiter.</value>
+  </data>
+  <data name="TakeOver_Intro" xml:space="preserve">
+    <value>OpenBudget hat angehalten und klickt nichts mehr an. Wenn du die Seite der ING öffnest, kannst du sie prüfen und selbst weitermachen. Prüfe zuerst alles, auch das Konto, von dem bezahlt wird. Ab dann gilt die Überweisung in OpenBudget als möglicherweise gesendet.</value>
+  </data>
+  <data name="TakeOver" xml:space="preserve">
+    <value>Seite der ING öffnen</value>
+  </data>
+  <data name="TakeOver_Hint" xml:space="preserve">
+    <value>Du steuerst diese Seite. Prüfe alle Werte und das Konto, von dem bezahlt wird, bevor du weitermachst. OpenBudget liest nur noch das Ergebnis. Die Seite schließt sich nach etwa 15 Minuten.</value>
+  </data>
+  <data name="Resolve_Intro" xml:space="preserve">
+    <value>OpenBudget weiß nicht, ob die Überweisung gesendet wurde. Prüfe es in der App oder auf der Website der ING, auch bei den Terminüberweisungen. OpenBudget sendet sie nie noch einmal.</value>
+  </data>
+  <data name="Resolve_Checked" xml:space="preserve">
+    <value>Ich habe das bei der ING geprüft.</value>
+  </data>
+  <data name="Resolve_Sent" xml:space="preserve">
+    <value>Sie wurde gesendet</value>
+  </data>
+  <data name="Resolve_NotSent" xml:space="preserve">
+    <value>Sie wurde nicht gesendet</value>
+  </data>
+  <data name="State_Queued" xml:space="preserve">
+    <value>Wartet</value>
+  </data>
+  <data name="State_SigningIn" xml:space="preserve">
+    <value>Anmeldung bei der ING</value>
+  </data>
+  <data name="State_Filling" xml:space="preserve">
+    <value>Überweisung wird ausgefüllt</value>
+  </data>
+  <data name="State_Checking" xml:space="preserve">
+    <value>Überweisung wird geprüft</value>
+  </data>
+  <data name="State_Submitting" xml:space="preserve">
+    <value>Wird übermittelt</value>
+  </data>
+  <data name="State_AwaitingApproval" xml:space="preserve">
+    <value>Wartet auf die Freigabe in der ING-App</value>
+  </data>
+  <data name="State_NeedsUser" xml:space="preserve">
+    <value>Du wirst gebraucht</value>
+  </data>
+  <data name="State_Unknown" xml:space="preserve">
+    <value>Unklar: bei der ING prüfen</value>
+  </data>
+  <data name="State_Accepted" xml:space="preserve">
+    <value>Von der ING oder dir bestätigt</value>
+  </data>
+  <data name="State_Failed" xml:space="preserve">
+    <value>Nicht gesendet</value>
+  </data>
+  <data name="State_Cancelled" xml:space="preserve">
+    <value>Abgebrochen</value>
+  </data>
+  <data name="Approve_signIn" xml:space="preserve">
+    <value>Gib in der ING-App nur die Anmeldung frei.</value>
+  </data>
+  <data name="Approve_wait" xml:space="preserve">
+    <value>Gib noch keine Überweisung frei.</value>
+  </data>
+  <data name="Approve_yes" xml:space="preserve">
+    <value>Alles stimmt überein. Gib die Überweisung in der ING-App frei.</value>
+  </data>
+  <data name="Approve_no" xml:space="preserve">
+    <value>Gib die Überweisung nicht frei.</value>
+  </data>
+  <data name="Reason_SignIn" xml:space="preserve">
+    <value>Die Anmeldung bei der ING hat ohne dich nicht geklappt.</value>
+  </data>
+  <data name="Reason_PageChanged" xml:space="preserve">
+    <value>Die ING hat eine Seite gezeigt, die OpenBudget nicht kennt.</value>
+  </data>
+  <data name="Reason_AccountMismatch" xml:space="preserve">
+    <value>Das Konto, von dem bezahlt wird, ist falsch oder wird auf der Seite nicht angezeigt.</value>
+  </data>
+  <data name="Reason_ValueMismatch" xml:space="preserve">
+    <value>Ein Wert im Formular weicht ab, oder das Datum ist vorbei.</value>
+  </data>
+  <data name="Reason_SummaryMismatch" xml:space="preserve">
+    <value>Die Zusammenfassung der ING weicht ab oder ist unvollständig.</value>
+  </data>
+  <data name="Reason_NameCheck" xml:space="preserve">
+    <value>Die ING hat nicht angezeigt, dass der Name zur IBAN passt.</value>
+  </data>
+  <data name="Reason_Rejected" xml:space="preserve">
+    <value>Die Überweisung wurde abgelehnt.</value>
+  </data>
+  <data name="Reason_Expired" xml:space="preserve">
+    <value>Die Freigabe ist abgelaufen.</value>
+  </data>
+  <data name="Reason_Connection" xml:space="preserve">
+    <value>Die Verbindung wurde unterbrochen, oder es hat zu lange gedauert.</value>
+  </data>
+  <data name="Reason_Restarted" xml:space="preserve">
+    <value>OpenBudget wurde neu gestartet.</value>
+  </data>
+  <data name="Reason_UserTookOver" xml:space="preserve">
+    <value>Du hast übernommen.</value>
+  </data>
+  <data name="Reason_BankError" xml:space="preserve">
+    <value>Die ING hat einen Fehler gemeldet.</value>
+  </data>
+</root>

@@ -77,6 +77,36 @@ public interface IBrowserSession : IAsyncDisposable
     /// </summary>
     Task<WebLoginCheck> CheckAsync(string function, string argument) => Task.FromResult(new WebLoginCheck(true, ""));
 
+    /// <summary>False once the browser or its page is gone.</summary>
+    bool IsConnected => true;
+
+    /// <summary>
+    /// Runs <paramref name="function"/> (a JavaScript function taking one string argument) in the page and returns the
+    /// string it returns; null when it couldn't run (the page is loading, say). The result may be private: never log it.
+    /// </summary>
+    Task<string?> ReadAsync(string function, string argument) => Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// Clicks with the mouse on the element, only if <paramref name="selector"/> matches exactly one, and it is visible,
+    /// enabled and not covered. False: it didn't click. Fails with a <see cref="BrowserActionException"/> when it isn't
+    /// known whether it clicked.
+    /// </summary>
+    Task<bool> ClickOnlyAsync(string selector) => Task.FromResult(false);
+
+    /// <summary>
+    /// Replaces a text field's content with the keyboard, only if <paramref name="selector"/> matches exactly one, and it
+    /// is visible and enabled. The caller checks what the field then holds.
+    /// </summary>
+    Task<bool> TypeOnlyAsync(string selector, string value) => Task.FromResult(false);
+
+    /// <summary>
+    /// Calls <paramref name="onPage"/> with every address the browser's page goes to, and with null when another tab or
+    /// window opens. The addresses may be private: never log them.
+    /// </summary>
+    void ObservePages(Action<Uri?> onPage)
+    {
+    }
+
     /// <summary>The page's current document as HTML (its DOM serialised, after the page's scripts ran).</summary>
     Task<string> GetHtmlAsync() => Task.FromResult("");
 
