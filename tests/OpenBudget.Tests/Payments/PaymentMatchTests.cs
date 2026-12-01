@@ -288,7 +288,7 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     {
         await using var db = await _rig.Host.System.CreateDbContextAsync();
         var account = await db.Accounts.SingleAsync(a => a.Id == id);
-        (account.Type, account.Closed) = ((long)AccountType.Giro, false);
+        (account.Type, account.Closed, account.Provider) = ((long)AccountType.Giro, false, "ing");
         account.RefreshTimestamp = DateTimeOffset.Parse(Synced, System.Globalization.CultureInfo.InvariantCulture).ToUnixTimeSeconds();
         change?.Invoke(account);
         await db.SaveChangesAsync();
@@ -297,7 +297,8 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     [Fact]
     public async Task Sources_are_open_current_accounts_that_sync()
     {
-        foreach (var change in new Action<Account>[] { a => a.RefreshTimestamp = null, a => a.Type = (long)AccountType.Savings, a => a.Closed = true })
+        foreach (var change in new Action<Account>[] { a => a.RefreshTimestamp = null, a => a.Type = (long)AccountType.Savings, a => a.Closed = true,
+            a => a.Provider = AccountProviders.Manual })
         {
             await SyncedAsync(AccessWorld.AccountWp, change);
             Assert.DoesNotContain("Giro Shared", (await SourcesAsync()).Keys);

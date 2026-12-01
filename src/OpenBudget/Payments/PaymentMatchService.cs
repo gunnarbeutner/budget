@@ -93,8 +93,8 @@ public sealed partial class PaymentMatchService
 
         return new PaymentMatches(
             found.OrderBy(m => m.Strength == Likely ? 0 : 1).ThenBy(m => Math.Abs(m.Date.DayNumber - today.DayNumber)).Take(MaxMatches).ToList(),
-            // only what invoices are paid from and a bank sync keeps up to date
-            accounts.Values.Where(a => !a.Closed && a.Type == (long)AccountType.Giro && a.LastRefreshUtc != null).OrderBy(a => a.Sort ?? long.MaxValue).ThenBy(a => a.Id)
+            // Only what invoices are paid from and a bank sync keeps up to date. Manual accounts may have synced long ago.
+            accounts.Values.Where(a => !a.Closed && a.Type == (long)AccountType.Giro && a.Provider != AccountProviders.Manual && a.LastRefreshUtc != null).OrderBy(a => a.Sort ?? long.MaxValue).ThenBy(a => a.Id)
                 .Select(a => new PaymentMatchSource(a.Name ?? "", Utc(a.LastRefreshUtc), Utc(a.StandingOrdersReadAt), Utc(a.ScheduledTransfersReadAt)))
                 .ToList());
     }
