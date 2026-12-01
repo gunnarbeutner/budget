@@ -42,7 +42,7 @@ refused.
 | Request | What it does |
 | --- | --- |
 | `GET /accounts` | The user's own accounts that can pay, and the limit. Accounts shared through projects can't pay. |
-| `POST /matches` | Standing orders, scheduled transfers, transactions (180 days) and own payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
+| `POST /matches` | Standing orders, scheduled transfers, transactions (any age if they are clearly for this invoice, otherwise 180 days) and own payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
 | `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. |
 | `GET /payments/{uuid}` | The state, and whether to approve. |
 | `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted. |

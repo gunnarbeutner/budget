@@ -141,7 +141,9 @@ public sealed class PaymentMatchTests : IAsyncLifetime
         Assert.Equal("transaction possible", await OneAsync("Rechnung 1"));
         Assert.Equal("transaction possible", await OneAsync(""));
         await SetAsync(Tx(iban: null));
-        Assert.Equal("transaction possible", await OneAsync()); // without an IBAN, even with the same purpose
+        Assert.Equal("transaction likely", await OneAsync()); // without an IBAN: the same name, amount and purpose
+        await SetAsync(Tx(iban: null, purpose: "Rechnung 4712"));
+        Assert.Equal("transaction possible", await OneAsync());
     }
 
     [Theory]
@@ -155,6 +157,8 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     [InlineData("renr 20260318", "Rechnung 20260318 01.12.2026", true)]
     // spaces and punctuation
     [InlineData("ReNr. 20260318", "RENR.2026 0318 KDNR.1", true)]
+    [InlineData("KdNr. 10877, ReNr. 20260318", "Kundennr.: 10877 / Rechnungsnr.: 20\n260318", true)]
+    [InlineData("KdNr. 10877, ReNr. 20260318", "Kundennr.: 10877 / Rechnungsnr.: 20\n260363", false)]
     [InlineData("ReNr. 2026/00981", "Rechnung 2026/00981", true)]
     [InlineData("ReNr. 2026/00981", "Rechnung 2026-00981", true)]
     [InlineData("ReNr. 2026/00981", "Rechnung 2026 00981", true)]
@@ -203,14 +207,19 @@ public sealed class PaymentMatchTests : IAsyncLifetime
         foreach (var none in new[]
         {
             Tx(cents: 2000), Tx(cents: -2001), Tx(currency: "USD"), Tx(iban: FakeTransferBank.PayingIban), Tx(iban: null, name: "Andere AG"),
-            Tx(iban: "", name: null), Tx(daysAgo: 181),
+            Tx(iban: "", name: null), Tx(daysAgo: 181, purpose: "Rechnung 4712"), Tx(daysAgo: 1000, iban: FakeTransferBank.PayingIban),
         })
         {
             await SetAsync(none);
             Assert.Null(await OneAsync());
         }
-        await SetAsync(Tx(daysAgo: 180));
+        await SetAsync(Tx(daysAgo: 180, purpose: "Rechnung 4712"));
+        Assert.Equal("transaction possible", await OneAsync());
+        // the same invoice, however old
+        await SetAsync(Tx(daysAgo: 1000));
         Assert.Equal("transaction likely", await OneAsync());
+        await SetAsync(Tx(daysAgo: 238, iban: null, name: "BEISPIEL GMBH", purpose: "Kundennr.: 10877 / Rechnungsnr.: 20\n260318"));
+        Assert.Equal("transaction likely", await OneAsync("KdNr. 10877, ReNr. 20260318"));
         // pending ones count, and so does a split booking, once and as a whole
         var pending = Tx(currency: null);
         pending.Booked = false;
@@ -249,6 +258,7 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     {
         await SetAsync(Tx(), Order(ScheduledPaymentKind.Scheduled), Tx(account: AccessWorld.AccountPrivate), Order(ScheduledPaymentKind.Standing, account: AccessWorld.AccountPrivate),
             Tx(account: AccessWorld.AccountBob, owner: _rig.Bob));
+        foreach (var id in new[] { AccessWorld.AccountWp, AccessWorld.AccountPrivate, AccessWorld.AccountBob }) await SyncedAsync(id);
         var bob = _rig.Token(FakeIdp.BobSub);
         Assert.Equal(["Bob Giro", "Giro Shared", "Giro Shared"], (await MatchesAsync(token: bob)).Select(m => m.GetProperty("accountName").GetString()).Order(StringComparer.Ordinal));
         Assert.Equal(["Giro Private", "Giro Private", "Giro Shared", "Giro Shared"],
@@ -271,6 +281,31 @@ public sealed class PaymentMatchTests : IAsyncLifetime
         Assert.Equal(Today.AddDays(-1).ToString("yyyy-MM-dd", null), dates[5]);
     }
 
+    private const string Synced = "2026-11-03T06:00:00+00:00";
+
+    /// <summary>Makes it an open current account that a bank sync keeps up to date, after <paramref name="change"/>.</summary>
+    private async Task SyncedAsync(long id, Action<Account>? change = null)
+    {
+        await using var db = await _rig.Host.System.CreateDbContextAsync();
+        var account = await db.Accounts.SingleAsync(a => a.Id == id);
+        (account.Type, account.Closed) = ((long)AccountType.Giro, false);
+        account.RefreshTimestamp = DateTimeOffset.Parse(Synced, System.Globalization.CultureInfo.InvariantCulture).ToUnixTimeSeconds();
+        change?.Invoke(account);
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Sources_are_open_current_accounts_that_sync()
+    {
+        foreach (var change in new Action<Account>[] { a => a.RefreshTimestamp = null, a => a.Type = (long)AccountType.Savings, a => a.Closed = true })
+        {
+            await SyncedAsync(AccessWorld.AccountWp, change);
+            Assert.DoesNotContain("Giro Shared", (await SourcesAsync()).Keys);
+        }
+        await SyncedAsync(AccessWorld.AccountWp);
+        Assert.Equal((Synced, null, null), (await SourcesAsync())["Giro Shared"]);
+    }
+
     private async Task<Dictionary<string, (string?, string?, string?)>> SourcesAsync(string? token = null)
     {
         var (_, json) = await _rig.SendAsync(HttpMethod.Post, "/matches", PaymentRig.Request(), token);
@@ -282,7 +317,8 @@ public sealed class PaymentMatchTests : IAsyncLifetime
     [Fact]
     public async Task Each_kind_of_order_is_known_only_after_a_successful_reading_also_an_empty_one()
     {
-        Assert.Equal((null, null, null), (await SourcesAsync())["Giro Shared"]);
+        await SyncedAsync(AccessWorld.AccountWp);
+        Assert.Equal((Synced, null, null), (await SourcesAsync())["Giro Shared"]);
         var first = new DateTime(2026, 11, 1, 6, 0, 0, DateTimeKind.Utc);
         async Task ReadAsync(AccountRefresh refresh, DateTime at, bool web = false)
         {
@@ -294,13 +330,13 @@ public sealed class PaymentMatchTests : IAsyncLifetime
         }
         await ReadAsync(new AccountRefresh(null, [], [], []), first, web: true); // the website doesn't make them known
         await ReadAsync(new AccountRefresh(null, [], []), first); // skipped or failed
-        Assert.Equal((null, null, null), (await SourcesAsync())["Giro Shared"]);
+        Assert.Equal((Synced, null, null), (await SourcesAsync())["Giro Shared"]);
         await ReadAsync(new AccountRefresh(null, [], [], []) { ScheduledKinds = [ScheduledPaymentKind.Scheduled] }, first);
-        Assert.Equal((null, null, "2026-11-01T06:00:00+00:00"), (await SourcesAsync())["Giro Shared"]);
+        Assert.Equal((Synced, null, "2026-11-01T06:00:00+00:00"), (await SourcesAsync())["Giro Shared"]);
         await ReadAsync(new AccountRefresh(null, [], [], []) { ScheduledKinds = [ScheduledPaymentKind.Standing] }, first.AddDays(1));
-        Assert.Equal((null, "2026-11-02T06:00:00+00:00", "2026-11-01T06:00:00+00:00"), (await SourcesAsync())["Giro Shared"]);
+        Assert.Equal((Synced, "2026-11-02T06:00:00+00:00", "2026-11-01T06:00:00+00:00"), (await SourcesAsync())["Giro Shared"]);
         await ReadAsync(new AccountRefresh(null, [], [], null, "failed"), first.AddDays(2));
-        Assert.Equal((null, "2026-11-02T06:00:00+00:00", "2026-11-01T06:00:00+00:00"), (await SourcesAsync())["Giro Shared"]);
+        Assert.Equal((Synced, "2026-11-02T06:00:00+00:00", "2026-11-01T06:00:00+00:00"), (await SourcesAsync())["Giro Shared"]);
     }
 
     [Fact]

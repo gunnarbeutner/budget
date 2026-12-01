@@ -184,6 +184,7 @@ internal sealed class IngTransferPage
     private readonly IngSites _sites;
     private readonly PaymentOptions _options;
     private readonly ILogger _log;
+    private string? _lastProblems;
 
     public IngTransferPage(IBrowserSession browser, IngSites sites, PaymentOptions options, ILogger log)
     {
@@ -348,6 +349,11 @@ internal sealed class IngTransferPage
             : TransferPage.Other;
         if (page == TransferPage.Other) return TransferResult.None;
         var (summary, purpose) = Summary(r.Rows, d, date, reference);
+        if (summary != TransferMatch.Same && Problems(r.Rows, d, date, reference) is var problems && problems != _lastProblems)
+        {
+            _lastProblems = problems;
+            _log.LogWarning("Payment: the summary on the {Page} page doesn't match: {Problems}", page, problems);
+        }
         var name = r.Notes is [{ Type: "success" } note] && note.Text.Contains("stimmt mit dem", StringComparison.Ordinal)
             && !note.Text.Contains("nicht", StringComparison.OrdinalIgnoreCase) && !note.Text.Contains("nahezu", StringComparison.OrdinalIgnoreCase);
         return new TransferResult(page, summary, purpose, name);
@@ -382,6 +388,41 @@ internal sealed class IngTransferPage
             Check("Referenz", v => Text(v, reference)),
             purpose,
         }.Max(), purposeShown);
+    }
+
+    /// <summary>How the summary's known lines differ, for the log: only lengths and yes or no, never any text from the page.</summary>
+    internal static string Problems(string?[][]? rows, PaymentDetails d, DateOnly date, string reference)
+    {
+        if (rows == null) return "no readable list";
+        static string Compact(string s) => string.Concat(s.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+        static string YesNo(bool b) => b ? "yes" : "no";
+        var known = new (string Name, string Label, string? Wanted, Func<string, bool> Same)[]
+        {
+            ("payer", "Auftraggeber", null, _ => true),
+            ("recipient", "Zahlungsempfänger", d.Recipient, v => v == d.Recipient),
+            ("IBAN", "IBAN", d.Iban, v => IngHtml.NormalizeIban(v) == d.Iban),
+            ("bank", "Bank", null, _ => true),
+            ("amount", "Betrag", d.Amount.Replace('.', ','), v => Amount(v, currency: true) == d.Value),
+            ("date", "Ausführung am", date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture), v => Date(v) == date),
+            ("reference", "Referenz", reference, v => v == reference),
+            ("purpose", "Verwendungszweck", d.Purpose, v => v == d.Purpose),
+        };
+        var result = new List<string>
+        {
+            string.Create(CultureInfo.InvariantCulture, $"lines={rows.Length} other={rows.Count(r => !known.Any(k => k.Label == r[0]?.TrimEnd(':')))}"),
+        };
+        foreach (var (name, label, wanted, same) in known)
+        {
+            var shown = rows.Where(r => r[0]?.TrimEnd(':') == label).Select(r => r[1]).ToList();
+            if (shown is not [{ Length: > 0 } value]) result.Add(string.Create(CultureInfo.InvariantCulture, $"{name}: found={shown.Count} empty={YesNo(shown.Any(string.IsNullOrEmpty))}"));
+            else if (!same(value) && wanted != null)
+            {
+                var (a, b) = (Compact(value), Compact(wanted));
+                result.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{name}: length={value.Length} wanted={wanted.Length} sameCompact={YesNo(a == b)} contains={YesNo(b.Length > 0 && a.Contains(b, StringComparison.Ordinal))} twice={YesNo(b.Length > 0 && a == b + b)} starts={YesNo(b.Length > 0 && a.StartsWith(b, StringComparison.Ordinal))}"));
+            }
+        }
+        return string.Join("; ", result);
     }
 
     /// <summary>A German amount ("1.234,56"), where <paramref name="currency"/> allows euros after it; otherwise null.</summary>

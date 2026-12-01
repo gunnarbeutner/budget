@@ -23,7 +23,8 @@ public sealed record PaymentMatches(IReadOnlyList<PaymentMatch> Matches, IReadOn
 public sealed partial class PaymentMatchService
 {
     public const int MaxMatches = 10;
-    public const int TransactionDays = 180;
+    /// <summary>How far back a transaction that isn't clearly for this invoice counts. Others count however old they are.</summary>
+    public const int PossibleDays = 180;
     private const string Likely = "likely";
     private const string Possible = "possible";
 
@@ -73,9 +74,8 @@ public sealed partial class PaymentMatchService
         }
 
         // Parts of a split booking are left out; its whole keeps the original amount.
-        var since = new DateTimeOffset(today.AddDays(-TransactionDays).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds();
         var transactions = await db.Transactions.AsNoTracking()
-            .Where(t => t.AccountId != null && t.Timestamp >= since && (t.Splitted == null || t.Splitted != SplitState.Child)
+            .Where(t => t.AccountId != null && (t.Splitted == null || t.Splitted != SplitState.Child)
                 && (t.SplitOriginalAmount ?? t.Amount) == -invoice.Cents)
             .Select(t => new { t.AccountId, t.Currency, t.Timestamp, t.Name, t.Purpose, t.CounterpartyIban, t.EndToEndReference })
             .ToListAsync(ct);
@@ -83,14 +83,18 @@ public sealed partial class PaymentMatchService
         {
             if (!accounts.TryGetValue(t.AccountId!.Value, out var account) || !SameCurrency(string.IsNullOrEmpty(t.Currency) ? account.Currency : t.Currency, invoice)) continue;
             if (Strength(invoice, t.CounterpartyIban, t.Name, invoice.Cents, otherAmounts: false) is not { } strength) continue;
-            if (strength == Likely && !SamePurpose(invoice.Purpose, t.Purpose) && !SamePurpose(invoice.Purpose, t.EndToEndReference)) strength = Possible;
+            // Older and imported ones often have no IBAN. Then the amount, the name and the invoice have to be the same.
+            strength = SamePurpose(invoice.Purpose, t.Purpose) || SamePurpose(invoice.Purpose, t.EndToEndReference) ? Likely : Possible;
+            var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(t.Timestamp).UtcDateTime);
+            if (strength == Possible && date < today.AddDays(-PossibleDays)) continue;
             found.Add(new PaymentMatch("transaction", strength, Name(account.Id), t.Name ?? "", Money(invoice.Cents), invoice.Currency, t.Purpose ?? "",
-                DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(t.Timestamp).UtcDateTime), null, null, null, null, null));
+                date, null, null, null, null, null));
         }
 
         return new PaymentMatches(
             found.OrderBy(m => m.Strength == Likely ? 0 : 1).ThenBy(m => Math.Abs(m.Date.DayNumber - today.DayNumber)).Take(MaxMatches).ToList(),
-            accounts.Values.OrderBy(a => a.Sort ?? long.MaxValue).ThenBy(a => a.Id)
+            // only what invoices are paid from and a bank sync keeps up to date
+            accounts.Values.Where(a => !a.Closed && a.Type == (long)AccountType.Giro && a.LastRefreshUtc != null).OrderBy(a => a.Sort ?? long.MaxValue).ThenBy(a => a.Id)
                 .Select(a => new PaymentMatchSource(a.Name ?? "", Utc(a.LastRefreshUtc), Utc(a.StandingOrdersReadAt), Utc(a.ScheduledTransfersReadAt)))
                 .ToList());
     }

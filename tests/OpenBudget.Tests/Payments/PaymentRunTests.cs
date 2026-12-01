@@ -201,6 +201,24 @@ public sealed class PaymentRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public void The_log_says_how_the_summary_differs_without_its_text()
+    {
+        var d = new PaymentDetails("Beispiel GmbH", PaymentRig.PayeeIban, "20.00", "EUR", "Rechnung 4711");
+        string?[][] Rows(string recipient, string purpose) =>
+        [
+            ["Auftraggeber", "Geheim Name"], ["Zahlungsempfänger", recipient], ["IBAN", PaymentRig.PayeeIban], ["Bank", "Geheim Bank"],
+            ["Betrag", "20,00 EUR"], ["Ausführung am", "15.12.2026"], ["Referenz:", "OB1"], ["Verwendungszweck", purpose], ["Geheim Label", "x"],
+        ];
+        var date = new DateOnly(2026, 12, 15);
+        Assert.Equal("lines=9 other=1", IngTransferPage.Problems(Rows("Beispiel GmbH", "Rechnung 4711"), d, date, "OB1"));
+        var log = IngTransferPage.Problems(Rows("Beispiel GmbH Beispiel GmbH", "Geheim"), d, date, "OB1");
+        Assert.Equal("lines=9 other=1; recipient: length=27 wanted=13 sameCompact=no contains=yes twice=yes starts=yes; "
+            + "purpose: length=6 wanted=13 sameCompact=no contains=no twice=no starts=no", log);
+        Assert.Equal("lines=0 other=0; payer: found=0 empty=no", IngTransferPage.Problems([], d, date, "OB1").Split("; recipient")[0]);
+        Assert.Equal("no readable list", IngTransferPage.Problems(null, d, date, "OB1"));
+    }
+
+    [Fact]
     public async Task Only_known_formatting_differences_are_accepted()
     {
         Bank.Rewrite = (f, v) => f == IngTransferPage.IbanField ? "DE89 3704 0044 0532 0130 00" : f == IngTransferPage.AmountField ? "1.000,00" : v;
