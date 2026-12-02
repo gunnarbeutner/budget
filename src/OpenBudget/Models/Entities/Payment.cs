@@ -107,6 +107,12 @@ public class Payment
 
     public PaymentApproval Approval { get; set; }
 
+    /// <summary>
+    /// While signing in: ING waits for the sign-in's approval in its app right now. Not set for a saved session that is
+    /// still valid, nor before ING asks; cleared when the sign-in moves on.
+    /// </summary>
+    public bool SignInApproval { get; set; }
+
     public PaymentNameCheck? NameCheck { get; set; }
 
     public PaymentReason? Reason { get; set; }

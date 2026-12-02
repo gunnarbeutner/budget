@@ -120,6 +120,12 @@ internal sealed class FakeTransferBank : IBrowserHost
 
     public string AppsOrigin { get; set; } = "https://apps.ing.de";
 
+    /// <summary>
+    /// On the sign-in page, ING waits for the sign-in's approval in its app for this many runs of the login's waiting
+    /// script (which says so with "waiting:"), then shows the overview; 0: no such step.
+    /// </summary>
+    public int SignInApprovalReads { get; set; }
+
     /// <summary>Runs before each step (its name and the browser); may throw.</summary>
     public Func<string, FakeTransferBrowser, Task> Before { get; set; } = (_, _) => Task.CompletedTask;
 
@@ -202,8 +208,18 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
 
     public Task<bool> HasVisibleTextAsync(string selector, IReadOnlyList<string> texts) => Task.FromResult(false);
 
-    public Task<WebLoginCheck> CheckAsync(string function, string argument) =>
-        Task.FromResult(new WebLoginCheck(function != IngWebClient.ChosenDevice, ""));
+    private int _signInApprovalReads;
+
+    public Task<WebLoginCheck> CheckAsync(string function, string argument)
+    {
+        // the login's waiting script, on the page where ING waits for its app
+        if (Page == FakePage.SignIn && bank.SignInApprovalReads > 0 && function.Contains("__openbudgetIng", StringComparison.Ordinal))
+        {
+            if (++_signInApprovalReads <= bank.SignInApprovalReads) return Task.FromResult(new WebLoginCheck(true, "waiting: the confirmation in the ING app"));
+            GoTo(FakePage.Overview);
+        }
+        return Task.FromResult(new WebLoginCheck(function != IngWebClient.ChosenDevice, ""));
+    }
 
     public async Task<string> GetHtmlAsync()
     {

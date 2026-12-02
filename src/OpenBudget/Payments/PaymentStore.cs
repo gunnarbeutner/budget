@@ -158,8 +158,12 @@ public sealed class PaymentStore
     {
         if (to >= PaymentState.Submitting) throw new ArgumentOutOfRangeException(nameof(to));
         return UpdateAsync(id, p => p.State == from && !p.MayBeSubmitted,
-            s => s.SetProperty(p => p.State, to).SetProperty(p => p.Reason, (PaymentReason?)null));
+            s => s.SetProperty(p => p.State, to).SetProperty(p => p.Reason, (PaymentReason?)null).SetProperty(p => p.SignInApproval, false));
     }
+
+    /// <summary>Whether ING's sign-in waits for an approval in the app right now (only while signing in).</summary>
+    internal Task<bool> SignInApprovalAsync(Guid id, bool waiting) =>
+        UpdateAsync(id, p => p.State == PaymentState.SigningIn && p.SignInApproval != waiting, s => s.SetProperty(p => p.SignInApproval, waiting));
 
     /// <summary>Right before the click. It can succeed only once per payment, and never after cancelling.</summary>
     internal Task<bool> SubmitAsync(Guid id) =>
@@ -169,7 +173,7 @@ public sealed class PaymentStore
     /// <summary>The app stopped and the page stays open for its owner, who doesn't control it yet.</summary>
     internal Task<bool> NeedUserAsync(Guid id, PaymentReason reason) =>
         UpdateAsync(id, p => p.State < PaymentState.Unknown, s => s.SetProperty(p => p.State, PaymentState.NeedsUser)
-            .SetProperty(p => p.Reason, reason).SetProperty(p => p.Approval, PaymentApproval.Wait));
+            .SetProperty(p => p.Reason, reason).SetProperty(p => p.Approval, PaymentApproval.Wait).SetProperty(p => p.SignInApproval, false));
 
     /// <summary>
     /// Before its owner gets control of the page, where they could submit the transfer themselves: only once the app

@@ -841,6 +841,73 @@ public sealed class PaymentRunTests : IAsyncLifetime
         Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(id)).State);
     }
 
+    [Fact]
+    public async Task A_saved_session_that_still_works_never_asks_to_approve_the_sign_in()
+    {
+        var id = Guid.NewGuid();
+        var seen = await ApprovesAsync(id, () => _rig.PutAsync(id, PaymentRig.Request()));
+        Assert.Contains((PaymentState.SigningIn, "wait"), seen);
+        Assert.DoesNotContain(seen, s => s.Approve == "signIn");
+    }
+
+    [Fact]
+    public async Task A_sign_in_without_the_app_never_asks_to_approve_it()
+    {
+        Bank.Start = FakePage.SignIn;
+        var id = Guid.NewGuid();
+        var seen = await ApprovesAsync(id, async () =>
+        {
+            await _rig.PutAsync(id, PaymentRig.Request());
+            Assert.True(await UntilAsync(() => Task.FromResult(_rig.Service.ScreenOf(_rig.Alice, id) != null)));
+            Bank.Browser.GoTo(FakePage.Overview);
+        });
+        Assert.Contains((PaymentState.SigningIn, "wait"), seen);
+        Assert.DoesNotContain(seen, s => s.Approve == "signIn");
+    }
+
+    [Fact]
+    public async Task Approve_the_sign_in_shows_only_while_ING_waits_for_its_app()
+    {
+        Bank.Start = FakePage.SignIn;
+        Bank.SignInApprovalReads = 60;
+        var id = Guid.NewGuid();
+        var seen = await ApprovesAsync(id, () => _rig.PutAsync(id, PaymentRig.Request()));
+        Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
+        Assert.All(seen.Where(s => s.Approve == "signIn"), s => Assert.Equal(PaymentState.SigningIn, s.State));
+        var first = seen.FindIndex(s => s.Approve == "signIn");
+        Assert.True(first > 0, "never asked to approve the sign-in");
+        Assert.Equal(PaymentState.SigningIn, seen[0].State);
+        Assert.Equal("wait", seen[0].Approve); // not before ING asks
+        var after = seen.FindLastIndex(s => s.Approve == "signIn") + 1;
+        Assert.True(after < seen.Count && seen[after].Approve != "signIn");
+        Assert.DoesNotContain(seen.Skip(after), s => s.Approve == "signIn");
+        Assert.False((await _rig.DoneAsync(id)).SignInApproval);
+    }
+
+    /// <summary>The changes of the payment's state and <c>approve</c>, from the first reading until it ended.</summary>
+    private async Task<List<(PaymentState State, string Approve)>> ApprovesAsync(Guid id, Func<Task> run)
+    {
+        var seen = new List<(PaymentState State, string Approve)>();
+        using var stop = new CancellationTokenSource();
+        var watch = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                if (await _rig.Store.GetAsync(_rig.Alice, id) is { } p)
+                {
+                    var now = (p.State, PaymentText.Approve(p));
+                    if (seen.Count == 0 || seen[^1] != now) seen.Add(now);
+                }
+                await Task.Delay(1);
+            }
+        });
+        await run();
+        await _rig.DoneAsync(id);
+        await stop.CancelAsync();
+        await watch;
+        return seen;
+    }
+
     private static async Task<bool> UntilAsync(Func<Task<bool>> action)
     {
         for (var i = 0; i < 100; i++)

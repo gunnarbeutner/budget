@@ -14,7 +14,7 @@ public static class PaymentText
         ArgumentNullException.ThrowIfNull(payment);
         return payment.State switch
         {
-            PaymentState.SigningIn => "signIn",
+            PaymentState.SigningIn when payment.SignInApproval => "signIn",
             PaymentState.Submitting or PaymentState.AwaitingApproval or PaymentState.NeedsUser => Of(payment.Approval),
             _ => Of(PaymentApproval.Wait),
         };

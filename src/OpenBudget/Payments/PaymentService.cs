@@ -494,6 +494,7 @@ public sealed class PaymentService : IHostedService, IDisposable
     {
         var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var shown = false;
+        var approval = false;
         await using var login = await _logins.StartAsync(job.Payment.OwnerUserId, signIn.Spec, signIn.Http.ExportCookies(), job.Token,
             profile: BrowserProfileStore.ForLogin(signIn.LoginId));
         login.ObservePages(url =>
@@ -524,10 +525,13 @@ public sealed class PaymentService : IHostedService, IDisposable
                 await CloseScreenAsync(job);
                 await NextAsync(_store.StepAsync(job.Id, PaymentState.NeedsUser, PaymentState.SigningIn), job);
             }
+            // "approve the sign-in" only while ING actually waits for its app, never for a saved session that still works
+            if (login.AwaitsApproval != approval) approval = await _store.SignInApprovalAsync(job.Id, login.AwaitsApproval) ? login.AwaitsApproval : approval;
             await Task.WhenAny(login.Completion, left.Task, Task.Delay(_options.PollInterval, job.Token));
             job.Token.ThrowIfCancellationRequested();
             await StopIfLeftAsync();
         }
+        if (approval) await _store.SignInApprovalAsync(job.Id, false);
         var wasShown = job.Screen != null;
         await CloseScreenAsync(job);
         var result = await login.Completion;

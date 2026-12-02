@@ -83,7 +83,8 @@ internal sealed class IngWebClient
     /// What happens between the sign-in form and the overview (see <see cref="WebLoginSpec.WaitingScript"/>): a device
     /// choice is submitted when there is one device or the remembered one (the argument, JSON <c>{device}</c>) is
     /// offered, after a person's pause; otherwise the user picks in the page (the choice is noted in a short-lived cookie
-    /// for <see cref="ChosenDeviceScript"/>). The confirmation in the app is waited for; a rejected or expired one ends the
+    /// for <see cref="ChosenDeviceScript"/>). The confirmation in the app is waited for (reported as "waiting:", so the
+    /// login knows the bank waits for the app); a rejected or expired one ends the
     /// sign-in; a page that is none of these for a while is shown to the user, its shape logged.
     /// </summary>
     internal const string WaitingScript = "async (arg) => {" + ShapeJs + """
@@ -122,7 +123,7 @@ internal sealed class IngWebClient
           }
           if (/abgelehnt|abgebrochen|abgelaufen|zeitüberschreitung|nicht bestätigt/i.test(text))
             return { ok: false, reason: 'end: ING did not confirm the sign-in (rejected in the app or timed out).' };
-          if (/banking to go|in (der|ihrer) app|app.{0,60}bestätig|bestätig.{0,60}app/i.test(text)) return { ok: true, reason: '' };
+          if (/banking to go|in (der|ihrer) app|app.{0,60}bestätig|bestätig.{0,60}app/i.test(text)) return { ok: true, reason: 'waiting: the confirmation in the ING app' };
           if (age < 20000) return { ok: true, reason: '' };
           return { ok: false, reason: 'unexpected page: ' + shape() };
         }

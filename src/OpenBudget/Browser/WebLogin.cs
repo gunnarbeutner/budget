@@ -227,6 +227,14 @@ public sealed class WebLoginSession : IAsyncDisposable
     public event Action<WebLoginMode>? ModeChanged;
 
     /// <summary>
+    /// The bank waits for an approval in its app right now: the spec's <see cref="WebLoginSpec.WaitingScript"/> last
+    /// reported "waiting:". False before that step, once the page moved on, and for a sign-in that needed no approval.
+    /// </summary>
+    public bool AwaitsApproval => Volatile.Read(ref _awaitsApproval);
+
+    private bool _awaitsApproval;
+
+    /// <summary>
     /// The app answers the site's security check itself from a stored TOTP secret, so a hidden wait after submitting is the
     /// sign-in running, not the bank waiting for an approval in its app.
     /// </summary>
@@ -547,7 +555,8 @@ public sealed class WebLoginSession : IAsyncDisposable
                 _shownBecauseStuck = true;
                 SetMode(WebLoginMode.Interactive);
             }
-            if (_spec.WaitingScript is { } waiting && (_submittedAt != null || Mode == WebLoginMode.Interactive)
+            // also once a shown page was hidden for an approval in the app, so a declined one still ends the sign-in
+            if (_spec.WaitingScript is { } waiting && (_submittedAt != null || Mode == WebLoginMode.Interactive || _approvalWait)
                 && await RunWaitingScriptAsync(waiting, url) is { } ended)
                 return ended;
             if (!_spec.UrlMatches(url)) continue;
@@ -721,7 +730,9 @@ public sealed class WebLoginSession : IAsyncDisposable
     private async Task<WebLoginResult?> RunWaitingScriptAsync(string script, Uri url)
     {
         var r = await _browser.CheckAsync(script, _spec.WaitingArgument);
-        if (r.Ok && r.Reason.StartsWith("waiting:", StringComparison.Ordinal))
+        var awaits = r.Ok && r.Reason.StartsWith("waiting:", StringComparison.Ordinal);
+        Volatile.Write(ref _awaitsApproval, awaits);
+        if (awaits)
         {
             _approvalWait = true;
             // the bank waits for a confirmation elsewhere (an app): nothing to do on the page, so it is hidden
