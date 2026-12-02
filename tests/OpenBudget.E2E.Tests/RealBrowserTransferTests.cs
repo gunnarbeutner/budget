@@ -32,6 +32,9 @@ public sealed class RealBrowserTransferTests
     private string _submitted = "";
     private bool _confirmed;
 
+    /// <summary>The user approved an ordinary transfer: its page shows the banking confirmation.</summary>
+    private bool _bankConfirmed;
+
     /// <summary>Changes the form's page.</summary>
     private Func<string, string> _form = html => html;
 
@@ -53,6 +56,7 @@ public sealed class RealBrowserTransferTests
         _form = html => html;
         _result = html => html;
         _refuse = null;
+        _bankConfirmed = false;
         _serving = Task.WhenAll(ServeAsync(_banking, Banking), ServeAsync(_apps, _ => _result(Apps())));
     }
 
@@ -107,10 +111,12 @@ public sealed class RealBrowserTransferTests
                 using (var reader = new StreamReader(ctx.Request.InputStream)) _submitted = reader.ReadToEnd();
                 Interlocked.Increment(ref _submits);
                 if (_refuse != null) return _refuse(_form(Form()));
+                // an ordinary transfer: ING's summary on the same address; an instant one goes to the other host
+                if (HttpUtility.ParseQueryString(_submitted)[P + "instantpayment:instantpayment"] == null) return Summary();
                 ctx.Response.Redirect(new Uri(_sites.Apps, "zahlungsverkehr?iban=" + PayingIban).ToString());
                 return null;
             case "/app/zahlungsverkehr/ueberweisung_giro":
-                return _form(Form());
+                return _bankConfirmed ? BankConfirmation() : _form(Form());
             default:
                 return Html("Other", "other");
         }
@@ -118,30 +124,73 @@ public sealed class RealBrowserTransferTests
 
     private const string P = "view:panel:form:";
 
-    /// <summary>A checkbox for an instant transfer that appears ticked once a date is typed, like ING's.</summary>
+    /// <summary>ING's checkbox for an instant transfer, which appears ticked once a date is typed, in ING's markup.</summary>
     private const string Instant = """
         <script>document.querySelector('[name="view:panel:form:ausfuehrungsdatum:ausfuehrungsdatum"]').addEventListener('input', () => setTimeout(() => {
-          if (document.getElementById('instant')) return;
+          if (document.getElementById('ipbox')) return;
           const row = document.createElement('div');
-          row.innerHTML = '<label id="instant" style="position:relative"><input type="checkbox" name="view:panel:form:echtzeit:echtzeit" style="opacity:0;position:absolute" checked><span>Als kostenlose Echtzeitüberweisung ausführen</span></label>';
-          document.querySelector('form').append(row);
+          row.className = 'form-group';
+          row.innerHTML = '<span class="form-group__controls"><label class="label--checkbox"><span><input id="ipbox" class="input-field__radio" type="checkbox" name="view:panel:form:instantpayment:instantpayment" checked></span>Als kostenlose Echtzeitüberweisung ausführen</label></span>';
+          document.querySelector('form').insertBefore(row, document.querySelector('[name="buttons:cancel"]'));
         }, 200));</script>
         """;
+
+    /// <summary>One of the form's rows, as ING marks them up.</summary>
+    private static string Row(string label, string control) =>
+        $"""<div class="form-group"><label class="form-group__label">{label}</label><span class="form-group__controls">{control}</span></div>""";
+
+    private const string DateInput = "<input name=\"view:panel:form:ausfuehrungsdatum:ausfuehrungsdatum\" value=\"01.01.2027\">";
 
     private static string Form() => Html("ING Internetbanking", $"""
                     <div class="g2p-banking-header__account__iban">DE02 5001 0517 0137 0750 30</div>
                     <div class="content-container" style="padding-top:1200px"><form method="post">
                     <select name="{P}vorlage:vorlage"><option>-</option></select>
                     <button type="button">Suchen</button>
-                    <textarea maxlength="70" name="{P}zahlungsempfaenger:zahlungsempfaenger">alt</textarea>
-                    <input name="{P}ibanBic:container:ibanBic:ibanBic" onchange="this.value = this.value.replace(/(.{"{4}"})(?=.)/g, '$1 ')">
-                    <input maxlength="12" name="{P}betrag:betrag" onchange="this.value = this.value.replace('1000', '1.000')">
-                    <textarea maxlength="140" name="{P}verwendungszweck:verwendungszweck"></textarea>
-                    <input name="{P}ausfuehrungsdatum:ausfuehrungsdatum" value="01.01.2027">
-                    <input maxlength="35" name="{P}e2eReferenz:e2eReferenz">
-                    <button type="submit" name="buttons:cancel">Abbrechen</button><button type="submit" name="buttons:next">Weiter</button>
+                    {Row("Empfänger", $"<textarea maxlength=\"70\" name=\"{P}zahlungsempfaenger:zahlungsempfaenger\">alt</textarea>")}
+                    {Row("IBAN", $"<input name=\"{P}ibanBic:container:ibanBic:ibanBic\" onchange=\"this.value = this.value.replace(/(.{"{4}"})(?=.)/g, '$1 ')\">")}
+                    {Row("Betrag", $"<input maxlength=\"12\" name=\"{P}betrag:betrag\" onchange=\"this.value = this.value.replace('1000', '1.000')\">")}
+                    {Row("Verwendungszweck", $"<textarea maxlength=\"140\" name=\"{P}verwendungszweck:verwendungszweck\"></textarea>")}
+                    {Row("Ausführungsdatum", DateInput)}
+                    {Row("Referenz", $"<input maxlength=\"35\" name=\"{P}e2eReferenz:e2eReferenz\">")}
+                    <button type="submit" name="buttons:cancel">Abbrechen</button><button type="submit" name="buttons:next">Übernehmen</button>
                     </form></div>
                     """);
+
+    /// <summary>The refused date, exactly as ING marks it up: the field, its row, and the text tied to it.</summary>
+    private static string RefusedDate(string text) =>
+        $"""<div class="form-group form-group--has-error"><label class="form-group__label">Ausführungsdatum</label><span class="form-group__controls"><input id="d1" class="form-group--error-field" aria-invalid="true" aria-describedby="d1err" name="{P}ausfuehrungsdatum:ausfuehrungsdatum" value="17.01.2027"><small id="d1err" class="form-group__error">{text}</small></span></div>""";
+
+    /// <summary>ING's summary of an ordinary transfer, which waits for the approval in the app, with the submitted values.</summary>
+    private string Summary()
+    {
+        var form = HttpUtility.ParseQueryString(_submitted);
+        string V(string name) => HttpUtility.HtmlEncode(form[P + name] ?? "");
+        return Html("ING Internetbanking", $"""
+            <div class="g2p-banking-header__account__iban">DE02 5001 0517 0137 0750 30</div>
+            <main><div class="content-container"><p>Bitte achten Sie am Ausführungstermin auf ausreichende Kontodeckung.</p>
+            <h2>Überweisungsdaten</h2>
+            <div>Empfänger</div><div>{V("zahlungsempfaenger:zahlungsempfaenger")}</div><div>IBAN</div><div>{V("ibanBic:container:ibanBic:ibanBic")}</div>
+            <div>Betrag</div><div>{V("betrag:betrag")} €</div><div>Ausführung am</div><div>{V("ausfuehrungsdatum:ausfuehrungsdatum")}</div>
+            <h2>Freigabe</h2><h3>Jetzt die ING App öffnen und dort den Auftrag freigeben.</h3>
+            <form method="post"><button class="u-visuallyhidden button orange" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)" name="buttons:next" type="submit">Ausführen</button>
+            <button class="button grey" name="buttons:cancel" type="submit">Abbrechen</button><button class="button grey" name="buttons:previous" type="submit">Zurück</button></form>
+            </div></main>
+            """);
+    }
+
+    /// <summary>ING's confirmation of an ordinary transfer, on the same address.</summary>
+    private string BankConfirmation()
+    {
+        var form = HttpUtility.ParseQueryString(_submitted);
+        string V(string name) => HttpUtility.HtmlEncode(form[P + name] ?? "");
+        return Html("ING Internetbanking", $"""
+            <main><div class="feedbackPanelSUCCESS"><div><section class="notification notification--success"><div class="notification__content">
+            <h2 class="heading--xs">Vielen Dank. Ihr Auftrag wurde angenommen.</h2></div></section></div></div>
+            <div>Betrag {V("betrag:betrag")} €</div><div>Ausführung am {V("ausfuehrungsdatum:ausfuehrungsdatum")}</div>
+            <a class="button orange" href="/app/obligo">Zur Übersicht</a><a class="button grey" href="/app/obligo/umsatzanzeige">Zur Umsatzanzeige</a>
+            <a class="button grey" href="/app/zahlungsverkehr/ueberweisung_giro">Neue Überweisung</a><a class="button grey" href="/vorlage">Als Vorlage speichern</a></main>
+            """);
+    }
 
     /// <summary>The result of the name check, which ING shows inside the recipient's value.</summary>
     private const string Note = "<ing-notification-inline type=\"success\">Der Name stimmt mit dem Kontoinhaber überein.</ing-notification-inline>";
@@ -188,11 +237,11 @@ public sealed class RealBrowserTransferTests
         catch (TransferStoppedException ex) { return ex.Reason.ToString(); }
     }
 
-    private static async Task FillAndCheckAsync(IngTransferPage page)
+    private static async Task FillAndCheckAsync(IngTransferPage page, bool instant = false)
     {
         await page.OpenFormAsync(PayingIban, CancellationToken.None);
-        await page.FillAsync(Details, Date, Reference, CancellationToken.None);
-        await page.CheckAsync(Details, Date, Reference, PayingIban, CancellationToken.None);
+        await page.FillAsync(Details, Date, Reference, CancellationToken.None, instant);
+        await page.CheckAsync(Details, Date, Reference, PayingIban, CancellationToken.None, instant);
     }
 
     private static Task<TransferResult> ResultAsync(IngTransferPage page) => page.ResultAsync(Details, Date, Reference, CancellationToken.None);
@@ -202,7 +251,8 @@ public sealed class RealBrowserTransferTests
     {
         var seen = new List<Uri?>();
         browser.ObservePages(u => { lock (seen) seen.Add(u); });
-        await FillAndCheckAsync(page);
+        _form = WithInstant();
+        await FillAndCheckAsync(page, instant: true);
         Assert.That(_submits, Is.Zero, "filling in must not submit");
         Assert.That(await ResultAsync(page), Is.EqualTo(TransferResult.None));
         await page.ClickNextAsync(CancellationToken.None);
@@ -278,7 +328,7 @@ public sealed class RealBrowserTransferTests
     }
 
     private static Func<string, string> WithInstant(int count = 1) =>
-        h => h.Replace("</body>", string.Concat(Enumerable.Range(0, count).Select(i => Instant.Replace("instant", "instant" + i, StringComparison.Ordinal)))
+        h => h.Replace("</body>", string.Concat(Enumerable.Range(0, count).Select(i => i == 0 ? Instant : Instant.Replace("ipbox", "ipbox" + i, StringComparison.Ordinal)))
             + "</body>", StringComparison.Ordinal);
 
     [Test]
@@ -291,7 +341,46 @@ public sealed class RealBrowserTransferTests
         await page.ClickNextAsync(CancellationToken.None);
         Assert.That(await page.RefusalAsync(Details, Date, Reference, CancellationToken.None), Is.Null);
         Assert.That(_submits, Is.EqualTo(1));
-        Assert.That(HttpUtility.ParseQueryString(_submitted)["view:panel:form:echtzeit:echtzeit"], Is.Null, "sent as an ordinary transfer");
+        Assert.That(HttpUtility.ParseQueryString(_submitted)[P + "instantpayment:instantpayment"], Is.Null, "sent as an ordinary transfer");
+    });
+
+    [Test]
+    public Task An_ordinary_transfer_waits_on_INGs_summary_and_its_success_is_read() => WithPageAsync(async (page, browser) =>
+    {
+        _form = WithInstant();
+        await FillAndCheckAsync(page);
+        await page.ClickNextAsync(CancellationToken.None);
+        Assert.That(await page.RefusalAsync(Details, Date, Reference, CancellationToken.None), Is.Null);
+        var result = TransferResult.None;
+        for (var i = 0; i < 100 && result.Page != TransferPage.Approval; i++)
+        {
+            await Task.Delay(50);
+            result = await ResultAsync(page);
+        }
+        Assert.That(result, Is.EqualTo(new TransferResult(TransferPage.Approval, TransferMatch.Same, false, false, NameShown: false)));
+        Assert.That(browser.Url.AbsolutePath, Is.EqualTo("/app/zahlungsverkehr/ueberweisung_giro"));
+
+        // the hidden "Ausführen" is never clicked: the page submits itself after the approval
+        await page.ClickNextAsync(CancellationToken.None);
+        await Task.Delay(300);
+        Assert.That(_submits, Is.EqualTo(1));
+        _bankConfirmed = true;
+        await browser.NavigateAsync(new Uri(_sites.Banking, "app/zahlungsverkehr/ueberweisung_giro"), CancellationToken.None);
+        Assert.That(await ResultAsync(page), Is.EqualTo(new TransferResult(TransferPage.Confirmation, TransferMatch.Same, false, false, NameShown: false)));
+
+        // without the success notification, or with another value, it's no confirmation
+        _form = h => h;
+        foreach (var (from, to, expected) in new[]
+        {
+            ("notification--success", "notification--error", TransferPage.Other),
+            ("feedbackPanelSUCCESS", "feedbackPanelERROR", TransferPage.Other),
+        })
+        {
+            var html = BankConfirmation().Replace(from, to, StringComparison.Ordinal);
+            await browser.ReadAsync("(h) => { document.open(); document.write(h); document.close(); return ''; }", html);
+            Assert.That((await ResultAsync(page)).Page, Is.EqualTo(expected), to);
+        }
+        Assert.That(_submits, Is.EqualTo(1));
     });
 
     [Test]
@@ -306,7 +395,6 @@ public sealed class RealBrowserTransferTests
         Assert.That(_submits, Is.Zero);
     }
 
-    private const string DateInput = "<input name=\"view:panel:form:ausfuehrungsdatum:ausfuehrungsdatum\" value=\"01.01.2027\">";
     private const string Refusal = "Das gewählte Datum ist kein Geschäftstag. Der nächstmögliche Ausführungstermin nach dem gewählten Datum ist der 18.01.2027.";
 
     [Test]
@@ -314,6 +402,7 @@ public sealed class RealBrowserTransferTests
     {
         foreach (var (name, marked) in new (string, string)[]
         {
+            ("ING's markup", RefusedDate(Refusal)),
             ("aria", $"""<span><input aria-invalid="true" aria-describedby="hint err" name="{P}ausfuehrungsdatum:ausfuehrungsdatum" value="15.01.2027"><span id="hint" style="display:none">TT.MM.JJJJ</span><span id="err">{Refusal}</span></span>"""),
             ("row class", $"""<div class="g2p-form__row g2p-form__row--error"><label>Ausführungsdatum</label>{DateInput}<div class="g2p-form__error-text"><p>{Refusal}</p></div></div>"""),
             ("wicket", $"""<div class="error"><label>Datum</label>{DateInput}<ul class="feedbackPanel"><li class="feedbackPanelERROR"><span>{Refusal}</span></li></ul></div>"""),
@@ -329,7 +418,7 @@ public sealed class RealBrowserTransferTests
                 Assert.That(await ResultAsync(page), Is.EqualTo(TransferResult.None));
             });
         }
-        Assert.That(_submits, Is.EqualTo(3));
+        Assert.That(_submits, Is.EqualTo(4));
     }
 
     [Test]
@@ -350,7 +439,8 @@ public sealed class RealBrowserTransferTests
     public Task An_error_page_on_the_other_host_is_no_refusal_but_its_text_is_read() => WithPageAsync(async (page, _) =>
     {
         _result = _ => Html("ING", "<header>Menü</header><main><h1>Ups da ist etwas schief gelaufen</h1><p>Schalten Sie die Echtzeitüberweisung bitte aus und versuchen Sie es erneut.</p><button>OK</button></main>");
-        await FillAndCheckAsync(page);
+        _form = WithInstant();
+        await FillAndCheckAsync(page, instant: true);
         await page.ClickNextAsync(CancellationToken.None);
         Assert.That(await page.RefusalAsync(Details, Date, Reference, CancellationToken.None), Is.Null);
         Assert.That(await ResultAsync(page), Is.EqualTo(TransferResult.None));

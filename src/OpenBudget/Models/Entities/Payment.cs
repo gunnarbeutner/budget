@@ -94,6 +94,9 @@ public class Payment
 
     public DateOnly ExecutionDate { get; set; }
 
+    /// <summary>As ING's instant transfer (its checkbox left ticked); otherwise it's unticked.</summary>
+    public bool Instant { get; set; }
+
     public PaymentState State { get; set; }
 
     /// <summary>

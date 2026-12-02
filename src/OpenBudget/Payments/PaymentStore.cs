@@ -57,8 +57,10 @@ public sealed class PaymentStore
         catch (JsonException) { return null; }
     }
 
+    // "instant" is only added when it's true, so the hashes of earlier payments stay the same
     private string DetailsHash(PaymentRequest r) => _secrets.KeyedHash(
-        JsonSerializer.Serialize(new[] { r.AccountId, r.Details.Recipient, r.Details.Iban, r.Details.Amount, r.Details.Currency, r.Details.Purpose, r.ExecutionDate }),
+        JsonSerializer.Serialize(new[] { r.AccountId, r.Details.Recipient, r.Details.Iban, r.Details.Amount, r.Details.Currency, r.Details.Purpose, r.ExecutionDate }
+            .Concat(r.Instant ? ["instant"] : Array.Empty<string>())),
         Purpose + "details");
 
     /// <summary>What the id of <paramref name="request"/> was used for before, or null if it is new. Deleted payments count.</summary>
@@ -107,6 +109,7 @@ public sealed class PaymentStore
             DuplicateKey = _secrets.KeyedHash(JsonSerializer.Serialize(new[] { userId, d.Iban, d.Amount, d.Purpose }), Purpose + "duplicate"),
             Reference = ReferenceOf(id),
             ExecutionDate = date,
+            Instant = request.Instant,
             CreatedAt = now,
             UpdatedAt = now,
         };

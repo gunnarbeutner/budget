@@ -90,7 +90,13 @@ public static class PaymentsApiEndpoints
             if (PaymentValidation.Text(root, "executionDate") is not { } dateText) return Invalid("executionDate");
             // required by the API, but it does nothing any more
             if (!root.TryGetProperty("allowDuplicate", out var allow) || allow.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return Invalid(null);
-            var request = new PaymentRequest(accountId, details, dateText);
+            var instant = false;
+            if (root.TryGetProperty("instant", out var instantValue) && instantValue.ValueKind != JsonValueKind.Null)
+            {
+                if (instantValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return Invalid("instant");
+                instant = instantValue.GetBoolean();
+            }
+            var request = new PaymentRequest(accountId, details, dateText, instant);
 
             // A repeated request gets its payment, even if it wouldn't be valid any more (its date has passed, say).
             if (await store.FindExistingAsync(userId, paymentId, request, ct) is { } known) return Created(store, known.Result, known.Payment);
@@ -228,6 +234,7 @@ public static class PaymentsApiEndpoints
             suggestedDate = p.SuggestedDate,
             transferType = p.TransferType,
             executionDate = p.ExecutionDate,
+            instant = p.Instant,
             openUrl = publicUrl + "/payments/" + p.Id.ToString("D"),
             updatedAt = new DateTimeOffset(DateTime.SpecifyKind(p.UpdatedAt, DateTimeKind.Utc)),
         };

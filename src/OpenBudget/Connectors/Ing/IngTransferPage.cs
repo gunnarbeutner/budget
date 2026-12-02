@@ -82,7 +82,10 @@ public enum TransferPage
 }
 
 /// <summary>A reading of the page after the form was submitted. Holds no text from it.</summary>
-public sealed record TransferResult(TransferPage Page, TransferMatch Summary, bool PurposeShown, bool NameMatches)
+/// <param name="NameShown">
+/// False on ING's banking summary for an ordinary transfer, which shows no name check (only its apps pages do).
+/// </param>
+public sealed record TransferResult(TransferPage Page, TransferMatch Summary, bool PurposeShown, bool NameMatches, bool NameShown = true)
 {
     public static readonly TransferResult None = new(TransferPage.Other, TransferMatch.Unclear, false, false);
 }
@@ -100,6 +103,9 @@ internal sealed class IngTransferPage
     internal const string AmountField = FieldPrefix + "betrag:betrag";
     internal const string PurposeField = FieldPrefix + "verwendungszweck:verwendungszweck";
     internal const string DateField = FieldPrefix + "ausfuehrungsdatum:ausfuehrungsdatum";
+
+    /// <summary>ING's checkbox for an instant transfer, ticked by default once a date is filled in.</summary>
+    internal const string InstantField = FieldPrefix + "instantpayment:instantpayment";
     internal const string ReferenceField = FieldPrefix + "e2eReferenz:e2eReferenz";
     internal const string NextSelector = "button[name=\"buttons:next\"][type=\"submit\"]";
 
@@ -143,7 +149,7 @@ internal sealed class IngTransferPage
 
     /// <summary>
     /// The transfer form's checkboxes (JavaScript): every checkbox inside the <c>form</c> element that holds the
-    /// recipient's field, hidden or not. ING's instant-transfer checkbox is the only one seen there.
+    /// recipient's field, hidden or not. ING's instant-transfer checkbox (<see cref="InstantField"/>) is the only one there.
     /// </summary>
     internal const string CheckboxesJs = """
         const boxes = () => {
@@ -152,15 +158,17 @@ internal sealed class IngTransferPage
           return form ? Array.from(form.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) : [];
         };
         const ticked = e => e.matches('input') ? e.checked : e.getAttribute('aria-checked') === 'true';
+        const isInstant = e => e.getAttribute('name') === 'view:panel:form:instantpayment:instantpayment';
         """;
 
     /// <summary>
-    /// Unticks the form's checkbox if there's exactly one and it's ticked, like a click. Returns how many there are. The
-    /// argument isn't used.
+    /// Ticks (argument "true") or unticks ING's instant-transfer checkbox, like a click, if it's the form's only
+    /// checkbox. Returns how many checkboxes there are ("x" when the only one is another one).
     /// </summary>
-    internal const string UntickScript = "() => { " + CheckboxesJs + """
+    internal const string InstantScript = "(want) => { " + CheckboxesJs + """
           const all = boxes();
-          if (all.length === 1 && ticked(all[0])) all[0].click();
+          if (all.length === 1 && !isInstant(all[0])) return 'x';
+          if (all.length === 1 && ticked(all[0]) !== (want === 'true')) all[0].click();
           return String(all.length);
         }
         """;
@@ -205,7 +213,7 @@ internal sealed class IngTransferPage
           return JSON.stringify({
             origin: location.origin, path: location.pathname, title: document.title, ready: document.readyState !== 'loading',
             overview: all('.g2p-account__row, .quicklinks__postbox').length, container: all('.content-container').length,
-            values: fields, invalid, checkboxes: checks.length, ticked: checks.filter(ticked).length, next: next.length === 1 && nextAll.length === 1 && usable(next[0], false),
+            values: fields, invalid, checkboxes: checks.length, ticked: checks.filter(ticked).length, instantBox: checks.length === 1 && isInstant(checks[0]), next: next.length === 1 && nextAll.length === 1 && usable(next[0], false),
             headers: header.length, payingAccount: header.length === 1 && usable(header[0], false) ? header[0].textContent : null,
           });
         }
@@ -295,7 +303,7 @@ internal sealed class IngTransferPage
     /// <summary>A banking page as <see cref="PageScript"/> describes it.</summary>
     private sealed record PageState(
         string Origin, string Path, string Title, bool Ready, int Overview, int Container, string?[] Values, bool Next, int Headers, string? PayingAccount,
-        string?[]? Invalid = null, int Checkboxes = 0, int Ticked = 0)
+        string?[]? Invalid = null, int Checkboxes = 0, int Ticked = 0, bool InstantBox = false)
     {
         /// <summary>What ING said next to each field it marked invalid ("" when it said nothing readable).</summary>
         public string[] Errors() => Invalid?.OfType<string>().ToArray() ?? [];
@@ -387,7 +395,7 @@ internal sealed class IngTransferPage
     }
 
     /// <summary>Types the values into the form.</summary>
-    public async Task FillAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct)
+    public async Task FillAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct, bool instant = false)
     {
         (string Field, string Value)[] values =
         [
@@ -405,48 +413,56 @@ internal sealed class IngTransferPage
         }
         // The page may still react to the last value (with its own requests).
         await Task.Delay(_options.StableFor, ct);
-        await UntickAsync(ct);
+        await InstantAsync(instant, ct);
     }
 
     /// <summary>
-    /// ING shows a ticked checkbox for an instant transfer once the date is filled in. Those often fail at ING, so it's
-    /// always unticked and read back. It may never appear. Several checkboxes, or one that stays ticked, stop the app.
+    /// ING shows a ticked checkbox for an instant transfer once the date is filled in. Instant transfers often failed at
+    /// ING, so it's unticked unless the payment asks for one, and read back. Without one asked for, it may never appear.
+    /// Several checkboxes, another one, or one that can't be set stop the app.
     /// </summary>
-    private async Task UntickAsync(CancellationToken ct)
+    private async Task InstantAsync(bool instant, CancellationToken ct)
     {
         var until = DateTime.UtcNow + _options.CheckboxWait;
         while (true)
         {
-            var count = await StepAsync(_browser.ReadAsync(UntickScript, ""), ct);
+            var count = await StepAsync(_browser.ReadAsync(InstantScript, instant ? "true" : "false"), ct);
             if (count is not ("0" or "1"))
             {
-                _log.LogWarning("Payment: the form has {Count} checkboxes.", count == null ? "unreadable" : count.Length > 3 ? "many" : count);
+                _log.LogWarning("Payment: the form has {Count} checkboxes.", count switch { null => "unreadable", "x" => "another", { Length: > 3 } => "many", _ => count });
                 throw new TransferStoppedException(PaymentReason.PageChanged);
             }
             if (count == "1")
             {
                 await Task.Delay(_options.StableFor, ct);
-                if (await PageAsync(ct) is not { Checkboxes: 1, Ticked: 0 })
+                if (await PageAsync(ct) is not { Checkboxes: 1, InstantBox: true } page || page.Ticked != (instant ? 1 : 0))
                 {
-                    _log.LogWarning("Payment: the instant transfer could not be turned off.");
+                    _log.LogWarning("Payment: the instant transfer could not be set.");
                     throw new TransferStoppedException(PaymentReason.PageChanged);
                 }
                 return;
             }
-            if (DateTime.UtcNow >= until) return;
+            if (DateTime.UtcNow >= until)
+            {
+                if (!instant) return;
+                _log.LogWarning("Payment: no checkbox for an instant transfer.");
+                throw new TransferStoppedException(PaymentReason.PageChanged);
+            }
             await Task.Delay(_options.PollInterval, ct);
         }
     }
 
     /// <summary>Reads the form back: every value and the paying account must be right, or the app stops.</summary>
-    public async Task CheckAsync(PaymentDetails d, DateOnly date, string reference, string payingIban, CancellationToken ct)
+    public async Task CheckAsync(PaymentDetails d, DateOnly date, string reference, string payingIban, CancellationToken ct, bool instant = false)
     {
         var page = await PageAsync(ct);
         if (page == null || !IsForm(page)) throw new TransferStoppedException(PaymentReason.PageChanged);
         // ING already refused something (before anything was submitted): the payment fails with its message.
         if (page.Errors() is { Length: > 0 } refused) throw new TransferStoppedException(Refusal(refused, d, date, reference));
         // An instant transfer, or a checkbox nobody knows: never submitted.
-        if (page.Checkboxes > 1 || page.Ticked > 0) throw new TransferStoppedException(PaymentReason.PageChanged);
+        if (instant ? page is not { Checkboxes: 1, InstantBox: true, Ticked: 1 }
+                : page.Checkboxes > 1 || page.Ticked > 0 || (page.Checkboxes == 1 && !page.InstantBox))
+            throw new TransferStoppedException(PaymentReason.PageChanged);
         switch (Account(page, payingIban))
         {
             case TransferMatch.Different: throw new TransferStoppedException(PaymentReason.AccountMismatch, final: true);
@@ -556,6 +572,7 @@ internal sealed class IngTransferPage
     /// <summary>Reads the page after the form was submitted, without touching it.</summary>
     public async Task<TransferResult> ResultAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct)
     {
+        if (IngSites.Origin(_browser.Url) == IngSites.Origin(_sites.Banking)) return await BankingResultAsync(d, date, ct);
         var r = await ReadAsync<ResultState>(ResultScript, _sites.Apps, ct);
         if (r == null || r.Origin != IngSites.Origin(_sites.Apps) || r.Path.TrimEnd('/') != "/zahlungsverkehr") return TransferResult.None;
         // ing-payment-approval stays on the confirmation page, so it says nothing.
@@ -572,6 +589,66 @@ internal sealed class IngTransferPage
         var name = r.Notes is [{ Type: "success" } note] && note.Text.Contains("stimmt mit dem", StringComparison.Ordinal)
             && !note.Text.Contains("nicht", StringComparison.OrdinalIgnoreCase) && !note.Text.Contains("nahezu", StringComparison.OrdinalIgnoreCase);
         return new TransferResult(page, summary, purpose, name);
+    }
+
+    /// <summary>
+    /// Reads ING's banking pages after an ordinary (not instant) transfer was submitted, all on the form's address:
+    /// <list type="bullet">
+    /// <item>the summary, while ING waits for the approval in its app: no form fields, and exactly one Next button
+    /// ("Ausführen", visually hidden), which is never clicked. After the approval, the page submits itself.</item>
+    /// <item>the confirmation: exactly one visible <c>section.notification--success</c> inside <c>.feedbackPanelSUCCESS</c>.</item>
+    /// </list>
+    /// The summary's markup hasn't been read in code, so its text is compared: it must contain the recipient, IBAN,
+    /// amount and date; the confirmation the amount and date. A missing value is unclear, never different. ING's own
+    /// words are never compared. The argument isn't used.
+    /// </summary>
+    internal const string BankingResultScript = """
+        () => {
+          const shown = e => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          const text = n => n.nodeType === 3 ? n.data
+            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON)$/.test(n.tagName) || !shown(n) ? ''
+            : ' ' + Array.from(n.childNodes).map(text).join('') + ' ';
+          const all = s => Array.from(document.querySelectorAll(s));
+          const success = all('.feedbackPanelSUCCESS section.notification--success');
+          const main = all('main');
+          return JSON.stringify({
+            origin: location.origin, path: location.pathname, ready: document.readyState === 'complete',
+            inputs: all('input:not([type="hidden"]), textarea, select').length,
+            next: all('[name="buttons:next"]').length, nextButton: all('button[name="buttons:next"][type="submit"]').length,
+            success: success.length, successShown: success.length === 1 && shown(success[0]),
+            successAny: all('[class*="SUCCESS"], [class*="--success"]').length,
+            text: text(main.length === 1 ? main[0] : document.body),
+          });
+        }
+        """;
+
+    private sealed record BankingState(string Origin, string Path, bool Ready, int Inputs, int Next, int NextButton, int Success, bool SuccessShown, int SuccessAny, string Text)
+    {
+        public override string ToString() => nameof(BankingState);
+    }
+
+    private async Task<TransferResult> BankingResultAsync(PaymentDetails d, DateOnly date, CancellationToken ct)
+    {
+        var r = await ReadAsync<BankingState>(BankingResultScript, _sites.Banking, ct);
+        if (r is not { Ready: true, Path: "/app/zahlungsverkehr/ueberweisung_giro" }) return TransferResult.None;
+        var page = r is { Inputs: 0, Next: 1, NextButton: 1, SuccessAny: 0 } ? TransferPage.Approval
+            : r is { Success: 1, SuccessShown: true, Next: 0 } ? TransferPage.Confirmation
+            : TransferPage.Other;
+        if (page == TransferPage.Other) return TransferResult.None;
+        static string Compact(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c)));
+        var shown = Compact(r.Text);
+        bool Has(string value) => value.Length > 0 && shown.Contains(Compact(value), StringComparison.Ordinal);
+        var amount = d.Value.ToString("#,##0.00", CultureInfo.GetCultureInfo("de-DE"));
+        var needed = page == TransferPage.Approval
+            ? new[] { d.Recipient, d.Iban, amount, date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture) }
+            : [amount, date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)];
+        var missing = needed.Count(v => !Has(v));
+        if (missing > 0 && $"{page} {missing}" is var problems && problems != _lastProblems)
+        {
+            _lastProblems = problems;
+            _log.LogWarning("Payment: the {Page} page doesn't show {Missing} of its values.", page, missing);
+        }
+        return new TransferResult(page, missing == 0 ? TransferMatch.Same : TransferMatch.Unclear, Has(d.Purpose), false, NameShown: false);
     }
 
     /// <summary>

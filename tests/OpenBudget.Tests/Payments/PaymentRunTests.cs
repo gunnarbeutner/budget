@@ -203,6 +203,87 @@ public sealed class PaymentRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_ordinary_transfer_waits_on_INGs_summary_without_clicking_and_is_accepted_on_its_success()
+    {
+        (Bank.Checkboxes, Bank.Ticked) = (1, true);
+        (Bank.AfterNext, Bank.AfterApproval, Bank.ApproveAfter) = (FakePage.BankSummary, FakePage.BankConfirmation, 0);
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.Yes);
+        Assert.Equal((PaymentState.AwaitingApproval, (PaymentNameCheck?)null), (p.State, p.NameCheck));
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal(("yes", false), (json.GetProperty("approve").GetString(), json.GetProperty("instant").GetBoolean()));
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("nameCheck").ValueKind);
+
+        Bank.Browser.GoTo(FakePage.BankConfirmation); // the user approved, and the page submitted itself
+        p = await _rig.DoneAsync(id);
+        Assert.Equal(PaymentState.Accepted, p.State);
+        Assert.Equal(1, Bank.NextClicks);
+        Assert.Equal(2, Bank.Browser.Clicks.Count); // the account's row and Next: Ausführen never
+        Assert.False(Bank.Ticked);
+    }
+
+    [Fact]
+    public async Task INGs_summary_without_the_payments_values_is_never_approved()
+    {
+        (Bank.AfterNext, Bank.ApproveAfter, Bank.BankText) = (FakePage.BankSummary, 0, "Überweisungsdaten Freigabe");
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.No);
+        Assert.Equal(PaymentReason.SummaryMismatch, p.Reason);
+        Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(id)).State);
+    }
+
+    [Fact]
+    public async Task Anything_but_INGs_success_after_its_summary_is_unknown_with_the_pages_text()
+    {
+        (Bank.AfterNext, Bank.AfterApproval, Bank.MainText) = (FakePage.BankSummary, FakePage.Other, "Sie haben die Freigabe abgebrochen");
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(id)).State);
+        Assert.Equal("Sie haben die Freigabe abgebrochen", (await _rig.GetAsync(id)).Json.GetProperty("message").GetString());
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_instant_transfer_keeps_or_ticks_INGs_checkbox(bool ticked)
+    {
+        (Bank.Checkboxes, Bank.Ticked) = (1, ticked);
+        var id = Guid.NewGuid();
+        var request = PaymentRig.Request();
+        request["instant"] = true;
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, (await _rig.PutAsync(id, request)).Status);
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Accepted, true), (p.State, p.Instant));
+        Assert.True(Bank.Ticked);
+        Assert.Equal(ticked ? 0 : 1, Bank.Unticks);
+        Assert.True((await _rig.GetAsync(id)).Json.GetProperty("instant").GetBoolean());
+        // the same request again is the same payment, and one without "instant" isn't
+        Assert.Equal(System.Net.HttpStatusCode.OK, (await _rig.PutAsync(id, request)).Status);
+        request.Remove("instant");
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, (await _rig.PutAsync(id, request)).Status);
+    }
+
+    [Fact]
+    public async Task An_instant_transfer_without_the_checkbox_or_another_checkbox_stops_before_Next()
+    {
+        var request = PaymentRig.Request();
+        request["instant"] = true;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, request);
+        Assert.Equal((PaymentState.Failed, PaymentReason.PageChanged), StateOf(await _rig.DoneAsync(id)));
+
+        (Bank.Checkboxes, Bank.Ticked, Bank.InstantBox) = (1, false, false);
+        Assert.Equal((PaymentState.Failed, PaymentReason.PageChanged), StateOf(await _rig.PayAsync("b")));
+        Assert.Equal(0, Bank.NextClicks);
+
+        request["instant"] = "yes";
+        Assert.Equal(System.Net.HttpStatusCode.UnprocessableEntity, (await _rig.PutAsync(Guid.NewGuid(), request)).Status);
+    }
+
+    [Fact]
     public async Task A_field_ING_marks_invalid_after_Next_fails_it_with_its_message_and_the_next_date()
     {
         var id = Guid.NewGuid();

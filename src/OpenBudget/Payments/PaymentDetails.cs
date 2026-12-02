@@ -18,7 +18,8 @@ public sealed record PaymentDetails(string Recipient, string Iban, string Amount
 }
 
 /// <summary>A request to create a payment, not yet checked (except that every field is there).</summary>
-public sealed record PaymentRequest(string AccountId, PaymentDetails Details, string ExecutionDate)
+/// <param name="Instant">As ING's instant transfer (its checkbox ticked); otherwise an ordinary scheduled transfer.</param>
+public sealed record PaymentRequest(string AccountId, PaymentDetails Details, string ExecutionDate, bool Instant = false)
 {
     public override string ToString() => nameof(PaymentRequest);
 }

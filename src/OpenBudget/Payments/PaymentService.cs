@@ -592,15 +592,15 @@ public sealed class PaymentService : IHostedService, IDisposable
         {
             await NextAsync(_store.StepAsync(job.Id, PaymentState.SigningIn, PaymentState.Filling), job);
             await page.OpenFormAsync(payingIban, job.Token);
-            await page.FillAsync(details, date, reference, job.Token);
+            await page.FillAsync(details, date, reference, job.Token, job.Payment.Instant);
             await NextAsync(_store.StepAsync(job.Id, PaymentState.Filling, PaymentState.Checking), job);
-            await page.CheckAsync(details, date, reference, payingIban, job.Token);
+            await page.CheckAsync(details, date, reference, payingIban, job.Token, job.Payment.Instant);
 
             // From here on, it may have been submitted. This is the only place that clicks, and it can be reached only
             // once per payment, because this update succeeds only once.
             await NextAsync(_store.SubmitAsync(job.Id), job);
             // Saving takes a moment, so check again that nothing changed.
-            await page.CheckAsync(details, date, reference, payingIban, job.Token);
+            await page.CheckAsync(details, date, reference, payingIban, job.Token, job.Payment.Instant);
             formChecked = true;
             _log.LogInformation("Payment {Id}: submitting.", job.Id);
             try { await page.ClickNextAsync(job.Token); }
@@ -689,9 +689,10 @@ public sealed class PaymentService : IHostedService, IDisposable
             }
             else if (r.Page == TransferPage.Approval)
             {
-                var name = r.NameMatches ? PaymentNameCheck.Match : settled ? PaymentNameCheck.Unclear : (PaymentNameCheck?)null;
+                // ING's summary for an ordinary transfer shows no name check: only the summary counts there
+                var name = !r.NameShown ? null : r.NameMatches ? PaymentNameCheck.Match : settled ? PaymentNameCheck.Unclear : (PaymentNameCheck?)null;
                 var (approval, why) = differed >= 2 || (!matches && settled) ? (PaymentApproval.No, PaymentReason.SummaryMismatch)
-                    : matches && r.NameMatches ? (PaymentApproval.Yes, (PaymentReason?)null)
+                    : matches && (r.NameMatches || !r.NameShown) ? (PaymentApproval.Yes, (PaymentReason?)null)
                     : matches && settled ? (PaymentApproval.No, PaymentReason.NameCheck)
                     : (PaymentApproval.Wait, null);
                 await SaveAsync((approval, name, why));

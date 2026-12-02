@@ -43,7 +43,7 @@ refused.
 | --- | --- |
 | `GET /accounts` | The accounts the user can pay from (see [Accounts shared through a project](#accounts-shared-through-a-project)). Each has `id`, `name`, `bank`, `ibanEnd`, `project` (a project the user sees it in, preferring a shared one, or `null`) and `shared` (`true` when it belongs to someone else). |
 | `POST /matches` | Standing orders, scheduled transfers, transactions (any age if they are clearly for this invoice, otherwise 180 days) and own open or `unknown` payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
-| `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. It's `409 duplicate` only while the user has an open payment with the same IBAN, amount and purpose. `allowDuplicate` is required but does nothing. |
+| `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. It's `409 duplicate` only while the user has an open payment with the same IBAN, amount and purpose. `allowDuplicate` is required but does nothing. `instant` (optional, default `false`) sends it as ING's instant transfer. |
 | `GET /payments/{uuid}` | The state, and whether to approve. It still returns the result after the details were deleted. See [What ING said](#what-ing-said). |
 | `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted. |
 | `GET /invoices` | The open invoices on every account the user can see. See [Invoices to pay](#invoices-to-pay). |
@@ -67,7 +67,7 @@ once, if background syncs are on and allowed for that login. Otherwise, the next
 
 ## What ING said
 
-A payment's answer has `message` (a string or `null`) and `suggestedDate` (`yyyy-MM-dd` or `null`):
+A payment's answer has `instant` (as requested), `message` (a string or `null`) and `suggestedDate` (`yyyy-MM-dd` or `null`):
 
 - **Reason `refused`** (state `failed`): ING showed the transfer form again with fields marked invalid, so it wasn't
   submitted. `message` is what ING wrote next to those fields. `suggestedDate` is the last date (`dd.MM.yyyy`) in it
@@ -146,9 +146,15 @@ again, and then deleted.
   account, it stops.
 - Afterwards, it only reads the page. If it isn't sure of the result, the payment becomes `unknown`, never `failed`.
   ING's pages for rejected and expired transfers haven't been seen, so these are `unknown` too.
-- **ING's instant transfer is always turned off.** Once a date is filled in, ING shows a ticked checkbox for it.
-  OpenBudget unticks it and reads it back. The form may have no checkbox, but if it has more than one, or one stays
-  ticked, OpenBudget stops before Next.
+- **ING's instant transfer is off unless the request has `"instant": true`.** Once a date is filled in, ING shows a
+  ticked checkbox for it (`view:panel:form:instantpayment:instantpayment`). OpenBudget unticks it, or for `instant`
+  leaves or makes it ticked, and reads it back. Without `instant` the form may have no checkbox. It stops before Next if
+  the form has more than one checkbox or another one, if the checkbox can't be set, or if `instant` has none.
+- **Two ways after Next.** An instant transfer goes to ING's approval page on apps.ing.de, as before. An ordinary one
+  goes to ING's summary on the form's own address: no form fields and a visually hidden "Ausführen" button. That's
+  waiting for the approval in the app; OpenBudget never clicks Ausführen. After the approval, ING's page submits itself
+  and shows a `section.notification--success` inside `.feedbackPanelSUCCESS`, which is read as accepted (never its
+  words). Anything else after the summary stays `unknown`, with the page's text as `message`.
 - **A refused form is the one exception to `unknown`.** If, right after Next, the form is still there (the same
   address, with all six fields) and ING marked fields invalid, the transfer wasn't submitted, so the payment is
   `failed` with reason `refused`. That's certain because: the form had no marked field just before the click (it
@@ -157,9 +163,14 @@ again, and then deleted.
   Next, or a form without marks, is read as before, and ends `unknown` if nothing better is known.
 - A field counts as marked when it has `aria-invalid="true"`, or it or an element between it and its form has a class
   ending in `error` or `invalid` (such as `has-error` or `…--error`). This is one place in the code
-  (`IngTransferPage.FieldErrorJs`). ING's real markup for it hasn't been read in code yet.
+  (`IngTransferPage.FieldErrorJs`). ING marks a refused date with `aria-invalid="true"` and `aria-describedby` pointing
+  to a `small.form-group__error` with the text, inside a `div.form-group--has-error` row (seen by hand on 2 December
+  2026).
 - It says to approve only if the summary and the name both match. The purpose may be missing from the summary if
   OpenBudget checked it in the form. If the user submitted the form, the summary must show it.
+- ING's summary for an ordinary transfer shows no name check, so there `nameCheck` stays `null` and only the summary
+  counts. Its markup hasn't been read in code, so its text must contain the recipient, IBAN, amount and date (the
+  confirmation: the amount and date). Otherwise it's unclear, and after a while OpenBudget says not to approve.
 - After a restart, nothing continues. Payments that may have been submitted become `unknown`, and others become
   `failed`.
 - A payment uses the same lock as its login's syncs.
@@ -190,7 +201,7 @@ details, text from pages (also not ING's messages, which only the payment's owne
 
 ## Limits
 
-- Only scheduled transfers in euros are supported. ING's instant transfer is always turned off (see above).
+- Only scheduled transfers in euros are supported, as ordinary or (with `instant`) instant transfers.
 - OpenBudget doesn't read ING's list of scheduled transfers or its Details page. `transferType` is always `null`.
 - Only a full name match is recognised. Everything else is `unclear`, and OpenBudget says not to approve.
 - **The IBAN header on the form hasn't been checked with a real transfer.** Neither have the amount and date formats.

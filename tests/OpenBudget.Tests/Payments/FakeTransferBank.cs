@@ -16,6 +16,12 @@ internal enum FakePage
     Form,
     Approval,
     Confirmation,
+
+    /// <summary>ING's banking summary for an ordinary transfer, on the form's address, waiting for the app.</summary>
+    BankSummary,
+
+    /// <summary>The banking confirmation, on the form's address.</summary>
+    BankConfirmation,
     Other,
 }
 
@@ -60,6 +66,12 @@ internal sealed class FakeTransferBank : IBrowserHost
 
     /// <summary>Checkboxes in the form, and whether the first one is ticked (ING's instant transfer).</summary>
     public int Checkboxes { get; set; }
+
+    /// <summary>Whether the only checkbox is ING's instant-transfer one.</summary>
+    public bool InstantBox { get; set; } = true;
+
+    /// <summary>The banking pages' main text; null: the values typed into the form.</summary>
+    public string? BankText { get; set; }
 
     public bool Ticked { get; set; }
 
@@ -138,7 +150,7 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         FakePage.Overview => "https://banking.ing.de/app/obligo/obligo?x=" + FakeTransferBank.Session,
         FakePage.Account => "https://banking.ing.de/app/obligo/umsatzanzeige?x=" + FakeTransferBank.Session,
         FakePage.List => "https://banking.ing.de/app/zahlungsverkehr/terminueberweisungen?x=" + FakeTransferBank.Session,
-        FakePage.Form => "https://banking.ing.de/app/zahlungsverkehr/ueberweisung_giro?x=" + FakeTransferBank.Session,
+        FakePage.Form or FakePage.BankSummary or FakePage.BankConfirmation => "https://banking.ing.de/app/zahlungsverkehr/ueberweisung_giro?x=" + FakeTransferBank.Session,
         FakePage.Approval or FakePage.Confirmation => bank.AppsOrigin + "/zahlungsverkehr?iban=" + FakeTransferBank.PayingIban + "&x=" + FakeTransferBank.Session,
         _ => "https://apps.ing.de/fehler?iban=" + FakeTransferBank.PayingIban,
     });
@@ -196,15 +208,16 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
 
     public async Task<string?> ReadAsync(string function, string argument)
     {
-        if (function == IngTransferPage.UntickScript)
+        if (function == IngTransferPage.InstantScript)
         {
             await StepAsync("untick");
             if (Page != FakePage.Form) return "0";
-            if (bank.Checkboxes == 1 && bank.Ticked)
+            if (bank.Checkboxes == 1 && !bank.InstantBox) return "x";
+            if (bank.Checkboxes == 1 && bank.Ticked != (argument == "true"))
             {
                 Actions++;
                 Interlocked.Increment(ref bank.Unticks);
-                if (bank.CanUntick) bank.Ticked = false;
+                if (bank.CanUntick) bank.Ticked = !bank.Ticked;
             }
             return bank.Checkboxes.ToString(CultureInfo.InvariantCulture);
         }
@@ -229,6 +242,7 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         }
         await bank.Before(function == IngTransferPage.PageScript ? "page" : "result", this);
         if (!IsConnected) return null;
+        if (function == IngTransferPage.BankingResultScript) return BankingJson();
         return function == IngTransferPage.PageScript ? PageJson() : ResultJson();
     }
 
@@ -253,7 +267,29 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         invalid = IngTransferPage.Fields.Select(f => Page == FakePage.Form ? bank.Invalid.GetValueOrDefault(f) : null),
         checkboxes = Page == FakePage.Form ? bank.Checkboxes : 0,
         ticked = Page == FakePage.Form && bank.Checkboxes > 0 && bank.Ticked ? 1 : 0,
+        instantBox = Page == FakePage.Form && bank.Checkboxes == 1 && bank.InstantBox,
     });
+
+    private string BankingJson()
+    {
+        if (Page == FakePage.BankSummary && bank.ApproveAfter > 0 && _approvalReads++ >= bank.ApproveAfter) GoTo(bank.AfterApproval);
+        var summary = Page == FakePage.BankSummary;
+        var confirmed = Page == FakePage.BankConfirmation;
+        return JsonSerializer.Serialize(new
+        {
+            origin = Url.GetLeftPart(UriPartial.Authority),
+            path = Url.AbsolutePath,
+            ready = true,
+            inputs = Page == FakePage.Form ? 7 : 0,
+            next = summary || Page == FakePage.Form ? 1 : 0,
+            nextButton = summary || Page == FakePage.Form ? 1 : 0,
+            success = confirmed ? 1 : 0,
+            successShown = confirmed,
+            successAny = confirmed ? 1 : 0,
+            text = bank.BankText ?? $"Überweisungsdaten Empfänger {Values[IngTransferPage.RecipientField]} IBAN DE89 3704 0044 0532 0130 00 "
+                + $"Betrag {Values[IngTransferPage.AmountField]} € Ausführung am {Values[IngTransferPage.DateField]} Freigabe",
+        });
+    }
 
     private string ResultJson()
     {
