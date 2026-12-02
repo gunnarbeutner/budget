@@ -41,11 +41,15 @@ refused.
 
 | Request | What it does |
 | --- | --- |
-| `GET /accounts` | The user's own accounts that can pay, and the limit. Accounts shared through projects can't pay. |
+| `GET /accounts` | The accounts the user can pay from (see [Accounts shared through a project](#accounts-shared-through-a-project)). Each has `id`, `name`, `bank`, `ibanEnd`, `project` (a project the user sees it in, preferring a shared one, or `null`) and `shared` (`true` when it belongs to someone else). |
 | `POST /matches` | Standing orders, scheduled transfers, transactions (any age if they are clearly for this invoice, otherwise 180 days) and own open or `unknown` payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
 | `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. It's `409 duplicate` only while the user has an open payment with the same IBAN, amount and purpose. `allowDuplicate` is required but does nothing. |
 | `GET /payments/{uuid}` | The state, and whether to approve. It still returns the result after the details were deleted. |
 | `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted. |
+| `GET /invoices` | The open invoices on every account the user can see. See [Invoices to pay](#invoices-to-pay). |
+| `PUT /invoices/{fingerprint}` | Adds an invoice (`201`), or returns the one with this fingerprint on an account the user sees (`200`, unchanged). |
+| `PUT /invoices/{fingerprint}/account` | Moves an open invoice to another account from `GET /accounts`. |
+| `DELETE /invoices/{fingerprint}` | Dismisses an open invoice (`204`). |
 
 Errors look like `{ "error": { "code", "message", "field", "existingId", "existingState" } }`.
 
@@ -60,6 +64,58 @@ number after it is compared. A customer number (`KdNr.`) alone never counts.
 FinTS (HKCDB and HKCSB), even if it was empty. `null` means that they aren't known. Orders read from ING's website don't
 change these times. After a payment is `accepted` or `unknown`, the regular background sync refreshes its account
 once, if background syncs are on and allowed for that login. Otherwise, the next regular sync does it.
+
+## Accounts shared through a project
+
+A user can also pay from an account that belongs to someone else (such as a joint account) when:
+
+- they're an **Editor** of a project that the account is in (Viewers never can),
+- the account is an open ING account in OpenBudget, and
+- one of their own ING sign-ins sees the same IBAN as a current account, without being linked to it.
+
+The payment then uses the user's own sign-in, which never syncs that account, so its bookings aren't imported twice.
+The payment is the payer's: only they see it. After it's `accepted` or `unknown`, the refresh runs with the sign-in
+that's linked to the account (the owner's), and only if background syncs are on and allowed for that sign-in.
+
+## Invoices to pay
+
+Invoices that Paperwork read and that aren't paid yet. `{fingerprint}` is the PDF's SHA-256 as 64 lower-case hex
+characters (anything else is `404`). An invoice belongs to the account it will be paid from, and whoever can see that
+account's transactions sees it, like the account's standing orders.
+
+`GET /invoices` returns `{ "invoices": [ … ] }`, soonest due first. Each invoice, and the answer of the `PUT` requests:
+
+```json
+{ "fingerprint": "…", "accountId": "37", "accountName": "ING-DiBa-Girokonto (WP)", "project": "WP",
+  "recipient": "…", "iban": "…", "amount": "130.13", "currency": "EUR", "purpose": "…", "invoiceNumber": "…" | null,
+  "dueDate": "2026-12-18" | null, "file": { "libraryId": "…", "path": "/Rechnungen/x.pdf" } | null,
+  "addedBy": "Lisa Hilbert", "createdAt": "…Z", "state": "open" | "paid" | "dismissed" }
+```
+
+- **`PUT /invoices/{fingerprint}`** takes `{ "accountId", "recipient", "iban", "amount", "currency": "EUR", "purpose",
+  "invoiceNumber"?, "dueDate"?, "file"? }`. If an invoice with this fingerprint is on an account the user can see, it
+  returns `200` with it and changes nothing. Otherwise `accountId` must be one of `GET /accounts`, the invoice is
+  created, matched right away, and returned with `201`. The names, IBAN, amount and purpose are checked like a
+  payment's. `invoiceNumber` has up to 140 characters, and `file` needs both `libraryId` and `path`.
+- **`PUT /invoices/{fingerprint}/account`** takes `{ "accountId" }` from `GET /accounts`. The user must see the invoice's
+  current account (`404` otherwise). It's `409 not_open` when the invoice isn't open, and `409 duplicate` when the
+  other account already has the same PDF.
+- **`DELETE /invoices/{fingerprint}`** dismisses it (`204`). Only the account's owner and Editors can (`403 forbidden`
+  for Viewers). Dismissing again is `204`, a paid invoice is `409 not_open`, and `404` means there's no such invoice.
+
+**Matching.** An invoice is `paid` as soon as a `likely` match of `POST /matches` is found, in the bookings, standing
+orders and scheduled transfers of every account that the user who added it can see (open or `unknown` payments don't
+count). It's checked when the invoice is added and after every bank sync. When a payment with the same IBAN, amount
+and purpose is `accepted`, the open invoices the payer can see are paid too.
+
+**Scheduled and cash flow.** Open invoices are listed under "Expected" in the Scheduled view of each project the
+account is in, on their due date, or today without one. Whoever may edit the account's bookings can dismiss them
+there ("Already paid"). The cash flow expects them on their due date, or tomorrow when it has passed or there's none,
+but only on accounts that are Exclusive to the project, as invoices have no category.
+
+**Stored data.** The recipient, IBAN, purpose, invoice number and file are encrypted with `OPENBUDGET_SECRETS_KEY`;
+the amount, due date and state aren't. Paid and dismissed invoices are kept for a year, so the same PDF isn't added
+again, and then deleted.
 
 ## How a payment is never sent twice
 
