@@ -202,6 +202,29 @@ public sealed class InvoiceStore
         return await CloseAsync(invoice, InvoiceState.Dismissed, null, null, ct) ? InvoiceResult.Existing : InvoiceResult.NotFound;
     }
 
+    /// <summary>
+    /// Puts a dismissed invoice back on the list, for someone who may edit its account's bookings, and checks right away
+    /// whether it was paid meanwhile. A paid one stays paid (<see cref="InvoiceResult.Conflict"/>).
+    /// </summary>
+    public async Task<InvoiceResult> ReopenAsync(string userId, string fingerprint, CancellationToken ct)
+    {
+        await using var db = await _system.CreateDbContextAsync(ct);
+        var invoice = await FindAsync(db, userId, fingerprint, ct);
+        if (invoice == null) return InvoiceResult.NotFound;
+        if (invoice.State == InvoiceState.Open) return InvoiceResult.Existing;
+        if (invoice.State != InvoiceState.Dismissed) return InvoiceResult.Conflict;
+        var scope = await AccessScopeProvider.ComputeAsync(db, userId, ct);
+        if (!scope.CanEditTransactionsOf(invoice.OwnerUserId, invoice.AccountId)) return InvoiceResult.Forbidden;
+        var now = Now;
+        var changed = await db.OpenInvoices.Where(i => i.Id == invoice.Id && i.State == InvoiceState.Dismissed).ExecuteUpdateAsync(s => s
+            .SetProperty(i => i.State, InvoiceState.Open).SetProperty(i => i.ClosedAt, (DateTime?)null)
+            .SetProperty(i => i.UpdatedAt, now), ct) == 1;
+        if (!changed) return InvoiceResult.Conflict;
+        Publish(invoice.OwnerUserId);
+        if (await GetAsync(invoice.Id, ct) is { } reopened) await MatchAsync(reopened, ct);
+        return InvoiceResult.Existing;
+    }
+
     private async Task<bool> CloseAsync(OpenInvoice invoice, InvoiceState state, string? paidBy, DateOnly? paidDate, CancellationToken ct)
     {
         var now = Now;

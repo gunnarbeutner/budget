@@ -294,6 +294,31 @@ public sealed class InvoiceTests : IAsyncLifetime
         Assert.Equal((HttpStatusCode.Conflict, "not_open"), (status, error.GetProperty("error").GetProperty("code").GetString()));
     }
 
+    [Fact]
+    public async Task A_dismissed_invoice_can_be_put_back_but_a_paid_one_stays_paid()
+    {
+        await _rig.SeedAsync();
+        var fingerprint = await AddAsync();
+        Assert.Equal(HttpStatusCode.NoContent, (await _rig.SendAsync(HttpMethod.Delete, "/invoices/" + fingerprint)).Status);
+        var (reopened, body) = await _rig.SendAsync(HttpMethod.Post, "/invoices/" + fingerprint + "/reopen");
+        Assert.Equal(HttpStatusCode.OK, reopened);
+        Assert.Equal("open", body.GetProperty("state").GetString());
+        Assert.Single(await ListAsync());
+        var row = await RowAsync(fingerprint);
+        Assert.Equal((InvoiceState.Open, (DateTime?)null), (row.State, row.ClosedAt));
+        // Again: nothing changes.
+        Assert.Equal(HttpStatusCode.OK, (await _rig.SendAsync(HttpMethod.Post, "/invoices/" + fingerprint + "/reopen")).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await _rig.SendAsync(HttpMethod.Post, "/invoices/" + Fingerprint("x") + "/reopen")).Status);
+
+        // Paid meanwhile: it's checked right away when put back.
+        Assert.Equal(HttpStatusCode.NoContent, (await _rig.SendAsync(HttpMethod.Delete, "/invoices/" + fingerprint)).Status);
+        await AddRowsAsync(Booking(AccessWorld.AccountWp, _rig.Alice, "ReNr. 2026-17"));
+        var (_, again) = await _rig.SendAsync(HttpMethod.Post, "/invoices/" + fingerprint + "/reopen");
+        Assert.Equal("paid", again.GetProperty("state").GetString());
+        var (status, error) = await _rig.SendAsync(HttpMethod.Post, "/invoices/" + fingerprint + "/reopen");
+        Assert.Equal((HttpStatusCode.Conflict, "not_dismissed"), (status, error.GetProperty("error").GetProperty("code").GetString()));
+    }
+
     // ---- matching ----
 
     [Fact]

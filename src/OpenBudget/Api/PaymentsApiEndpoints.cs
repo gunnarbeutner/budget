@@ -178,6 +178,20 @@ public static class PaymentsApiEndpoints
             };
         });
 
+        api.MapPost("/invoices/{fingerprint}/reopen", async (string fingerprint, HttpContext http, InvoiceStore invoices, CancellationToken ct) =>
+        {
+            if (!IsFingerprint(fingerprint)) return NotFound();
+            var userId = UserId(http);
+            return await invoices.ReopenAsync(userId, fingerprint, CancellationToken.None) switch
+            {
+                InvoiceResult.Existing when await invoices.FindAsync(userId, fingerprint, ct) is { } invoice
+                    => await InvoiceResultAsync(invoices, userId, invoice, StatusCodes.Status200OK, ct),
+                InvoiceResult.Forbidden => Error(StatusCodes.Status403Forbidden, "forbidden", "Only the account's owner and editors can put it back on the list."),
+                InvoiceResult.Conflict => Error(StatusCodes.Status409Conflict, "not_dismissed", "The invoice is paid."),
+                _ => NotFound(),
+            };
+        });
+
         api.MapDelete("/invoices/{fingerprint}", async (string fingerprint, HttpContext http, InvoiceStore invoices, CancellationToken ct) =>
         {
             if (!IsFingerprint(fingerprint)) return NotFound();
