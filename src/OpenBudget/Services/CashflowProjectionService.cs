@@ -16,14 +16,17 @@ public class CashflowProjectionService
     private readonly ProjectService _projects;
     private readonly SystemDbContextFactory? _system;
     private readonly RecurringPaymentService? _recurring;
+    private readonly OpenBudget.Payments.InvoiceStore? _invoices;
 
     public CashflowProjectionService(
         IDbContextFactory<BudgetDbContext> dbFactory,
         CategoryHierarchyService hierarchy,
         ProjectService projects,
         SystemDbContextFactory? system = null,
-        RecurringPaymentService? recurring = null)
+        RecurringPaymentService? recurring = null,
+        OpenBudget.Payments.InvoiceStore? invoices = null)
     {
+        _invoices = invoices;
         _system = system;
         _recurring = recurring;
         _dbFactory = dbFactory;
@@ -163,6 +166,9 @@ public class CashflowProjectionService
     /// Active recurring series the user has not dismissed (<see cref="RecurringPaymentService"/>) are treated like
     /// standing orders: their expected charges are booked on their days and covered in the row of their latest booking's
     /// category.
+    ///
+    /// Open invoices (<see cref="OpenBudget.Payments.InvoiceStore"/>) on Exclusive accounts are single payments on their
+    /// due date, or tomorrow when that has passed or there is none. They have no category, so Shared accounts leave them out.
     /// </summary>
     public async Task<ScheduledCashflow> GetScheduledCashflowAsync(
         int projectId, int year, DateOnly today, IReadOnlyCollection<(long Id, CategoryItemType ItemType)> rowKeys)
@@ -193,7 +199,25 @@ public class CashflowProjectionService
             instalments = (await Connectors.Receipts.ExpectedInstalments.ForAccountsAsync(sys, visible, from)).Where(e => e.Date <= to).ToList();
         }
         var recurring = _recurring == null ? [] : await _recurring.ActiveAsync(projectId, today, accountIds);
-        if (orders.Count == 0 && instalments.Count == 0 && recurring.Count == 0) return result;
+        // Open invoices have no category, so only those on Exclusive accounts count; overdue ones (and those without a
+        // due date) are expected right away.
+        var invoices = new List<ScheduledOccurrence>();
+        if (_invoices != null)
+        {
+            var exclusive = assignments.Where(a => a.Scope != AccountScope.Shared).Select(a => a.AccountId).ToList();
+            var visible = await db.Accounts.AsNoTracking().Where(a => exclusive.Contains(a.Id)).Select(a => a.Id).ToListAsync();
+            foreach (var (invoice, details) in await _invoices.OpenOnAccountsAsync(visible, default))
+            {
+                var date = invoice.DueDate is { } due && due > today ? due : today.AddDays(1);
+                if (date >= from && date <= to) invoices.Add(new ScheduledOccurrence(date, -invoice.Cents / 100m, details.Recipient, ScheduledPaymentKind.Invoice));
+            }
+        }
+        result.Occurrences.AddRange(invoices);
+        if (orders.Count == 0 && instalments.Count == 0 && recurring.Count == 0)
+        {
+            result.Occurrences.Sort((a, b) => a.Date.CompareTo(b.Date));
+            return result;
+        }
 
         var hierarchy = await _hierarchy.GetAllCategoriesWithChildCountsAsync(project.OwnerUserId);
         var rowByLeaf = new Dictionary<long, (long, CategoryItemType)>();

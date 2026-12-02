@@ -143,9 +143,9 @@ internal sealed class PaymentRig : IDisposable
     public string Bob { get; private set; } = "";
     public int LoginId { get; private set; }
 
-    public async Task SeedAsync()
+    public async Task SeedAsync(ProjectRole? bobOnWp = ProjectRole.Editor)
     {
-        await Host.SeedWorldAsync();
+        await Host.SeedWorldAsync(bobOnWp);
         await using var db = await Host.System.CreateDbContextAsync();
         Alice = await db.Users.Where(u => u.UserName == "alice").Select(u => u.Id).SingleAsync();
         Bob = await db.Users.Where(u => u.UserName == "bob").Select(u => u.Id).SingleAsync();
@@ -174,6 +174,28 @@ internal sealed class PaymentRig : IDisposable
         db.BankLogins.Add(login);
         await db.SaveChangesAsync();
         LoginId = login.Id;
+    }
+
+    public int BobLoginId { get; private set; }
+
+    /// <summary>
+    /// Gives Bob an ING sign-in of his own that also sees <paramref name="iban"/> (by default the shared account's) as a
+    /// current account, without being linked to it: like Lisa's sign-in and the joint account.
+    /// </summary>
+    public async Task AddBobsLoginAsync(string iban = FakeTransferBank.PayingIban, RemoteAccountType type = RemoteAccountType.Giro, long? linked = null)
+    {
+        await using var db = await Host.System.CreateDbContextAsync();
+        var login = new BankLogin
+        {
+            OwnerUserId = Bob,
+            ConnectorType = "ing",
+            DisplayName = "ING Bob",
+            EncryptedCredentials = BankSyncRunner.EncodeCredentials(Host.Services.GetRequiredService<SecretsProtector>(), "bob-user", "bob-pin"),
+        };
+        login.Accounts.Add(new BankLoginAccount { RemoteId = iban, Name = "Gemeinschaftskonto", Type = type, Iban = iban, Currency = "EUR", LinkedAccountId = linked });
+        db.BankLogins.Add(login);
+        await db.SaveChangesAsync();
+        BobLoginId = login.Id;
     }
 
     public static string AccountId => AccessWorld.AccountWp.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -220,11 +242,20 @@ internal sealed class PaymentRig : IDisposable
         return await DoneAsync(id);
     }
 
-    public async Task<Payment> DoneAsync(Guid id)
+    public async Task<Payment> DoneAsync(Guid id, string? owner = null)
     {
         await Service.WhenDoneAsync(id).WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(0, Bank.OpenBrowsers);
-        return (await Store.GetAsync(Alice, id))!;
+        return (await Store.GetAsync(owner ?? Alice, id))!;
+    }
+
+    /// <summary>Bob pays from the shared account and waits until it isn't running any more.</summary>
+    public async Task<Payment> BobPaysAsync(string purpose = "Rechnung 1", string amount = "20.00")
+    {
+        var id = Guid.NewGuid();
+        var (status, json) = await PutAsync(id, Request(amount, purpose), Token(FakeIdp.BobSub));
+        Assert.True(status == HttpStatusCode.Accepted, json.ToString());
+        return await DoneAsync(id, Bob);
     }
 
     /// <summary>Waits for a condition of the stored payment.</summary>

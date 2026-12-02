@@ -41,8 +41,12 @@ public sealed class PaymentOptions
     public IngSites Sites { get; set; } = IngSites.Default;
 }
 
-/// <summary>An account that can pay. <see cref="Ready"/>: its ING sign-in is saved and wasn't rejected.</summary>
-public sealed record PaymentAccount(long Id, string Name, string Iban, int LoginId, bool Ready)
+/// <summary>
+/// An account that can pay. <see cref="Ready"/>: its ING sign-in is saved and wasn't rejected. <see cref="Shared"/>: it
+/// belongs to someone else and the user edits a project it's in; the user's own sign-in (<see cref="LoginId"/>) sees the
+/// same IBAN without being linked to it, so it only pays from it and never syncs it.
+/// </summary>
+public sealed record PaymentAccount(long Id, string Name, string Iban, int LoginId, bool Ready, bool Shared = false, string? Project = null)
 {
     public override string ToString() => nameof(PaymentAccount);
 }
@@ -56,6 +60,7 @@ public sealed record PaymentAccount(long Id, string Name, string Iban, int Login
 public sealed class PaymentService : IHostedService, IDisposable
 {
     private readonly PaymentStore _store;
+    private readonly InvoiceStore _invoices;
     private readonly SystemDbContextFactory _system;
     private readonly SecretsProtector _secrets;
     private readonly BankSyncCoordinator _syncs;
@@ -72,9 +77,10 @@ public sealed class PaymentService : IHostedService, IDisposable
 
     public PaymentService(
         PaymentStore store, SystemDbContextFactory system, SecretsProtector secrets, BankSyncCoordinator syncs, BackgroundSyncService background, IWebLoginService logins,
-        PaymentScreens screens, ChangeNotificationService notifier, PaymentOptions options, TimeProvider clock, ILogger<PaymentService> log)
+        PaymentScreens screens, ChangeNotificationService notifier, PaymentOptions options, TimeProvider clock, ILogger<PaymentService> log, InvoiceStore invoices)
     {
         _store = store;
+        _invoices = invoices;
         _system = system;
         _secrets = secrets;
         _syncs = syncs;
@@ -137,7 +143,11 @@ public sealed class PaymentService : IHostedService, IDisposable
         {
             while (true)
             {
-                try { await _store.CleanUpAsync(ct); }
+                try
+                {
+                    await _store.CleanUpAsync(ct);
+                    await _invoices.CleanUpAsync(ct);
+                }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _log.LogError("Payments could not be cleaned up ({Kind}).", ex.GetType().Name);
@@ -166,22 +176,64 @@ public sealed class PaymentService : IHostedService, IDisposable
 
     // ---- accounts ----
 
-    /// <summary>The user's own open ING current accounts. Accounts shared with them can't pay.</summary>
+    /// <summary>
+    /// The open ING current accounts the user can pay from: their own, with their own sign-in linked to them, and
+    /// accounts of others in a project the user edits (Editor), whose IBAN one of the user's own ING sign-ins sees as a
+    /// current account without being linked to it. Viewers never get those.
+    /// </summary>
     public async Task<List<PaymentAccount>> AccountsAsync(string userId, CancellationToken ct)
     {
         await using var db = await _system.CreateDbContextAsync(ct);
-        var rows = await db.BankLoginAccounts.AsNoTracking()
+        var remote = await db.BankLoginAccounts.AsNoTracking()
             .Where(a => a.BankLogin.OwnerUserId == userId && a.BankLogin.ConnectorType == IngConnector.TypeName
-                && !a.Closed && a.Type == RemoteAccountType.Giro && a.Iban != null && a.LinkedAccountId != null)
-            .Join(db.Accounts.Where(a => a.OwnerUserId == userId && !a.Closed && a.Provider == IngConnector.TypeName),
-                l => l.LinkedAccountId, a => (long?)a.Id,
-                (l, a) => new { a.Id, a.Name, RemoteName = l.Name, l.Iban, l.Currency, l.BankLoginId, l.BankLogin.EncryptedCredentials, l.BankLogin.CredentialsInvalid })
-            .OrderBy(x => x.Id).ThenBy(x => x.BankLoginId)
+                && !a.Closed && a.Type == RemoteAccountType.Giro && a.Iban != null)
+            .Select(l => new { l.LinkedAccountId, RemoteName = l.Name, l.Iban, l.Currency, l.BankLoginId, l.BankLogin.EncryptedCredentials, l.BankLogin.CredentialsInvalid })
             .ToListAsync(ct);
-        return rows.Where(r => r.Currency is null or "" or "EUR" && PaymentValidation.ValidIban(Iban.Normalize(r.Iban)))
-            .Select(r => new PaymentAccount(r.Id, string.IsNullOrWhiteSpace(r.Name) ? r.RemoteName : r.Name, Iban.Normalize(r.Iban), r.BankLoginId,
-                !r.CredentialsInvalid && BankSyncRunner.DecodeCredentials(_secrets, r.EncryptedCredentials) is { Username.Length: > 0, Secret.Length: > 0 }))
-            .OrderByDescending(a => a.Ready).DistinctBy(a => a.Id).OrderBy(a => a.Id)
+        remote = remote.Where(r => r.Currency is null or "" or "EUR" && PaymentValidation.ValidIban(Iban.Normalize(r.Iban))).ToList();
+        if (remote.Count == 0) return [];
+
+        var found = new List<(long Id, string? Name, string RemoteName, string Iban, int LoginId, string? Credentials, bool Invalid, bool Shared)>();
+        var linked = remote.Where(r => r.LinkedAccountId != null).Select(r => r.LinkedAccountId!.Value).ToList();
+        var own = await db.Accounts.AsNoTracking()
+            .Where(a => linked.Contains(a.Id) && a.OwnerUserId == userId && !a.Closed && a.Provider == IngConnector.TypeName)
+            .ToDictionaryAsync(a => a.Id, a => a.Name, ct);
+        foreach (var r in remote)
+            if (r.LinkedAccountId is { } id && own.TryGetValue(id, out var name))
+                found.Add((id, name, r.RemoteName, Iban.Normalize(r.Iban), r.BankLoginId, r.EncryptedCredentials, r.CredentialsInvalid, false));
+
+        var scope = await AccessScopeProvider.ComputeAsync(db, userId, ct);
+        var unlinked = remote.Where(r => r.LinkedAccountId == null).ToList();
+        if (unlinked.Count > 0 && scope.EditableSharedAccountIds.Length > 0)
+        {
+            var editable = scope.EditableSharedAccountIds;
+            var shared = await db.Accounts.AsNoTracking()
+                .Where(a => editable.Contains(a.Id) && a.OwnerUserId != userId && !a.Closed && a.Provider == IngConnector.TypeName)
+                .Select(a => new { a.Id, a.Name, a.Iban })
+                .ToListAsync(ct);
+            var ids = shared.Select(a => a.Id).ToList();
+            // the IBANs the account's own sign-in sees, and the account's own
+            var ibans = (await db.BankLoginAccounts.AsNoTracking()
+                    .Where(l => l.LinkedAccountId != null && ids.Contains(l.LinkedAccountId.Value) && !l.Closed && l.Iban != null)
+                    .Select(l => new { Id = l.LinkedAccountId!.Value, l.Iban }).ToListAsync(ct))
+                .Select(l => (l.Id, Iban: Iban.Normalize(l.Iban)))
+                .Concat(shared.Where(a => a.Iban != null).Select(a => (a.Id, Iban: Iban.Normalize(a.Iban))))
+                .Where(x => x.Iban.Length > 0)
+                .ToList();
+            foreach (var r in unlinked)
+            {
+                var iban = Iban.Normalize(r.Iban);
+                foreach (var id in ibans.Where(x => x.Iban == iban).Select(x => x.Id).Distinct())
+                    found.Add((id, shared.First(a => a.Id == id).Name, r.RemoteName, iban, r.BankLoginId, r.EncryptedCredentials, r.CredentialsInvalid, true));
+            }
+        }
+        if (found.Count == 0) return [];
+
+        var projects = await AccountProjects.NamesAsync(db, scope, found.Select(f => f.Id).Distinct().ToList(), ct);
+        return found
+            .Select(r => new PaymentAccount(r.Id, string.IsNullOrWhiteSpace(r.Name) ? r.RemoteName : r.Name, r.Iban, r.LoginId,
+                !r.Invalid && BankSyncRunner.DecodeCredentials(_secrets, r.Credentials) is { Username.Length: > 0, Secret.Length: > 0 },
+                r.Shared, projects.GetValueOrDefault(r.Id)))
+            .OrderByDescending(a => a.Ready).ThenBy(a => a.Shared).ThenBy(a => a.LoginId).DistinctBy(a => a.Id).OrderBy(a => a.Id)
             .ToList();
     }
 
@@ -279,14 +331,28 @@ public sealed class PaymentService : IHostedService, IDisposable
     {
         try
         {
-            if (!_shutdown.IsCancellationRequested
-                && await _store.GetAsync(payment.OwnerUserId, payment.Id) is { State: PaymentState.Accepted or PaymentState.Unknown })
-                await _background.StartAfterPaymentAsync(payment.OwnerUserId, payment.BankLoginId, payment.AccountId, _shutdown.Token);
+            if (_shutdown.IsCancellationRequested
+                || await _store.GetAsync(payment.OwnerUserId, payment.Id) is not { State: PaymentState.Accepted or PaymentState.Unknown }) return;
+            // The sign-in that syncs the account, which isn't the one that paid for an account shared through a project.
+            if (await SyncingLoginAsync(payment) is { } syncing)
+                await _background.StartAfterPaymentAsync(syncing.OwnerUserId, syncing.LoginId, payment.AccountId, _shutdown.Token);
         }
         catch (Exception ex)
         {
             _log.LogInformation("Payment {Id}: its account was not refreshed ({Kind}).", payment.Id, ex.GetType().Name);
         }
+    }
+
+    /// <summary>The sign-in linked to the payment's account (the paying one if it is), with its owner; null if there's none.</summary>
+    internal async Task<(string OwnerUserId, int LoginId)?> SyncingLoginAsync(Payment payment)
+    {
+        await using var db = await _system.CreateDbContextAsync();
+        var links = await db.BankLoginAccounts.AsNoTracking()
+            .Where(l => l.LinkedAccountId == payment.AccountId && !l.Closed)
+            .Select(l => new { l.BankLoginId, l.BankLogin.OwnerUserId })
+            .ToListAsync();
+        var link = links.Find(l => l.BankLoginId == payment.BankLoginId) ?? links.OrderBy(l => l.BankLoginId).FirstOrDefault();
+        return link == null ? null : (link.OwnerUserId, link.BankLoginId);
     }
 
     /// <summary>Ends the payment, unless it already ended. If the database fails for longer, the next start does it.</summary>
@@ -594,7 +660,11 @@ public sealed class PaymentService : IHostedService, IDisposable
             {
                 if (matches)
                 {
-                    if (await _store.AcceptAsync(job.Id)) _log.LogInformation("Payment {Id}: accepted.", job.Id);
+                    if (await _store.AcceptAsync(job.Id))
+                    {
+                        _log.LogInformation("Payment {Id}: accepted.", job.Id);
+                        await PaidInvoicesAsync(job.Payment, details);
+                    }
                     return PaymentReason.Connection;
                 }
                 if (differed >= 2 || settled) return PaymentReason.SummaryMismatch;
@@ -632,6 +702,13 @@ public sealed class PaymentService : IHostedService, IDisposable
             if (saved == next) return;
             if (await _store.ApprovalAsync(job.Id, next.Approval, next.Name, next.Reason)) saved = next;
         }
+    }
+
+    /// <summary>The open invoices with the same IBAN, amount and purpose that the payer sees are paid now. Never stops the payment.</summary>
+    private async Task PaidInvoicesAsync(Payment payment, PaymentDetails details)
+    {
+        try { await _invoices.PaidByPaymentAsync(payment.OwnerUserId, details, payment.ExecutionDate, CancellationToken.None); }
+        catch (Exception ex) { _log.LogWarning("Payment {Id}: invoices not updated ({Kind}).", payment.Id, ex.GetType().Name); }
     }
 
     /// <summary>One of ING's two hosts, or "other": never anything else from an address.</summary>

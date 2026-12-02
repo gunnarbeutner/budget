@@ -9,6 +9,7 @@
 @inject ClockService Clock
 @inject NavigationManager Navigation
 @inject IStringLocalizer<Scheduled> L
+@inject OpenBudget.Payments.InvoiceStore Invoices
 
 @* The Scheduled view of a project, in two tabs (?tab=subscriptions selects the second):
    - Upcoming: the standing orders and future-dated transfers the banks reported for the project's accounts at the
@@ -16,8 +17,8 @@
      order's receipt), the next expected charge of each active recurring series (an estimated day) and the expected
      charge of each order whose receipt still waits for its booking (an estimated day, opening the receipt). Two sections,
      each soonest first: "From your bank" (standing orders, transfers, plans) and "Expected" (instalments, detected
-     subscriptions and waiting orders, estimates, marked by a dashed edge). Filters in the URL (?kind=standing|scheduled|instalment|recurring|order,
-     ?account=<id>). Read-only: orders are managed at the bank.
+     subscriptions, waiting orders and open invoices, estimates, marked by a dashed edge). Filters in the URL (?kind=standing|scheduled|instalment|recurring|order|invoice,
+     ?account=<id>). Read-only: orders are managed at the bank. Only open invoices can be dismissed, by whoever may edit the account's bookings.
    - Subscriptions: the detected recurring series (RecurringSubscriptions), filtered by ?show=. *@
 
 <PageTitle>@(project?.Name is { Length: > 0 } n ? L["PageTitle_WithProject", n] : L["PageTitle"])</PageTitle>
@@ -55,6 +56,7 @@
                     <option value="instalment" selected="@(kind == "instalment")">@L["Kind_Instalment"]</option>
                     <option value="recurring" selected="@(kind == "recurring")">@L["Kind_Recurring"]</option>
                     <option value="order" selected="@(kind == "order")">@L["Kind_Order"]</option>
+                    <option value="invoice" selected="@(kind == "invoice")">@L["Kind_Invoice"]</option>
                 </select>
                 <select class="form-select form-select-sm docs-select docs-select-wide" aria-label="@L["Filter_Account"]" data-testid="scheduled-account"
                         @onchange="e => SetFilter(account: e.Value?.ToString())">
@@ -149,7 +151,7 @@
                             }
                             <div class="small text-body-secondary sched-meta">
                                 <span class="sched-rhythm" data-testid="scheduled-rhythm">
-                                    <i class="bi @(item.Kind switch { ScheduledPaymentKind.Standing => "bi-arrow-repeat", ScheduledPaymentKind.Instalment => "bi-receipt", ScheduledPaymentKind.Recurring => "bi-arrow-clockwise", ScheduledPaymentKind.Order => "bi-bag", _ => "bi-calendar-event" }) me-1" aria-hidden="true"></i>@Rhythm(item)
+                                    <i class="bi @(item.Kind switch { ScheduledPaymentKind.Standing => "bi-arrow-repeat", ScheduledPaymentKind.Instalment => "bi-receipt", ScheduledPaymentKind.Recurring => "bi-arrow-clockwise", ScheduledPaymentKind.Order => "bi-bag", ScheduledPaymentKind.Invoice => "bi-receipt-cutoff", _ => "bi-calendar-event" }) me-1" aria-hidden="true"></i>@Rhythm(item)
                                 </span>
                                 @if (item.ReceiptId is { } receipt)
                                 {
@@ -163,6 +165,11 @@
                                 {
                                     <span class="sched-source" data-testid="scheduled-web">@L["FromWebBanking", DateTime.SpecifyKind(asOf, DateTimeKind.Utc).ToLocalTime().ToAppDate()]</span>
                                 }
+                                @if (item is { InvoiceId: { } invoice, CanDismiss: true })
+                                {
+                                    <button type="button" class="btn btn-link sched-receipt" data-testid="scheduled-dismiss" title="@L["DismissInvoice_Title"]"
+                                            @onclick="() => DismissAsync(invoice)">@L["DismissInvoice"]</button>
+                                }
                                 <span class="sched-account text-truncate" data-testid="scheduled-account-name">
                                     <i class="bi @item.AccountIcon me-1" style="@AccountIcons.TintStyle(item.AccountColor)" aria-hidden="true"></i>@item.AccountName
                                 </span>
@@ -175,7 +182,7 @@
     };
 
     /// <summary>Detected subscriptions, instalments and waiting orders are estimates; standing orders and transfers come from the bank.</summary>
-    private static bool IsExpected(ScheduledPaymentKind k) => k is ScheduledPaymentKind.Instalment or ScheduledPaymentKind.Recurring or ScheduledPaymentKind.Order;
+    private static bool IsExpected(ScheduledPaymentKind k) => k is ScheduledPaymentKind.Instalment or ScheduledPaymentKind.Recurring or ScheduledPaymentKind.Order or ScheduledPaymentKind.Invoice;
 
     private sealed record Section(string Key, string Title, string Hint, List<ScheduledItem> Items);
 
@@ -195,6 +202,7 @@
         ScheduledPaymentKind.Instalment => "instalment",
         ScheduledPaymentKind.Recurring => "recurring",
         ScheduledPaymentKind.Order => "order",
+        ScheduledPaymentKind.Invoice => "invoice",
         _ => "scheduled",
     };
 
@@ -211,6 +219,7 @@
         else if (kind == "instalment") q = q.Where(i => i.Kind == ScheduledPaymentKind.Instalment);
         else if (kind == "recurring") q = q.Where(i => i.Kind == ScheduledPaymentKind.Recurring);
         else if (kind == "order") q = q.Where(i => i.Kind == ScheduledPaymentKind.Order);
+        else if (kind == "invoice") q = q.Where(i => i.Kind == ScheduledPaymentKind.Invoice);
         if (long.TryParse(account, NumberStyles.None, CultureInfo.InvariantCulture, out var a)) q = q.Where(i => i.AccountId == a);
         return q.ToList();
     }
@@ -231,6 +240,7 @@
     {
         if (item.Kind == ScheduledPaymentKind.Instalment) return L["Rhythm_Instalment", item.InstalmentNumber ?? 0, item.InstalmentCount ?? 0];
         if (item.Kind == ScheduledPaymentKind.Order) return L["Rhythm_Order"];
+        if (item.Kind == ScheduledPaymentKind.Invoice) return item.NextDate <= DateOnly.FromDateTime(Clock.Today) ? L["Rhythm_InvoiceSoon"] : L["Rhythm_Invoice"];
         if (item.Kind == ScheduledPaymentKind.Recurring) return L["Rhythm_Recurring", RecurringRhythmText(item.IntervalUnit == ScheduleUnit.Week, item.IntervalCount ?? 1)];
         if (item.Kind != ScheduledPaymentKind.Standing) return L["Rhythm_Once"];
         var count = item.IntervalCount is > 0 ? item.IntervalCount.Value : 1;
@@ -304,7 +314,7 @@
     protected override async Task OnParametersSetAsync()
     {
         var query = QueryHelpers.ParseQuery(Navigation.ToAbsoluteUri(Navigation.Uri).Query);
-        kind = query.TryGetValue("kind", out var k) && k.ToString() is "standing" or "scheduled" or "instalment" or "recurring" or "order" ? k.ToString() : "all";
+        kind = query.TryGetValue("kind", out var k) && k.ToString() is "standing" or "scheduled" or "instalment" or "recurring" or "order" or "invoice" ? k.ToString() : "all";
         account = query.TryGetValue("account", out var ac) && ac.ToString() is { Length: > 0 } av ? av : "all";
         subscriptions = query.TryGetValue("tab", out var t) && t.ToString() == "subscriptions";
         show = query.TryGetValue("show", out var sh) && sh.ToString() is "ended" or "cancelled" or "dismissed" ? sh.ToString() : "active";
@@ -325,6 +335,13 @@
         project = await ProjectService.GetProjectAsync(ProjectId);
         if (project == null) { notFound = true; return; }
         overview = await Payments.GetAsync(ProjectId, DateOnly.FromDateTime(Clock.Today));
+    }
+
+    /// <summary>Sets an open invoice to dismissed (paid some other way); the store checks that the user may edit the account.</summary>
+    private async Task DismissAsync(long invoiceId)
+    {
+        await Invoices.DismissAsync(await Access.GetAsync(), invoiceId, CancellationToken.None);
+        await LoadAsync();
     }
 
     private void SetFilter(string? kind = null, string? account = null)

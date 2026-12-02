@@ -24,6 +24,7 @@ public static class PaymentsApiEndpoints
     {
         services.AddSingleton(new PaymentOptions());
         services.AddSingleton<PaymentStore>();
+        services.AddSingleton<InvoiceStore>();
         services.AddSingleton<PaymentService>();
         services.AddHostedService(sp => sp.GetRequiredService<PaymentService>());
         services.AddScoped<PaymentMatchService>();
@@ -64,7 +65,7 @@ public static class PaymentsApiEndpoints
         api.MapGet("/accounts", async (HttpContext http, PaymentService payments, CancellationToken ct) => Results.Ok(new
         {
             accounts = (await payments.AccountsAsync(UserId(http), ct)).Where(a => a.Ready)
-                .Select(a => new { id = a.Id.ToString(CultureInfo.InvariantCulture), name = a.Name, bank = "ING", ibanEnd = a.Iban[^4..] }),
+                .Select(a => new { id = a.Id.ToString(CultureInfo.InvariantCulture), name = a.Name, bank = "ING", ibanEnd = a.Iban[^4..], project = a.Project, shared = a.Shared }),
         }));
 
         api.MapPost("/matches", async (HttpContext http, PaymentMatchService matches, CancellationToken ct) =>
@@ -119,6 +120,75 @@ public static class PaymentsApiEndpoints
                 : Error(StatusCodes.Status409Conflict, "too_late", "The payment can't be cancelled any more.");
         });
 
+        // ---- invoices to pay ----
+
+        api.MapGet("/invoices", async (HttpContext http, InvoiceStore invoices, CancellationToken ct) => Results.Ok(new
+        {
+            invoices = (await invoices.ListOpenAsync(UserId(http), ct)).Where(v => v.Details != null).Select(InvoiceJson),
+        }));
+
+        api.MapPut("/invoices/{fingerprint}", async (string fingerprint, HttpContext http, PaymentService payments, InvoiceStore invoices, CancellationToken ct) =>
+        {
+            if (!IsFingerprint(fingerprint)) return NotFound();
+            var userId = UserId(http);
+            using var body = await ReadBodyAsync(http.Request, ct);
+            if (body == null) return Invalid(null);
+            var root = body.RootElement;
+            // A known invoice is returned as it is, whatever the request says.
+            if (await invoices.FindAsync(userId, fingerprint, ct) is { } known) return await InvoiceResultAsync(invoices, userId, known, StatusCodes.Status200OK, ct);
+
+            if (PaymentValidation.Text(root, "accountId") is not { } accountId) return Invalid("accountId");
+            if (PaymentValidation.ReadDetails(root, out var field) is not { } details) return Invalid(field);
+            if (PaymentValidation.Invalid(details) is { } invalid) return Invalid(invalid);
+            if (!OptionalText(root, "invoiceNumber", PaymentValidation.MaxPurpose, out var invoiceNumber)) return Invalid("invoiceNumber");
+            if (!OptionalText(root, "dueDate", 10, out var dueText)) return Invalid("dueDate");
+            DateOnly? due = null;
+            if (dueText != null && (due = PaymentValidation.ParseDate(dueText)) == null) return Invalid("dueDate");
+            if (!ReadFile(root, out var file)) return Invalid("file");
+            if (await PayableAsync(payments, userId, accountId, ct) is not { } account) return Invalid("accountId");
+
+            var (result, invoice) = await invoices.CreateAsync(userId, fingerprint, account.Id,
+                new InvoiceDetails(details.Recipient, details.Iban, details.Purpose, invoiceNumber, file), details.Cents, details.Currency, due, CancellationToken.None);
+            return result switch
+            {
+                InvoiceResult.Created => await InvoiceResultAsync(invoices, userId, invoice!, StatusCodes.Status201Created, ct),
+                InvoiceResult.Existing => await InvoiceResultAsync(invoices, userId, invoice!, StatusCodes.Status200OK, ct),
+                InvoiceResult.Conflict => Error(StatusCodes.Status409Conflict, "duplicate", "This invoice is already on that account."),
+                _ => Invalid("accountId"),
+            };
+        });
+
+        api.MapPut("/invoices/{fingerprint}/account", async (string fingerprint, HttpContext http, PaymentService payments, InvoiceStore invoices, CancellationToken ct) =>
+        {
+            if (!IsFingerprint(fingerprint)) return NotFound();
+            var userId = UserId(http);
+            using var body = await ReadBodyAsync(http.Request, ct);
+            if (body == null) return Invalid(null);
+            if (PaymentValidation.Text(body.RootElement, "accountId") is not { } accountId) return Invalid("accountId");
+            if (await invoices.FindAsync(userId, fingerprint, ct) == null) return NotFound();
+            if (await PayableAsync(payments, userId, accountId, ct) is not { } account) return Invalid("accountId");
+            var (result, invoice) = await invoices.MoveAsync(userId, fingerprint, account.Id, CancellationToken.None);
+            return result switch
+            {
+                InvoiceResult.Existing => await InvoiceResultAsync(invoices, userId, invoice!, StatusCodes.Status200OK, ct),
+                InvoiceResult.Conflict when invoice?.State != InvoiceState.Open => Error(StatusCodes.Status409Conflict, "not_open", "The invoice isn't open any more."),
+                InvoiceResult.Conflict => Error(StatusCodes.Status409Conflict, "duplicate", "This invoice is already on that account."),
+                _ => NotFound(),
+            };
+        });
+
+        api.MapDelete("/invoices/{fingerprint}", async (string fingerprint, HttpContext http, InvoiceStore invoices, CancellationToken ct) =>
+        {
+            if (!IsFingerprint(fingerprint)) return NotFound();
+            return await invoices.DismissAsync(UserId(http), fingerprint, CancellationToken.None) switch
+            {
+                InvoiceResult.Existing => Results.NoContent(),
+                InvoiceResult.Forbidden => Error(StatusCodes.Status403Forbidden, "forbidden", "Only the account's owner and editors can dismiss it."),
+                InvoiceResult.Conflict => Error(StatusCodes.Status409Conflict, "not_open", "The invoice isn't open any more."),
+                _ => NotFound(),
+            };
+        });
+
         api.Map("/{**rest}", NotFound);
 
         IResult Created(PaymentCreation result, Payment? payment) => result switch
@@ -142,6 +212,63 @@ public static class PaymentsApiEndpoints
             executionDate = p.ExecutionDate,
             openUrl = publicUrl + "/payments/" + p.Id.ToString("D"),
             updatedAt = new DateTimeOffset(DateTime.SpecifyKind(p.UpdatedAt, DateTimeKind.Utc)),
+        };
+    }
+
+    private static bool IsFingerprint(string text) =>
+        text.Length == 64 && text.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+
+    /// <summary>The account from <c>GET /accounts</c> with this id, or null.</summary>
+    private static async Task<PaymentAccount?> PayableAsync(PaymentService payments, string userId, string accountId, CancellationToken ct) =>
+        (await payments.AccountsAsync(userId, ct)).Find(a => a.Ready && a.Id.ToString(CultureInfo.InvariantCulture) == accountId);
+
+    /// <summary>A missing or null field is null; false when it's something else than a string of at most <paramref name="max"/> characters.</summary>
+    private static bool OptionalText(JsonElement body, string name, int max, out string? text)
+    {
+        text = null;
+        if (!body.TryGetProperty(name, out var v) || v.ValueKind == JsonValueKind.Null) return true;
+        if (v.ValueKind != JsonValueKind.String) return false;
+        text = v.GetString()!;
+        return text.Length <= max && !text.Any(char.IsControl);
+    }
+
+    private static bool ReadFile(JsonElement body, out InvoiceFile? file)
+    {
+        file = null;
+        if (!body.TryGetProperty("file", out var v) || v.ValueKind == JsonValueKind.Null) return true;
+        if (v.ValueKind != JsonValueKind.Object) return false;
+        if (!OptionalText(v, "libraryId", 200, out var library) || !OptionalText(v, "path", 1000, out var path)
+            || library is not { Length: > 0 } || path is not { Length: > 0 }) return false;
+        file = new InvoiceFile(library, path);
+        return true;
+    }
+
+    private static async Task<IResult> InvoiceResultAsync(InvoiceStore invoices, string userId, OpenInvoice invoice, int status, CancellationToken ct)
+    {
+        var view = await invoices.DescribeAsync(userId, invoice, ct);
+        return view.Details == null ? Unavailable() : Results.Json(InvoiceJson(view), statusCode: status);
+    }
+
+    private static object InvoiceJson(InvoiceView v)
+    {
+        var (i, d) = (v.Invoice, v.Details!);
+        return new
+        {
+            fingerprint = i.Fingerprint,
+            accountId = i.AccountId.ToString(CultureInfo.InvariantCulture),
+            accountName = v.AccountName,
+            project = v.Project,
+            recipient = d.Recipient,
+            iban = d.Iban,
+            amount = InvoiceStore.Money(i.Cents),
+            currency = i.Currency,
+            purpose = d.Purpose,
+            invoiceNumber = d.InvoiceNumber,
+            dueDate = i.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            file = d.File == null ? null : new { libraryId = d.File.LibraryId, path = d.File.Path },
+            addedBy = v.AddedBy,
+            createdAt = new DateTimeOffset(DateTime.SpecifyKind(i.CreatedAt, DateTimeKind.Utc)),
+            state = i.State switch { InvoiceState.Paid => "paid", InvoiceState.Dismissed => "dismissed", _ => "open" },
         };
     }
 

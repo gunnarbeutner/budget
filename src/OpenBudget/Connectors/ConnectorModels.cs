@@ -114,6 +114,12 @@ public enum ScheduledPaymentKind
     /// than reported by a bank; never stored.
     /// </summary>
     Order = 4,
+
+    /// <summary>
+    /// An open invoice that Paperwork sent and that isn't paid yet, due on its due date (or as soon as possible); never
+    /// stored here (see <see cref="OpenBudget.Models.OpenInvoice"/>).
+    /// </summary>
+    Invoice = 5,
 }
 
 /// <summary>The time unit of a standing order's rhythm.</summary>

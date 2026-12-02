@@ -41,10 +41,11 @@ public sealed class PaymentRefreshTests : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    private async Task SetLoginAsync(Action<BankLogin> change)
+    private async Task SetLoginAsync(Action<BankLogin> change, int? loginId = null)
     {
         await using var db = await _rig.Host.System.CreateDbContextAsync();
-        change(await db.BankLogins.SingleAsync());
+        var id = loginId ?? _rig.LoginId;
+        change(await db.BankLogins.SingleAsync(l => l.Id == id));
         await db.SaveChangesAsync();
     }
 
@@ -113,7 +114,7 @@ public sealed class PaymentRefreshTests : IAsyncLifetime
         Assert.Equal(PaymentState.Accepted, (await _rig.Store.GetAsync(_rig.Alice, p.Id))!.State);
         await using var db = await _rig.Host.System.CreateDbContextAsync();
         Assert.NotNull((await db.Accounts.SingleAsync(a => a.Id == p.AccountId)).ScheduledTransfersReadAt);
-        Assert.Null((await db.BankLogins.SingleAsync()).LastBackgroundSyncAt); // the regular sync isn't put off
+        Assert.Null((await db.BankLogins.SingleAsync(l => l.Id == _rig.LoginId)).LastBackgroundSyncAt); // the regular sync isn't put off
     }
 
     [Fact]
@@ -167,6 +168,29 @@ public sealed class PaymentRefreshTests : IAsyncLifetime
         Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync("b")).State);
         await SetLoginAsync(l => (l.NeedsManualSync, l.NextBackgroundAttemptAt) = (null, DateTime.UtcNow.AddHours(1)));
         Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync("c")).State);
+        await RefreshesAsync(0);
+    }
+
+    [Fact]
+    public async Task A_payment_from_a_shared_account_refreshes_it_with_the_owners_linked_sign_in()
+    {
+        await _rig.AddBobsLoginAsync();
+        await SetLoginAsync(l => l.BackgroundEnabled = true, _rig.BobLoginId);
+        var p = await _rig.BobPaysAsync();
+        Assert.Equal(_rig.BobLoginId, p.BankLoginId);
+        await RefreshesAsync(1);
+        Assert.Equal(FakeTransferBank.PayingIban, Assert.Single(_fints.Refreshed));
+        Assert.True(_rig.Syncs.GetStatus(_rig.Alice, _rig.LoginId)!.Background);
+        Assert.Null(_rig.Syncs.GetStatus(_rig.Bob, _rig.BobLoginId)); // Bob's sign-in never syncs it
+    }
+
+    [Fact]
+    public async Task A_payment_from_a_shared_account_follows_the_background_rules_of_the_linked_sign_in()
+    {
+        await _rig.AddBobsLoginAsync();
+        await SetLoginAsync(l => l.BackgroundEnabled = true, _rig.BobLoginId);
+        await SetLoginAsync(l => l.BackgroundEnabled = false);
+        Assert.Equal(PaymentState.Accepted, (await _rig.BobPaysAsync()).State);
         await RefreshesAsync(0);
     }
 }

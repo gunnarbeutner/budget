@@ -61,6 +61,7 @@ public sealed class BankSyncRunner
     private readonly OpenBudget.Connectors.Receipts.ReceiptStore _receipts;
     private readonly OpenBudget.Assist.ISyncCategorizer? _categorizer;
     private readonly BankSyncOptions _options;
+    private readonly OpenBudget.Payments.InvoiceStore? _invoices;
 
     /// <summary>The login-wide state a challenge may need: whose browser to open and which cookie jar to fill.</summary>
     private sealed record SyncContext(string OwnerUserId, BankHttpClient Http)
@@ -127,8 +128,9 @@ public sealed class BankSyncRunner
         BankTransactionStore transactions, BankStatementStore statements, TimeProvider clock, ILoggerFactory loggers,
         Func<BankHttpClient>? httpFactory = null, IWebLoginService? webLogins = null,
         OpenBudget.Connectors.Receipts.ReceiptStore? receipts = null, OpenBudget.Assist.ISyncCategorizer? categorizer = null,
-        BankSyncOptions? options = null)
+        BankSyncOptions? options = null, OpenBudget.Payments.InvoiceStore? invoices = null)
     {
+        _invoices = invoices;
         _options = options ?? new BankSyncOptions();
         _receipts = receipts ?? new OpenBudget.Connectors.Receipts.ReceiptStore();
         _categorizer = categorizer;
@@ -323,6 +325,13 @@ public sealed class BankSyncRunner
             await FinishAsync(db, login, request, finalSession, http, errors, credentialsInvalid, loggedIn, attempted, needsUser,
                 info?.ScaCompleted == true, context.TanAsked, capability != SilentCapability.None);
             await LogRunAsync(db, login, request, attempted, errors, needsUser, info?.FinTsCodes, blz);
+        }
+
+        // New bookings and orders may pay open invoices.
+        if (_invoices != null && request.Transactions && needsUser == null)
+        {
+            try { await _invoices.MatchOpenAsync(CancellationToken.None); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Invoices could not be matched after the sync of bank login {LoginId}.", login.Id); }
         }
 
         if (needsUser != null)

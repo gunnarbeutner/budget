@@ -16,7 +16,7 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201151526_Payments";
+    public override string LastMigrationId => "20261202035037_OpenInvoices";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1339,6 +1339,74 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("BudgetId");
 
                 b.ToTable("monthly_budget_entries");
+            });
+
+        modelBuilder.Entity("OpenBudget.Models.OpenInvoice", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("AccountId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("AddedByUserId")
+                    .IsRequired()
+                    .HasMaxLength(450)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("Cents")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime?>("ClosedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateOnly?>("DueDate")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EncryptedDetails")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Fingerprint")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("OwnerUserId")
+                    .IsRequired()
+                    .HasMaxLength(450)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PaidBy")
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateOnly?>("PaidDate")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("State")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Fingerprint");
+
+                b.HasIndex("AccountId", "Fingerprint")
+                    .IsUnique();
+
+                b.ToTable("open_invoices");
             });
 
         modelBuilder.Entity("OpenBudget.Models.Payment", b =>
@@ -2785,6 +2853,15 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Budget");
+            });
+
+        modelBuilder.Entity("OpenBudget.Models.OpenInvoice", b =>
+            {
+                b.HasOne("OpenBudget.Models.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("OpenBudget.Models.PortfolioChartPoint", b =>

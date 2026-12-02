@@ -104,6 +104,14 @@ public partial class BudgetDbContext
         // Only one open payment with the same details: the key is cleared when it ends (see PaymentState).
         modelBuilder.Entity<Payment>().HasIndex(p => p.DuplicateKey).IsUnique().HasFilter("State <= 7");
 
+        // Invoices to pay follow their account, like its scheduled payments. Writes go through InvoiceStore only.
+        modelBuilder.Entity<OpenInvoice>().HasQueryFilter(i =>
+            ScopeUnrestricted || i.OwnerUserId == ScopeUserId || ScopeSharedAccountIds.Contains(i.AccountId));
+        modelBuilder.Entity<OpenInvoice>().Property(i => i.State).HasConversion<int>();
+        modelBuilder.Entity<OpenInvoice>().HasIndex(i => new { i.AccountId, i.Fingerprint }).IsUnique();
+        modelBuilder.Entity<OpenInvoice>().HasIndex(i => i.Fingerprint);
+        modelBuilder.Entity<OpenInvoice>().HasOne<Account>().WithMany().HasForeignKey(i => i.AccountId).OnDelete(DeleteBehavior.Cascade);
+
         // PortfolioPerformance data feeds the project-scoped rebalance view, so it follows the
         // visibility of its owner's data; the owner-only mapping/tax pages are guarded separately.
         modelBuilder.Entity<SecurityTaxonomy>().HasQueryFilter(e => ScopeUnrestricted || ScopeVisibleOwnerIds.Contains(e.OwnerUserId));
@@ -260,6 +268,8 @@ public partial class BudgetDbContext
                     if (entry.State != EntityState.Deleted || !scope.CanEditTransactionsOf(reservation.OwnerUserId, reservation.AccountId))
                         throw new AccessDeniedException("Not allowed to dismiss this.");
                     break;
+                case OpenInvoice:
+                    throw new AccessDeniedException("Invoices are changed through the invoice store only.");
                 case FinTsBankSetting:
                     if (!scope.IsAdmin) throw new AccessDeniedException("Only an admin can change the background setting of a bank.");
                     break;

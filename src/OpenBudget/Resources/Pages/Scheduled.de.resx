@@ -182,12 +182,27 @@
     <value>Erwartet</value>
   </data>
   <data name="Section_ExpectedHint" xml:space="preserve">
-    <value>Aus deinen Buchungen und Bestellungen erkannt: Abos und Raten. Datum und Betrag sind geschätzt.</value>
+    <value>Aus deinen Buchungen und Bestellungen erkannt: Abos und Raten, dazu offene Rechnungen. Datum und Betrag sind geschätzt.</value>
   </data>
   <data name="Kind_Order" xml:space="preserve">
     <value>Wartende Bestellungen</value>
   </data>
   <data name="Rhythm_Order" xml:space="preserve">
     <value>Bestellung, noch nicht abgebucht</value>
+  </data>
+  <data name="Kind_Invoice" xml:space="preserve">
+    <value>Offene Rechnungen</value>
+  </data>
+  <data name="Rhythm_Invoice" xml:space="preserve">
+    <value>Rechnung, fällig</value>
+  </data>
+  <data name="Rhythm_InvoiceSoon" xml:space="preserve">
+    <value>Rechnung, so bald wie möglich</value>
+  </data>
+  <data name="DismissInvoice" xml:space="preserve">
+    <value>Schon bezahlt</value>
+  </data>
+  <data name="DismissInvoice_Title" xml:space="preserve">
+    <value>Aus der Liste entfernen, zum Beispiel weil sie bar bezahlt wurde</value>
   </data>
 </root>

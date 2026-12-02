@@ -182,12 +182,27 @@
     <value>Expected</value>
   </data>
   <data name="Section_ExpectedHint" xml:space="preserve">
-    <value>Detected from your bookings and orders: subscriptions and instalments. Dates and amounts are estimates.</value>
+    <value>Detected from your bookings and orders: subscriptions and instalments, plus invoices to pay. Dates and amounts are estimates.</value>
   </data>
   <data name="Kind_Order" xml:space="preserve">
     <value>Waiting orders</value>
   </data>
   <data name="Rhythm_Order" xml:space="preserve">
     <value>Order, not charged yet</value>
+  </data>
+  <data name="Kind_Invoice" xml:space="preserve">
+    <value>Invoices to pay</value>
+  </data>
+  <data name="Rhythm_Invoice" xml:space="preserve">
+    <value>Invoice, due</value>
+  </data>
+  <data name="Rhythm_InvoiceSoon" xml:space="preserve">
+    <value>Invoice, as soon as possible</value>
+  </data>
+  <data name="DismissInvoice" xml:space="preserve">
+    <value>Already paid</value>
+  </data>
+  <data name="DismissInvoice_Title" xml:space="preserve">
+    <value>Remove it from the list, for example because it was paid in cash</value>
   </data>
 </root>

@@ -27,7 +27,14 @@ public sealed record ScheduledItem(
     long? ReceiptId = null,
     int? InstalmentNumber = null,
     int? InstalmentCount = null,
-    DateTime? WebBankingAsOf = null);
+    DateTime? WebBankingAsOf = null)
+{
+    /// <summary>An open invoice's id (<see cref="ScheduledPaymentKind.Invoice"/>).</summary>
+    public long? InvoiceId { get; init; }
+
+    /// <summary>The user may dismiss this invoice: they may edit the account's bookings.</summary>
+    public bool CanDismiss { get; init; }
+}
 
 /// <summary>An account of the project whose bank could not deliver its standing orders in the last sync.</summary>
 public sealed record ScheduledFetchProblem(long AccountId, string AccountName, string Error);
@@ -40,7 +47,8 @@ public sealed record ScheduledOverview(IReadOnlyList<ScheduledItem> Items, IRead
 /// plus the expected instalments of running instalment plans whose payment method is mapped to one of them (see
 /// <see cref="ExpectedInstalments"/>) and the next expected charge of each active recurring series the user has not
 /// dismissed (see <see cref="RecurringPaymentService"/>) and the expected charges of orders still waiting for their
-/// booking (see <see cref="ReceiptService.ExpectedChargesAsync"/>), soonest first. Reads through the user-scoped context, so the access rules of
+/// booking (see <see cref="ReceiptService.ExpectedChargesAsync"/>) and the open invoices on them (see
+/// <see cref="OpenBudget.Payments.InvoiceStore"/>), soonest first. Reads through the user-scoped context, so the access rules of
 /// <see cref="ScheduledPayment"/> (those of the account's transactions) apply; the instalments are read on a system
 /// context, but only for the accounts the user sees.
 /// </summary>
@@ -50,10 +58,12 @@ public class ScheduledPaymentService
     private readonly IDbContextFactory<BudgetDbContext>? _system;
     private readonly RecurringPaymentService? _recurring;
     private readonly ReceiptService? _receipts;
+    private readonly OpenBudget.Payments.InvoiceStore? _invoices;
 
     public ScheduledPaymentService(IDbContextFactory<BudgetDbContext> dbFactory, SystemDbContextFactory? system = null, RecurringPaymentService? recurring = null,
-        ReceiptService? receipts = null)
+        ReceiptService? receipts = null, OpenBudget.Payments.InvoiceStore? invoices = null)
     {
+        _invoices = invoices;
         _dbFactory = dbFactory;
         _system = system;
         _recurring = recurring;
@@ -62,6 +72,7 @@ public class ScheduledPaymentService
 
     private const long RecurringIdBase = long.MinValue / 2;
     private const long OrderIdBase = long.MinValue / 4;
+    private const long InvoiceIdBase = long.MinValue / 8;
 
     public async Task<ScheduledOverview> GetAsync(int projectId, DateOnly today, CancellationToken ct = default)
     {
@@ -69,7 +80,7 @@ public class ScheduledPaymentService
         var accountIds = await db.ProjectAccountAssignments.Where(a => a.ProjectId == projectId).Select(a => a.AccountId).ToListAsync(ct);
         if (accountIds.Count == 0) return new ScheduledOverview([], []);
         var accounts = await db.Accounts.AsNoTracking().Where(a => accountIds.Contains(a.Id))
-            .Select(a => new Account { Id = a.Id, Name = a.Name, Icon = a.Icon, Color = a.Color, Type = a.Type, Portfolio = a.Portfolio })
+            .Select(a => new Account { Id = a.Id, OwnerUserId = a.OwnerUserId, Name = a.Name, Icon = a.Icon, Color = a.Color, Type = a.Type, Portfolio = a.Portfolio })
             .ToDictionaryAsync(a => a.Id, ct);
         var visible = accounts.Keys.ToList();
         var rows = await db.ScheduledPayments.AsNoTracking().Where(p => visible.Contains(p.AccountId)).ToListAsync(ct);
@@ -128,6 +139,22 @@ public class ScheduledPaymentService
                     OrderIdBase - c.ReceiptId, ScheduledPaymentKind.Order, c.Date, null, null, null, null,
                     c.Cents / 100m, "EUR", c.Title, null, null, c.FirstItem,
                     c.AccountId, a.Name ?? "?", AccountIcons.ForAccount(a), a.Color, c.ReceiptId));
+            }
+        }
+        if (_invoices != null)
+        {
+            foreach (var (invoice, details) in await _invoices.OpenOnAccountsAsync(visible, ct))
+            {
+                var a = accounts[invoice.AccountId];
+                // Ids between the waiting orders' and the instalments' ranges; without a due date, as soon as possible.
+                items.Add(new ScheduledItem(
+                    InvoiceIdBase - invoice.Id, ScheduledPaymentKind.Invoice, invoice.DueDate ?? today, null, null, null, null,
+                    -invoice.Cents / 100m, invoice.Currency, details.Recipient, details.Iban, null, details.Purpose,
+                    invoice.AccountId, a.Name ?? "?", AccountIcons.ForAccount(a), a.Color)
+                {
+                    InvoiceId = invoice.Id,
+                    CanDismiss = db.Scope?.CanEditTransactionsOf(invoice.OwnerUserId, invoice.AccountId) == true,
+                });
             }
         }
         items = items.OrderBy(i => i.NextDate).ThenBy(i => i.CounterpartyName, StringComparer.CurrentCultureIgnoreCase).ThenBy(i => i.Id).ToList();
