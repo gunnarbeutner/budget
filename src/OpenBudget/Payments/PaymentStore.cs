@@ -205,15 +205,29 @@ public sealed class PaymentStore
     }
 
     /// <summary>
-    /// ING refused the form (see <see cref="OpenBudget.Connectors.Ing.TransferRefusal"/>): the transfer wasn't submitted,
-    /// so it fails, even after the click. Only while the app alone has the page (its owner never had control of it).
+    /// ING refused the form or warned about the name (see <see cref="OpenBudget.Connectors.Ing.TransferRefusal"/>): the
+    /// transfer wasn't submitted, so it fails, even after the click. Only while the app alone has the page (its owner
+    /// never had control of it).
     /// </summary>
-    internal Task<bool> RefusedAsync(Guid id, string message, DateOnly? suggestedDate)
+    internal Task<bool> RefusedAsync(Guid id, string message, DateOnly? suggestedDate, PaymentReason reason = PaymentReason.Refused)
     {
         var encrypted = _secrets.Encrypt(message, MessagePurpose(id));
         return UpdateAsync(id, p => p.State == PaymentState.Filling || p.State == PaymentState.Checking || p.State == PaymentState.Submitting,
-            s => s.SetProperty(p => p.State, PaymentState.Failed).SetProperty(p => p.Reason, PaymentReason.Refused)
+            s => s.SetProperty(p => p.State, PaymentState.Failed).SetProperty(p => p.Reason, reason)
                 .SetProperty(p => p.EncryptedMessage, encrypted).SetProperty(p => p.SuggestedDate, suggestedDate)
+                .SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.Approval, PaymentApproval.Wait));
+    }
+
+    /// <summary>
+    /// ING's page says the order was cancelled (declined in its app): it fails. Not after its owner took the page over,
+    /// who could have submitted it again.
+    /// </summary>
+    internal Task<bool> DeclinedAsync(Guid id, string message)
+    {
+        var encrypted = _secrets.Encrypt(message, MessagePurpose(id));
+        return UpdateAsync(id, p => p.State >= PaymentState.Submitting && p.State < PaymentState.Unknown && p.Reason != PaymentReason.UserTookOver,
+            s => s.SetProperty(p => p.State, PaymentState.Failed).SetProperty(p => p.Reason, PaymentReason.Rejected)
+                .SetProperty(p => p.EncryptedMessage, encrypted)
                 .SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.Approval, PaymentApproval.Wait));
     }
 

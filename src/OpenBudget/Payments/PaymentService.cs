@@ -612,10 +612,10 @@ public sealed class PaymentService : IHostedService, IDisposable
             // ING showed the form again with fields marked invalid: it refused it, so nothing was submitted (see
             // RefusalAsync). Only the app had the page so far, which the store checks too. Its message is never logged.
             if (await page.RefusalAsync(details, date, reference, job.Token) is { } refusal
-                && await _store.RefusedAsync(job.Id, refusal.Message, refusal.SuggestedDate))
+                && await _store.RefusedAsync(job.Id, refusal.Message, refusal.SuggestedDate, refusal.Reason))
             {
-                _log.LogInformation("Payment {Id}: refused by the bank.", job.Id);
-                return PaymentReason.Refused;
+                _log.LogInformation("Payment {Id}: refused by the bank ({Reason}).", job.Id, refusal.Reason);
+                return refusal.Reason;
             }
         }
         catch (TransferStoppedException ex)
@@ -655,6 +655,7 @@ public sealed class PaymentService : IHostedService, IDisposable
         var reason = stopped ?? PaymentReason.Connection;
         (PaymentApproval, PaymentNameCheck?, PaymentReason?)? saved = null;
         string? message = null;
+        string? prompt = null, declined = null; // the banking summary's approval prompt: first, and a changed one
         while (DateTime.UtcNow < until)
         {
             if (job.Browser is not { IsConnected: true }) return PaymentReason.Connection;
@@ -687,15 +688,33 @@ public sealed class PaymentService : IHostedService, IDisposable
                 }
                 if (differed >= 2 || settled) return PaymentReason.SummaryMismatch;
             }
+            else if (r.Page == TransferPage.Approval && r.Text != null && (prompt ??= r.Text) != r.Text)
+            {
+                // ING's approval prompt on its banking summary changed without a success: the approval ended without
+                // one (declined in the app), and the summary never submitted. Read twice; never after the owner took over.
+                if (declined == r.Text && !job.TookOver && await _store.DeclinedAsync(job.Id, r.Text))
+                {
+                    _log.LogInformation("Payment {Id}: declined.", job.Id);
+                    return PaymentReason.Rejected;
+                }
+                declined = r.Text;
+                if (saved is { } before) await SaveAsync((PaymentApproval.Wait, before.Item2, null));
+            }
             else if (r.Page == TransferPage.Approval)
             {
-                // ING's summary for an ordinary transfer shows no name check: only the summary counts there
-                var name = !r.NameShown ? null : r.NameMatches ? PaymentNameCheck.Match : settled ? PaymentNameCheck.Unclear : (PaymentNameCheck?)null;
+                var name = r.NameMatches ? PaymentNameCheck.Match : settled ? PaymentNameCheck.Unclear : (PaymentNameCheck?)null;
                 var (approval, why) = differed >= 2 || (!matches && settled) ? (PaymentApproval.No, PaymentReason.SummaryMismatch)
-                    : matches && (r.NameMatches || !r.NameShown) ? (PaymentApproval.Yes, (PaymentReason?)null)
+                    : matches && r.NameMatches ? (PaymentApproval.Yes, (PaymentReason?)null)
                     : matches && settled ? (PaymentApproval.No, PaymentReason.NameCheck)
                     : (PaymentApproval.Wait, null);
                 await SaveAsync((approval, name, why));
+            }
+            else if (r.Page == TransferPage.NameWarning && last == r.Page && r.Text != null && !job.TookOver
+                && now - knownSince >= _options.StableFor && await _store.RefusedAsync(job.Id, r.Text, null, PaymentReason.NameCheck))
+            {
+                // a name warning that came late: nothing was submitted. Never after the owner took the page over.
+                _log.LogInformation("Payment {Id}: refused by the bank ({Reason}).", job.Id, PaymentReason.NameCheck);
+                return PaymentReason.NameCheck;
             }
             else
             {

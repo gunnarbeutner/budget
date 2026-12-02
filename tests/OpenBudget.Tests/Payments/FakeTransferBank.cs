@@ -22,6 +22,12 @@ internal enum FakePage
 
     /// <summary>The banking confirmation, on the form's address.</summary>
     BankConfirmation,
+
+    /// <summary>ING's warning that the name doesn't match, with a visible button to go on anyway.</summary>
+    NameWarning,
+
+    /// <summary>The banking summary after the approval was declined in the app: only its prompt's text changed.</summary>
+    BankDeclined,
     Other,
 }
 
@@ -69,6 +75,12 @@ internal sealed class FakeTransferBank : IBrowserHost
 
     /// <summary>Whether the only checkbox is ING's instant-transfer one.</summary>
     public bool InstantBox { get; set; } = true;
+
+    /// <summary>The types of the name checks on the banking summary.</summary>
+    public List<string> BankNames { get; } = ["success"];
+
+    /// <summary>The text of the banking pages' warning or cancellation.</summary>
+    public string NoticeText { get; set; } = "Der Name stimmt nicht mit dem Kontoinhaber überein.";
 
     /// <summary>The banking pages' main text; null: the values typed into the form.</summary>
     public string? BankText { get; set; }
@@ -150,7 +162,7 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         FakePage.Overview => "https://banking.ing.de/app/obligo/obligo?x=" + FakeTransferBank.Session,
         FakePage.Account => "https://banking.ing.de/app/obligo/umsatzanzeige?x=" + FakeTransferBank.Session,
         FakePage.List => "https://banking.ing.de/app/zahlungsverkehr/terminueberweisungen?x=" + FakeTransferBank.Session,
-        FakePage.Form or FakePage.BankSummary or FakePage.BankConfirmation => "https://banking.ing.de/app/zahlungsverkehr/ueberweisung_giro?x=" + FakeTransferBank.Session,
+        FakePage.Form or FakePage.BankSummary or FakePage.BankConfirmation or FakePage.NameWarning or FakePage.BankDeclined => "https://banking.ing.de/app/zahlungsverkehr/ueberweisung_giro?x=" + FakeTransferBank.Session,
         FakePage.Approval or FakePage.Confirmation => bank.AppsOrigin + "/zahlungsverkehr?iban=" + FakeTransferBank.PayingIban + "&x=" + FakeTransferBank.Session,
         _ => "https://apps.ing.de/fehler?iban=" + FakeTransferBank.PayingIban,
     });
@@ -273,16 +285,24 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
     private string BankingJson()
     {
         if (Page == FakePage.BankSummary && bank.ApproveAfter > 0 && _approvalReads++ >= bank.ApproveAfter) GoTo(bank.AfterApproval);
-        var summary = Page == FakePage.BankSummary;
+        var summary = Page is FakePage.BankSummary or FakePage.BankDeclined;
         var confirmed = Page == FakePage.BankConfirmation;
+        var warning = Page == FakePage.NameWarning;
         return JsonSerializer.Serialize(new
         {
             origin = Url.GetLeftPart(UriPartial.Authority),
             path = Url.AbsolutePath,
             ready = true,
             inputs = Page == FakePage.Form ? 7 : 0,
-            next = summary || Page == FakePage.Form ? 1 : 0,
-            nextButton = summary || Page == FakePage.Form ? 1 : 0,
+            next = summary || warning || Page == FakePage.Form ? 1 : 0,
+            nextButton = summary || warning || Page == FakePage.Form ? 1 : 0,
+            nextHidden = summary,
+            nextVisible = warning || Page == FakePage.Form,
+            names = summary ? bank.BankNames : [],
+            warnings = warning ? 1 : 0,
+            warning = warning ? bank.NoticeText : "",
+            prompts = summary ? 1 : 0,
+            prompt = Page == FakePage.BankDeclined ? bank.NoticeText : summary ? "Jetzt die ING App öffnen und dort den Auftrag freigeben." : "",
             success = confirmed ? 1 : 0,
             successShown = confirmed,
             successAny = confirmed ? 1 : 0,

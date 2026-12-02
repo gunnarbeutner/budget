@@ -210,10 +210,10 @@ public sealed class PaymentRunTests : IAsyncLifetime
         var id = Guid.NewGuid();
         await _rig.PutAsync(id, PaymentRig.Request());
         var p = await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.Yes);
-        Assert.Equal((PaymentState.AwaitingApproval, (PaymentNameCheck?)null), (p.State, p.NameCheck));
+        Assert.Equal((PaymentState.AwaitingApproval, (PaymentNameCheck?)PaymentNameCheck.Match), (p.State, p.NameCheck));
         var json = (await _rig.GetAsync(id)).Json;
         Assert.Equal(("yes", false), (json.GetProperty("approve").GetString(), json.GetProperty("instant").GetBoolean()));
-        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("nameCheck").ValueKind);
+        Assert.Equal("match", json.GetProperty("nameCheck").GetString());
 
         Bank.Browser.GoTo(FakePage.BankConfirmation); // the user approved, and the page submitted itself
         p = await _rig.DoneAsync(id);
@@ -221,6 +221,66 @@ public sealed class PaymentRunTests : IAsyncLifetime
         Assert.Equal(1, Bank.NextClicks);
         Assert.Equal(2, Bank.Browser.Clicks.Count); // the account's row and Next: Ausführen never
         Assert.False(Bank.Ticked);
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("warning")]
+    [InlineData("info")]
+    [InlineData("success", "success")]
+    [InlineData("success", "info")]
+    public async Task INGs_summary_without_exactly_one_successful_name_check_is_never_approved(params string[] names)
+    {
+        (Bank.AfterNext, Bank.ApproveAfter) = (FakePage.BankSummary, 0);
+        Bank.BankNames.Clear();
+        Bank.BankNames.AddRange(names);
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.No);
+        Assert.Equal((PaymentReason.NameCheck, PaymentNameCheck.Unclear), (p.Reason!.Value, p.NameCheck!.Value));
+        Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(id)).State);
+    }
+
+    [Fact]
+    public async Task INGs_name_warning_after_Next_fails_it_without_going_on()
+    {
+        Bank.AfterNext = FakePage.NameWarning;
+        Bank.NoticeText = "Der Name stimmt nicht überein: " + PaymentRig.Recipient + ". Weiter auf eigenes Risiko.";
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Failed, PaymentReason.NameCheck), StateOf(p));
+        Assert.Equal(1, Bank.NextClicks); // Übernehmen only, never "Trotzdem weiter"
+        Assert.Equal(2, Bank.Browser.Clicks.Count);
+        Assert.Equal(FakePage.NameWarning, Bank.Browser.Page);
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal(("failed", "nameCheck"), (json.GetProperty("state").GetString(), json.GetProperty("reason").GetString()));
+        Assert.Equal("Der Name stimmt nicht überein: …. Weiter auf eigenes Risiko.", json.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task INGs_summary_stays_pending_while_its_prompt_stays_the_same()
+    {
+        (Bank.AfterNext, Bank.ApproveAfter) = (FakePage.BankSummary, 0);
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.Yes);
+        var p = await _rig.DoneAsync(id); // nobody approved or declined: not known
+        Assert.Equal((PaymentState.Unknown, PaymentReason.Connection), StateOf(p));
+    }
+
+    [Fact]
+    public async Task Declined_in_the_app_on_INGs_summary_fails_it_with_its_text()
+    {
+        (Bank.AfterNext, Bank.AfterApproval, Bank.ApproveAfter) = (FakePage.BankSummary, FakePage.BankDeclined, 3);
+        Bank.NoticeText = "Der Auftrag wurde abgebrochen.";
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Failed, PaymentReason.Rejected), StateOf(p));
+        Assert.Equal(1, Bank.NextClicks);
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal(("rejected", "Der Auftrag wurde abgebrochen."), (json.GetProperty("reason").GetString(), json.GetProperty("message").GetString()));
     }
 
     [Fact]

@@ -69,6 +69,8 @@ once, if background syncs are on and allowed for that login. Otherwise, the next
 
 A payment's answer has `instant` (as requested), `message` (a string or `null`) and `suggestedDate` (`yyyy-MM-dd` or `null`):
 
+- **Reasons `nameCheck` and `rejected`** (state `failed`): ING's name warning after Next, or the approval declined in
+  the app (see below). `message` is ING's notification.
 - **Reason `refused`** (state `failed`): ING showed the transfer form again with fields marked invalid, so it wasn't
   submitted. `message` is what ING wrote next to those fields. `suggestedDate` is the last date (`dd.MM.yyyy`) in it
   that's after the requested one, such as the next working day.
@@ -151,10 +153,20 @@ again, and then deleted.
   leaves or makes it ticked, and reads it back. Without `instant` the form may have no checkbox. It stops before Next if
   the form has more than one checkbox or another one, if the checkbox can't be set, or if `instant` has none.
 - **Two ways after Next.** An instant transfer goes to ING's approval page on apps.ing.de, as before. An ordinary one
-  goes to ING's summary on the form's own address: no form fields and a visually hidden "Ausführen" button. That's
-  waiting for the approval in the app; OpenBudget never clicks Ausführen. After the approval, ING's page submits itself
-  and shows a `section.notification--success` inside `.feedbackPanelSUCCESS`, which is read as accepted (never its
-  words). Anything else after the summary stays `unknown`, with the page's text as `message`.
+  goes to ING's summary on the form's own address: no form fields, exactly one `buttons:next` ("Ausführen") with class
+  `u-visuallyhidden`, no warning and no success. That's waiting for the approval in the app; OpenBudget never clicks
+  Ausführen. After the approval, ING's page submits itself and shows a `section.notification--success` inside
+  `.feedbackPanelSUCCESS`, which is read as accepted. All of this is read by structure, never by ING's words, and a
+  `notification--info` (a note about funds) means nothing.
+- **Declined in the app.** The summary's approval prompt is a `section.notification--smartsecure`. When the approval is
+  declined, only its text changes. So if that text differs from the one first read, twice in a row and without a
+  success, the payment is `failed` with reason `rejected` and the new text as `message`: the summary never submitted, so
+  nothing was carried out. Not after the owner took the page over (they could have gone on themselves).
+- **ING's name warning.** If the name doesn't match the IBAN's holder, ING shows a page after Next with no form fields,
+  a `section.notification--warning`, and a *visible* `buttons:next` ("Trotzdem weiter") beside `buttons:previous`.
+  OpenBudget never clicks anything there. Read twice, it's `failed` with reason `nameCheck` and the warning's text as
+  `message`: like a refused form, ING accepted nothing and asked for no approval. Any page with a visible Next button
+  after Next is never treated as waiting for the approval.
 - **A refused form is the one exception to `unknown`.** If, right after Next, the form is still there (the same
   address, with all six fields) and ING marked fields invalid, the transfer wasn't submitted, so the payment is
   `failed` with reason `refused`. That's certain because: the form had no marked field just before the click (it
@@ -168,9 +180,10 @@ again, and then deleted.
   2026).
 - It says to approve only if the summary and the name both match. The purpose may be missing from the summary if
   OpenBudget checked it in the form. If the user submitted the form, the summary must show it.
-- ING's summary for an ordinary transfer shows no name check, so there `nameCheck` stays `null` and only the summary
-  counts. Its markup hasn't been read in code, so its text must contain the recipient, IBAN, amount and date (the
-  confirmation: the amount and date). Otherwise it's unclear, and after a while OpenBudget says not to approve.
+- On ING's summary for an ordinary transfer, the name check is the `ing-notification-inline` in the recipient's row: it
+  counts only if it's the page's only one and its `type` is `success` (never its words). None, two, or another type
+  means not to approve. The summary's values are compared by its text: it must contain the recipient, IBAN, amount and
+  date (the confirmation: the amount and date). Otherwise it's unclear, and after a while OpenBudget says not to approve.
 - After a restart, nothing continues. Payments that may have been submitted become `unknown`, and others become
   `failed`.
 - A payment uses the same lock as its login's syncs.

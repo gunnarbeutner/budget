@@ -50,7 +50,11 @@ public sealed class TransferStoppedException : Exception
 /// ING showed the form again with fields marked invalid: what it said next to them (cut short, without the payment's
 /// details), and the last date in it after the requested one. Never logged.
 /// </summary>
-public sealed record TransferRefusal(string Message, DateOnly? SuggestedDate)
+/// <param name="Reason">
+/// <see cref="PaymentReason.Refused"/>, or <see cref="PaymentReason.NameCheck"/> when ING warned that the name doesn't
+/// match the IBAN and asked whether to go on anyway (never done).
+/// </param>
+public sealed record TransferRefusal(string Message, DateOnly? SuggestedDate, PaymentReason Reason = PaymentReason.Refused)
 {
     public override string ToString() => nameof(TransferRefusal);
 }
@@ -79,15 +83,25 @@ public enum TransferPage
 
     /// <summary>ING says thank you.</summary>
     Confirmation,
+
+    /// <summary>
+    /// ING's banking page after Next warning that the name doesn't match the IBAN, with a visible button to go on anyway
+    /// (never clicked). Nothing was submitted yet.
+    /// </summary>
+    NameWarning,
 }
 
-/// <summary>A reading of the page after the form was submitted. Holds no text from it.</summary>
-/// <param name="NameShown">
-/// False on ING's banking summary for an ordinary transfer, which shows no name check (only its apps pages do).
+/// <summary>A reading of the page after the form was submitted.</summary>
+/// <param name="Text">
+/// ING's notification, cleaned, for the payment's owner only: the warning on <see cref="TransferPage.NameWarning"/>, and
+/// the approval prompt (<c>notification--smartsecure</c>) on the banking summary, whose text changes when the approval
+/// ends without success. Null on the apps pages. Never logged, so it isn't part of <see cref="ToString"/>.
 /// </param>
-public sealed record TransferResult(TransferPage Page, TransferMatch Summary, bool PurposeShown, bool NameMatches, bool NameShown = true)
+public sealed record TransferResult(TransferPage Page, TransferMatch Summary, bool PurposeShown, bool NameMatches, string? Text = null)
 {
     public static readonly TransferResult None = new(TransferPage.Other, TransferMatch.Unclear, false, false);
+
+    public override string ToString() => $"{Page} {Summary} {PurposeShown} {NameMatches}";
 }
 
 /// <summary>
@@ -506,7 +520,20 @@ internal sealed class IngTransferPage
         {
             var page = await PageAsync(ct);
             if (page == null && IngSites.Origin(_browser.Url) != IngSites.Origin(_sites.Banking)) return null;
-            if (page is { Ready: true } && !IsForm(page)) return null;
+            if (page is { Ready: true } && !IsForm(page))
+            {
+                // ING warns that the name doesn't match, and asks whether to go on: never. Read twice, like the marks.
+                if ((await BankingResultAsync(d, date, reference, ct)) is not { Page: TransferPage.NameWarning, Text: { } warning }) return null;
+                var key = "\u0002" + warning;
+                if (seen == key)
+                {
+                    _log.LogInformation("Payment: ING warned that the name doesn't match.");
+                    return new TransferRefusal(warning, null, PaymentReason.NameCheck);
+                }
+                seen = key;
+                await Task.Delay(_options.StableFor, ct);
+                continue;
+            }
             if (page is { Ready: true } && page.Errors() is { Length: > 0 } errors)
             {
                 var key = "\u0001" + string.Join('\u0001', errors);
@@ -572,7 +599,7 @@ internal sealed class IngTransferPage
     /// <summary>Reads the page after the form was submitted, without touching it.</summary>
     public async Task<TransferResult> ResultAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct)
     {
-        if (IngSites.Origin(_browser.Url) == IngSites.Origin(_sites.Banking)) return await BankingResultAsync(d, date, ct);
+        if (IngSites.Origin(_browser.Url) == IngSites.Origin(_sites.Banking)) return await BankingResultAsync(d, date, reference, ct);
         var r = await ReadAsync<ResultState>(ResultScript, _sites.Apps, ct);
         if (r == null || r.Origin != IngSites.Origin(_sites.Apps) || r.Path.TrimEnd('/') != "/zahlungsverkehr") return TransferResult.None;
         // ing-payment-approval stays on the confirmation page, so it says nothing.
@@ -592,15 +619,22 @@ internal sealed class IngTransferPage
     }
 
     /// <summary>
-    /// Reads ING's banking pages after an ordinary (not instant) transfer was submitted, all on the form's address:
+    /// Reads ING's banking pages after an ordinary (not instant) transfer was submitted, all on the form's address, by
+    /// their structure (never ING's words):
     /// <list type="bullet">
-    /// <item>the summary, while ING waits for the approval in its app: no form fields, and exactly one Next button
-    /// ("Ausführen", visually hidden), which is never clicked. After the approval, the page submits itself.</item>
+    /// <item>the summary, while ING waits for the approval in its app: no form fields, exactly one Next button, which is
+    /// visually hidden (<c>u-visuallyhidden</c>, "Ausführen") and never clicked, no warning and no success. After the
+    /// approval, the page submits itself. The name check is the one <c>ing-notification-inline</c> in the recipient's
+    /// row: only <c>type="success"</c> confirms it.</item>
+    /// <item>its approval prompt, <c>section.notification--smartsecure</c>: its text is returned, because it changes (and
+    /// nothing else does) when the approval is declined in the app.</item>
+    /// <item>the name warning: no form fields, a visible Next button ("Trotzdem weiter", never clicked) and a
+    /// <c>section.notification--warning</c>.</item>
     /// <item>the confirmation: exactly one visible <c>section.notification--success</c> inside <c>.feedbackPanelSUCCESS</c>.</item>
     /// </list>
-    /// The summary's markup hasn't been read in code, so its text is compared: it must contain the recipient, IBAN,
-    /// amount and date; the confirmation the amount and date. A missing value is unclear, never different. ING's own
-    /// words are never compared. The argument isn't used.
+    /// <c>notification--info</c> (a note about funds) means nothing. The summary's values are compared by its text: it
+    /// must contain the recipient, IBAN, amount and date; the confirmation the amount and date. A missing value is
+    /// unclear, never different. The argument isn't used.
     /// </summary>
     internal const string BankingResultScript = """
         () => {
@@ -610,29 +644,43 @@ internal sealed class IngTransferPage
             : ' ' + Array.from(n.childNodes).map(text).join('') + ' ';
           const all = s => Array.from(document.querySelectorAll(s));
           const success = all('.feedbackPanelSUCCESS section.notification--success');
+          const next = all('[name="buttons:next"]');
+          const warning = all('section.notification--warning').filter(shown);
+          const prompt = all('section.notification--smartsecure').filter(shown);
           const main = all('main');
           return JSON.stringify({
             origin: location.origin, path: location.pathname, ready: document.readyState === 'complete',
             inputs: all('input:not([type="hidden"]), textarea, select').length,
-            next: all('[name="buttons:next"]').length, nextButton: all('button[name="buttons:next"][type="submit"]').length,
+            next: next.length, nextButton: all('button[name="buttons:next"][type="submit"]').length,
+            nextHidden: next.length === 1 && next[0].classList.contains('u-visuallyhidden'),
+            nextVisible: next.some(b => !b.classList.contains('u-visuallyhidden') && shown(b)),
             success: success.length, successShown: success.length === 1 && shown(success[0]),
             successAny: all('[class*="SUCCESS"], [class*="--success"]').length,
+            names: all('ing-notification-inline').map(n => n.getAttribute('type') || ''),
+            warnings: warning.length, warning: warning.map(text).join(' '),
+            prompts: prompt.length, prompt: prompt.map(text).join(' '),
             text: text(main.length === 1 ? main[0] : document.body),
           });
         }
         """;
 
-    private sealed record BankingState(string Origin, string Path, bool Ready, int Inputs, int Next, int NextButton, int Success, bool SuccessShown, int SuccessAny, string Text)
+    private sealed record BankingState(
+        string Origin, string Path, bool Ready, int Inputs, int Next, int NextButton, bool NextHidden, bool NextVisible, int Success, bool SuccessShown,
+        int SuccessAny, string[] Names, int Warnings, string Warning, int Prompts, string Prompt, string Text)
     {
         public override string ToString() => nameof(BankingState);
     }
 
-    private async Task<TransferResult> BankingResultAsync(PaymentDetails d, DateOnly date, CancellationToken ct)
+    private async Task<TransferResult> BankingResultAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct)
     {
         var r = await ReadAsync<BankingState>(BankingResultScript, _sites.Banking, ct);
         if (r is not { Ready: true, Path: "/app/zahlungsverkehr/ueberweisung_giro" }) return TransferResult.None;
-        var page = r is { Inputs: 0, Next: 1, NextButton: 1, SuccessAny: 0 } ? TransferPage.Approval
-            : r is { Success: 1, SuccessShown: true, Next: 0 } ? TransferPage.Confirmation
+        string? Cleaned(string text) => Clean(text, d, reference) is { Length: > 0 } c ? c : null;
+        if (r is { Inputs: 0, NextVisible: true, Warnings: 1, Success: 0 })
+            return TransferResult.None with { Page = TransferPage.NameWarning, Text = Cleaned(r.Warning) ?? Cleaned(r.Text) ?? "" };
+        var summaryLike = r is { Inputs: 0, Next: 1, NextButton: 1, NextHidden: true, NextVisible: false, SuccessAny: 0, Warnings: 0 };
+        var page = summaryLike ? TransferPage.Approval
+            : r is { Success: 1, SuccessShown: true, Next: 0, Warnings: 0 } ? TransferPage.Confirmation
             : TransferPage.Other;
         if (page == TransferPage.Other) return TransferResult.None;
         static string Compact(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c)));
@@ -648,7 +696,9 @@ internal sealed class IngTransferPage
             _lastProblems = problems;
             _log.LogWarning("Payment: the {Page} page doesn't show {Missing} of its values.", page, missing);
         }
-        return new TransferResult(page, missing == 0 ? TransferMatch.Same : TransferMatch.Unclear, Has(d.Purpose), false, NameShown: false);
+        // the name check, by its type only: exactly one, and a success
+        return new TransferResult(page, missing == 0 ? TransferMatch.Same : TransferMatch.Unclear, Has(d.Purpose), r.Names is ["success"],
+            page == TransferPage.Approval && r.Prompts == 1 ? Clean(r.Prompt, d, reference) : null);
     }
 
     /// <summary>

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using OpenBudget.Browser;
 using OpenBudget.Connectors.Ing;
+using OpenBudget.Models;
 using OpenBudget.Payments;
 
 namespace OpenBudget.E2E.Tests;
@@ -35,6 +36,15 @@ public sealed class RealBrowserTransferTests
     /// <summary>The user approved an ordinary transfer: its page shows the banking confirmation.</summary>
     private bool _bankConfirmed;
 
+    /// <summary>The text of the summary's approval prompt (it changes when the approval is declined).</summary>
+    private string _prompt = "Jetzt die ING App öffnen und dort den Auftrag freigeben.";
+
+    /// <summary>The summary's name check, or none.</summary>
+    private string _nameCheck = """<ing-notification-inline type="success" light><template shadowrootmode="open"><div class="notification-inline notification-inline--success">IBAN stimmt mit Namen des Zahlungsempfängers überein</div></template></ing-notification-inline>""";
+
+    /// <summary>ING warns that the name doesn't match, instead of its summary.</summary>
+    private bool _nameWarning;
+
     /// <summary>Changes the form's page.</summary>
     private Func<string, string> _form = html => html;
 
@@ -57,6 +67,7 @@ public sealed class RealBrowserTransferTests
         _result = html => html;
         _refuse = null;
         _bankConfirmed = false;
+        _nameWarning = false;
         _serving = Task.WhenAll(ServeAsync(_banking, Banking), ServeAsync(_apps, _ => _result(Apps())));
     }
 
@@ -112,7 +123,7 @@ public sealed class RealBrowserTransferTests
                 Interlocked.Increment(ref _submits);
                 if (_refuse != null) return _refuse(_form(Form()));
                 // an ordinary transfer: ING's summary on the same address; an instant one goes to the other host
-                if (HttpUtility.ParseQueryString(_submitted)[P + "instantpayment:instantpayment"] == null) return Summary();
+                if (HttpUtility.ParseQueryString(_submitted)[P + "instantpayment:instantpayment"] == null) return _nameWarning ? NameWarning() : Summary();
                 ctx.Response.Redirect(new Uri(_sites.Apps, "zahlungsverkehr?iban=" + PayingIban).ToString());
                 return null;
             case "/app/zahlungsverkehr/ueberweisung_giro":
@@ -167,16 +178,24 @@ public sealed class RealBrowserTransferTests
         string V(string name) => HttpUtility.HtmlEncode(form[P + name] ?? "");
         return Html("ING Internetbanking", $"""
             <div class="g2p-banking-header__account__iban">DE02 5001 0517 0137 0750 30</div>
-            <main><div class="content-container"><p>Bitte achten Sie am Ausführungstermin auf ausreichende Kontodeckung.</p>
+            <main><div class="content-container"><section class="notification notification--info"><div class="notification__content">Bitte achten Sie am Ausführungstermin auf ausreichende Kontodeckung.</div></section>
             <h2>Überweisungsdaten</h2>
-            <div>Empfänger</div><div>{V("zahlungsempfaenger:zahlungsempfaenger")}</div><div>IBAN</div><div>{V("ibanBic:container:ibanBic:ibanBic")}</div>
+            <div class="form-group"><label>Empfänger</label><span class="form-group__controls form-group--static"><span class="form-group--text-bold u-line-break">{V("zahlungsempfaenger:zahlungsempfaenger")}</span>{_nameCheck}</span></div><div>IBAN</div><div>{V("ibanBic:container:ibanBic:ibanBic")}</div>
             <div>Betrag</div><div>{V("betrag:betrag")} €</div><div>Ausführung am</div><div>{V("ausfuehrungsdatum:ausfuehrungsdatum")}</div>
-            <h2>Freigabe</h2><h3>Jetzt die ING App öffnen und dort den Auftrag freigeben.</h3>
+            <h2>Freigabe</h2><section title="Information" class="notification notification--smartsecure"><div id="ss1" class="notification__content" aria-live="polite"><h2 class="heading--xs">{_prompt}</h2></div></section>
             <form method="post"><button class="u-visuallyhidden button orange" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)" name="buttons:next" type="submit">Ausführen</button>
             <button class="button grey" name="buttons:cancel" type="submit">Abbrechen</button><button class="button grey" name="buttons:previous" type="submit">Zurück</button></form>
             </div></main>
             """);
     }
+
+    /// <summary>ING's warning that the name doesn't match the IBAN's holder, on the same address.</summary>
+    private static string NameWarning() => Html("ING Internetbanking", """
+        <main><section class="notification notification--warning"><div class="notification__content"><h2 class="heading--xs">Name und IBAN passen nicht zusammen.</h2>
+        <p>Wenn Sie fortfahren, kann das Geld an die falsche Person gehen.</p></div></section>
+        <form method="post"><button class="button orange" name="buttons:previous" type="submit">Empfänger-/in korrigieren</button>
+        <button class="button grey" name="buttons:next" type="submit">Trotzdem weiter</button></form></main>
+        """);
 
     /// <summary>ING's confirmation of an ordinary transfer, on the same address.</summary>
     private string BankConfirmation()
@@ -357,8 +376,22 @@ public sealed class RealBrowserTransferTests
             await Task.Delay(50);
             result = await ResultAsync(page);
         }
-        Assert.That(result, Is.EqualTo(new TransferResult(TransferPage.Approval, TransferMatch.Same, false, false, NameShown: false)));
+        Assert.That(result, Is.EqualTo(new TransferResult(TransferPage.Approval, TransferMatch.Same, false, true, "Jetzt die ING App öffnen und dort den Auftrag freigeben.")));
         Assert.That(browser.Url.AbsolutePath, Is.EqualTo("/app/zahlungsverkehr/ueberweisung_giro"));
+
+        // declined: only the prompt's text changes; without a name check, or with another one, the name isn't confirmed
+        foreach (var (prompt, check, name) in new[]
+        {
+            ("Der Auftrag wurde abgebrochen.", _nameCheck, true),
+            (_prompt, "", false),
+            (_prompt, _nameCheck.Replace("type=\"success\"", "type=\"warning\"", StringComparison.Ordinal), false),
+        })
+        {
+            (_prompt, _nameCheck) = (prompt, check);
+            await browser.ReadAsync("(h) => { document.open(); document.write(h); document.close(); return ''; }", Summary());
+            var read = await ResultAsync(page);
+            Assert.That((read.Page, read.NameMatches, read.Text), Is.EqualTo((TransferPage.Approval, name, prompt)), prompt + check);
+        }
 
         // the hidden "Ausführen" is never clicked: the page submits itself after the approval
         await page.ClickNextAsync(CancellationToken.None);
@@ -366,7 +399,7 @@ public sealed class RealBrowserTransferTests
         Assert.That(_submits, Is.EqualTo(1));
         _bankConfirmed = true;
         await browser.NavigateAsync(new Uri(_sites.Banking, "app/zahlungsverkehr/ueberweisung_giro"), CancellationToken.None);
-        Assert.That(await ResultAsync(page), Is.EqualTo(new TransferResult(TransferPage.Confirmation, TransferMatch.Same, false, false, NameShown: false)));
+        Assert.That(await ResultAsync(page), Is.EqualTo(new TransferResult(TransferPage.Confirmation, TransferMatch.Same, false, false)));
 
         // without the success notification, or with another value, it's no confirmation
         _form = h => h;
@@ -380,6 +413,20 @@ public sealed class RealBrowserTransferTests
             await browser.ReadAsync("(h) => { document.open(); document.write(h); document.close(); return ''; }", html);
             Assert.That((await ResultAsync(page)).Page, Is.EqualTo(expected), to);
         }
+        Assert.That(_submits, Is.EqualTo(1));
+    });
+
+    [Test]
+    public Task INGs_name_warning_is_read_and_nothing_is_clicked() => WithPageAsync(async (page, _) =>
+    {
+        _nameWarning = true;
+        _form = WithInstant();
+        await FillAndCheckAsync(page);
+        await page.ClickNextAsync(CancellationToken.None);
+        var refusal = await page.RefusalAsync(Details, Date, Reference, CancellationToken.None);
+        Assert.That(refusal, Is.EqualTo(new TransferRefusal(
+            "Name und IBAN passen nicht zusammen. Wenn Sie fortfahren, kann das Geld an die falsche Person gehen.", null, PaymentReason.NameCheck)));
+        Assert.That((await ResultAsync(page)).Page, Is.EqualTo(TransferPage.NameWarning));
         Assert.That(_submits, Is.EqualTo(1));
     });
 
