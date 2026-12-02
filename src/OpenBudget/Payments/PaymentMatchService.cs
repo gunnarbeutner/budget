@@ -9,7 +9,8 @@ namespace OpenBudget.Payments;
 
 public sealed record PaymentMatch(
     string Kind, string Strength, string AccountName, string Recipient, string Amount, string Currency, string Purpose, DateOnly Date,
-    DateOnly? LastDate, string? IntervalUnit, int? IntervalCount, string? PaymentId, string? State);
+    DateOnly? LastDate, string? IntervalUnit, int? IntervalCount, string? PaymentId, string? State,
+    [property: System.Text.Json.Serialization.JsonIgnore] long? TransactionId = null);
 
 public sealed record PaymentMatchSource(
     string AccountName, DateTimeOffset? TransactionsAsOf, DateTimeOffset? StandingOrdersAsOf, DateTimeOffset? ScheduledTransfersAsOf);
@@ -82,7 +83,7 @@ public sealed partial class PaymentMatchService
         var transactions = await db.Transactions.AsNoTracking()
             .Where(t => t.AccountId != null && (t.Splitted == null || t.Splitted != SplitState.Child)
                 && (t.SplitOriginalAmount ?? t.Amount) == -invoice.Cents)
-            .Select(t => new { t.AccountId, t.Currency, t.Timestamp, t.Name, t.Purpose, t.CounterpartyIban, t.EndToEndReference })
+            .Select(t => new { t.Id, t.AccountId, t.Currency, t.Timestamp, t.Name, t.Purpose, t.CounterpartyIban, t.EndToEndReference })
             .ToListAsync(ct);
         foreach (var t in transactions)
         {
@@ -93,7 +94,7 @@ public sealed partial class PaymentMatchService
             var date = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(t.Timestamp).UtcDateTime);
             if (strength == Possible && date < today.AddDays(-PossibleDays)) continue;
             found.Add(new PaymentMatch("transaction", strength, Name(account.Id), t.Name ?? "", Money(invoice.Cents), invoice.Currency, t.Purpose ?? "",
-                date, null, null, null, null, null));
+                date, null, null, null, null, null, t.Id));
         }
 
         return new PaymentMatches(

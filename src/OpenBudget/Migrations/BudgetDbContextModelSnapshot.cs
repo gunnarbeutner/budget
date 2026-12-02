@@ -16,7 +16,7 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261202035037_OpenInvoices";
+    public override string LastMigrationId => "20261202044252_InvoiceLinks";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1396,6 +1396,9 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("State")
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("TransactionId")
+                    .HasColumnType("INTEGER");
+
                 b.Property<DateTime>("UpdatedAt")
                     .HasColumnType("TEXT");
 
@@ -2594,6 +2597,45 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("transactions");
             });
 
+        modelBuilder.Entity("OpenBudget.Models.TransactionDocument", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("AccountId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EncryptedFile")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Fingerprint")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("OwnerUserId")
+                    .IsRequired()
+                    .HasMaxLength(450)
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("TransactionId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AccountId");
+
+                b.HasIndex("TransactionId")
+                    .IsUnique();
+
+                b.ToTable("transaction_documents");
+            });
+
         modelBuilder.Entity("OpenBudget.Models.UserDataState", b =>
             {
                 b.Property<string>("UserId")
@@ -3025,6 +3067,21 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Account");
 
                 b.Navigation("Category");
+            });
+
+        modelBuilder.Entity("OpenBudget.Models.TransactionDocument", b =>
+            {
+                b.HasOne("OpenBudget.Models.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("OpenBudget.Models.Transaction", null)
+                    .WithMany()
+                    .HasForeignKey("TransactionId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("OpenBudget.Models.UserProjectOrder", b =>

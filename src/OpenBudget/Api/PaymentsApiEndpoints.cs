@@ -24,6 +24,7 @@ public static class PaymentsApiEndpoints
     {
         services.AddSingleton(new PaymentOptions());
         services.AddSingleton<PaymentStore>();
+        services.AddSingleton<InvoiceLinks>();
         services.AddSingleton<InvoiceStore>();
         services.AddSingleton<PaymentService>();
         services.AddHostedService(sp => sp.GetRequiredService<PaymentService>());

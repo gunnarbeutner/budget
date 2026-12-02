@@ -193,4 +193,10 @@
   <data name="Transfer_Choose" xml:space="preserve">
     <value>The other side of this transfer:</value>
   </data>
+  <data name="Invoice" xml:space="preserve">
+    <value>Invoice</value>
+  </data>
+  <data name="Invoice_Title" xml:space="preserve">
+    <value>Invoice: {0}</value>
+  </data>
 </root>

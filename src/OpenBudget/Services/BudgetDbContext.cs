@@ -94,6 +94,7 @@ public partial class BudgetDbContext : IdentityUserContext<AppUser>
     public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<OpenInvoice> OpenInvoices => Set<OpenInvoice>();
+    public DbSet<TransactionDocument> TransactionDocuments => Set<TransactionDocument>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

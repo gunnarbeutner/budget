@@ -96,6 +96,10 @@
         {
             <span><b>@L["Statement"]</b><a href="@($"/statements/{statement.Id}")" target="_blank" rel="noopener" data-testid="tx-details-statement"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> @statement.Name</a></span>
         }
+        @if (Row.Invoice is { } invoice)
+        {
+            <span><b>@L["Invoice"]</b><a href="@invoice.Href" target="_blank" rel="noopener noreferrer" data-testid="tx-details-invoice" title="@L["Invoice_Title", invoice.FileName]"><i class="bi bi-receipt" aria-hidden="true"></i> @invoice.FileName</a></span>
+        }
     </div>
 
     @* The row shows the cleaned purpose; the details add the bank's text only when cleaning changed it. *@

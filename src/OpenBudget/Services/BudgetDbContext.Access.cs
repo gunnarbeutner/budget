@@ -111,6 +111,13 @@ public partial class BudgetDbContext
         modelBuilder.Entity<OpenInvoice>().HasIndex(i => new { i.AccountId, i.Fingerprint }).IsUnique();
         modelBuilder.Entity<OpenInvoice>().HasIndex(i => i.Fingerprint);
         modelBuilder.Entity<OpenInvoice>().HasOne<Account>().WithMany().HasForeignKey(i => i.AccountId).OnDelete(DeleteBehavior.Cascade);
+        // The invoice PDF a booking paid follows the booking's account, and goes with the booking or the account.
+        modelBuilder.Entity<TransactionDocument>().HasQueryFilter(d =>
+            ScopeUnrestricted || d.OwnerUserId == ScopeUserId || ScopeSharedAccountIds.Contains(d.AccountId));
+        modelBuilder.Entity<TransactionDocument>().HasIndex(d => d.TransactionId).IsUnique();
+        modelBuilder.Entity<TransactionDocument>().HasIndex(d => d.AccountId);
+        modelBuilder.Entity<TransactionDocument>().HasOne<Transaction>().WithMany().HasForeignKey(d => d.TransactionId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<TransactionDocument>().HasOne<Account>().WithMany().HasForeignKey(d => d.AccountId).OnDelete(DeleteBehavior.Cascade);
 
         // PortfolioPerformance data feeds the project-scoped rebalance view, so it follows the
         // visibility of its owner's data; the owner-only mapping/tax pages are guarded separately.
@@ -270,6 +277,8 @@ public partial class BudgetDbContext
                     break;
                 case OpenInvoice:
                     throw new AccessDeniedException("Invoices are changed through the invoice store only.");
+                case TransactionDocument:
+                    throw new AccessDeniedException("Invoice links are changed through the invoice store only.");
                 case FinTsBankSetting:
                     if (!scope.IsAdmin) throw new AccessDeniedException("Only an admin can change the background setting of a bank.");
                     break;

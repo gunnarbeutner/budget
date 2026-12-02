@@ -412,4 +412,7 @@
   <data name="Tx_Suggested" xml:space="preserve">
     <value>Suggested — open the booking to confirm, or pick another category</value>
   </data>
+  <data name="Tx_Invoice" xml:space="preserve">
+    <value>Invoice: {0}</value>
+  </data>
 </root>

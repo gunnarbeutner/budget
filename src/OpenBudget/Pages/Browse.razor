@@ -494,6 +494,12 @@
                                                 <span class="tx-new-dot" data-testid="tx-new-dot" title="@L["Tx_NewTitle"]" aria-label="@L["Tx_NewTitle"]"></span>
                                             }
                                             <span class="tx-name">@(row.Name ?? "")</span>
+                                            @if (row.Invoice is { } invoice)
+                                            {
+                                                <a class="tx-invoice" href="@invoice.Href" target="_blank" rel="noopener noreferrer" data-testid="tx-invoice"
+                                                   title="@L["Tx_Invoice", invoice.FileName]" aria-label="@L["Tx_Invoice", invoice.FileName]"
+                                                   @onclick:stopPropagation="true"><i class="bi bi-receipt" aria-hidden="true"></i></a>
+                                            }
                                             @if (row.IsPending)
                                             {
                                                 <span class="visually-hidden tx-pending">@L["Tx_Pending"]</span>

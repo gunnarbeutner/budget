@@ -18,10 +18,12 @@ namespace OpenBudget.Services;
 public class TransactionQueryService
 {
     private readonly IDbContextFactory<BudgetDbContext> _dbFactory;
+    private readonly OpenBudget.Payments.InvoiceLinks? _invoices;
 
-    public TransactionQueryService(IDbContextFactory<BudgetDbContext> dbFactory)
+    public TransactionQueryService(IDbContextFactory<BudgetDbContext> dbFactory, OpenBudget.Payments.InvoiceLinks? invoices = null)
     {
         _dbFactory = dbFactory;
+        _invoices = invoices;
     }
 
     public async Task<TransactionPage> QueryAsync(TransactionQuery query, CancellationToken ct = default)
@@ -90,9 +92,13 @@ public class TransactionQueryService
             : (await db.Accounts.Where(a => acctIds.Contains(a.Id)).Select(a => new { a.Id, a.Name, a.Provider }).ToListAsync(ct))
                 .ToDictionary(a => a.Id, a => (Name: a.Name ?? "", a.Provider));
 
+        // The invoice PDFs the bookings paid, as far as the user sees them (the read filter follows the account).
+        var invoices = _invoices == null ? [] : await _invoices.ForAsync(db, rowsRaw.Select(r => r.Id).ToList(), ct);
+
         var rows = rowsRaw.Select(r => new TransactionRow
         {
             Id = r.Id,
+            Invoice = invoices.GetValueOrDefault(r.Id),
             Date = DateTimeOffset.FromUnixTimeSeconds(r.Timestamp).UtcDateTime,
             Name = r.Name,
             Comment = r.Comment,

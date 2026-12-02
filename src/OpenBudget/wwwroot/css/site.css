@@ -1284,6 +1284,8 @@ body.resizing-sidebar { cursor: col-resize; user-select: none; -webkit-user-sele
 .tx-payee { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .tx-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .tx-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tx-invoice { flex: none; color: var(--ob-muted); text-decoration: none; font-size: .85em; }
+.tx-invoice:hover { color: var(--ob-accent); }
 .tx-purpose, .tx-comment {
     color: var(--ob-text-2);
     white-space: nowrap;

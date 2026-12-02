@@ -48,16 +48,21 @@ public sealed class InvoiceStore
     /// <summary>How long paid and dismissed invoices are kept, so that the same PDF isn't added again.</summary>
     public static readonly TimeSpan KeptAfterClose = TimeSpan.FromDays(365);
 
+    /// <summary>How many days after it was paid the booking of an invoice is looked for.</summary>
+    public const int LinkDays = 60;
+
     private readonly SystemDbContextFactory _system;
     private readonly SecretsProtector _secrets;
     private readonly PaymentStore _payments;
+    private readonly InvoiceLinks _links;
     private readonly ChangeNotificationService _notifier;
     private readonly TimeProvider _clock;
     private readonly ILogger<InvoiceStore> _log;
 
-    public InvoiceStore(SystemDbContextFactory system, SecretsProtector secrets, PaymentStore payments, ChangeNotificationService notifier, TimeProvider clock,
-        ILogger<InvoiceStore> log)
+    public InvoiceStore(SystemDbContextFactory system, SecretsProtector secrets, PaymentStore payments, InvoiceLinks links, ChangeNotificationService notifier,
+        TimeProvider clock, ILogger<InvoiceStore> log)
     {
+        _links = links;
         _system = system;
         _secrets = secrets;
         _payments = payments;
@@ -225,7 +230,9 @@ public sealed class InvoiceStore
         var matcher = new PaymentMatchService(new ScopedTo(_system, scope), _payments, _clock);
         var found = await matcher.FindAsync(invoice.AddedByUserId, new PaymentDetails(d.Recipient, d.Iban, Money(invoice.Cents), invoice.Currency, d.Purpose), ct);
         if (found?.Matches.FirstOrDefault(m => m.Strength == "likely" && m.Kind != "payment") is not { } match) return false;
-        return await CloseAsync(invoice, InvoiceState.Paid, match.Kind, match.Date, ct);
+        if (!await CloseAsync(invoice, InvoiceState.Paid, match.Kind, match.Date, ct)) return false;
+        if (match.TransactionId is { } booking && d.File != null) await LinkAsync(invoice, d.File, booking, ct);
+        return true;
     }
 
     /// <summary>Matches every open invoice (after a bank sync). One that fails doesn't stop the others.</summary>
@@ -242,6 +249,79 @@ public sealed class InvoiceStore
                 _log.LogWarning("Invoice {Id} could not be matched ({Kind}).", invoice.Id, ex.GetType().Name);
             }
         }
+        await LinkPaidAsync(ct);
+    }
+
+    // ---- the booking that paid it ----
+
+    /// <summary>
+    /// Looks for the bookings of paid invoices with a file that have none yet, up to <see cref="LinkDays"/> days after they
+    /// were paid: a likely match of the same rules, from the day it was paid on, that no other invoice has. One that fails
+    /// doesn't stop the others.
+    /// </summary>
+    public async Task LinkPaidAsync(CancellationToken ct)
+    {
+        var from = PaymentValidation.Today(_clock.GetUtcNow()).AddDays(-LinkDays);
+        List<OpenInvoice> paid;
+        await using (var db = await _system.CreateDbContextAsync(ct))
+            paid = await db.OpenInvoices.AsNoTracking()
+                // a pending booking that was linked may have been replaced by the booked one: its link went with it
+                .Where(i => i.State == InvoiceState.Paid && i.PaidDate != null && i.PaidDate >= from
+                    && (i.TransactionId == null || !db.TransactionDocuments.Any(x => x.TransactionId == i.TransactionId)))
+                .ToListAsync(ct);
+        foreach (var invoice in paid)
+        {
+            try { await FindBookingAsync(invoice, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning("The booking of invoice {Id} could not be looked for ({Kind}).", invoice.Id, ex.GetType().Name);
+            }
+        }
+    }
+
+    private async Task FindBookingAsync(OpenInvoice invoice, CancellationToken ct)
+    {
+        if (Details(invoice) is not { File: { } file } d) return;
+        var scope = await AccessScopeProvider.ComputeAsync(_system, invoice.AddedByUserId, ct);
+        if (!scope.IsAuthenticated) return;
+        var matcher = new PaymentMatchService(new ScopedTo(_system, scope), _payments, _clock);
+        var found = await matcher.FindAsync(invoice.AddedByUserId, new PaymentDetails(d.Recipient, d.Iban, Money(invoice.Cents), invoice.Currency, d.Purpose), ct);
+        var bookings = (found?.Matches ?? [])
+            .Where(m => m is { Kind: "transaction", Strength: "likely", TransactionId: not null } && m.Date >= invoice.PaidDate)
+            .OrderBy(m => m.Date).Select(m => m.TransactionId!.Value).ToList();
+        foreach (var booking in bookings)
+            if (await LinkAsync(invoice, file, booking, ct)) return;
+    }
+
+    /// <summary>Links the booking to the invoice's PDF, unless the booking is linked already or the invoice was linked meanwhile.</summary>
+    private async Task<bool> LinkAsync(OpenInvoice invoice, InvoiceFile file, long transactionId, CancellationToken ct)
+    {
+        string owner;
+        await using (var db = await _system.CreateDbContextAsync(ct))
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+            var booking = await db.Transactions.AsNoTracking().Where(t => t.Id == transactionId && t.AccountId != null)
+                .Select(t => new { t.AccountId, t.OwnerUserId }).FirstOrDefaultAsync(ct);
+            if (booking == null || await db.TransactionDocuments.AnyAsync(x => x.TransactionId == transactionId, ct)) return false;
+            // unchanged since it was read: not linked, or linked to a booking that's gone
+            if (await db.OpenInvoices.Where(i => i.Id == invoice.Id && i.TransactionId == invoice.TransactionId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(i => i.TransactionId, transactionId), ct) != 1)
+                return false;
+            owner = await db.Accounts.AsNoTracking().Where(a => a.Id == booking.AccountId).Select(a => a.OwnerUserId).FirstOrDefaultAsync(ct) ?? booking.OwnerUserId;
+            db.TransactionDocuments.Add(new TransactionDocument
+            {
+                TransactionId = transactionId,
+                AccountId = booking.AccountId!.Value,
+                OwnerUserId = owner,
+                Fingerprint = invoice.Fingerprint,
+                EncryptedFile = _links.Encrypt(invoice.Fingerprint, file),
+                CreatedAt = Now,
+            });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        Publish(owner);
+        return true;
     }
 
     /// <summary>A payment was accepted: the open invoices with the same IBAN, amount and purpose that the payer sees are paid.</summary>

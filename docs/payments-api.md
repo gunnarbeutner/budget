@@ -108,12 +108,19 @@ orders and scheduled transfers of every account that the user who added it can s
 count). It's checked when the invoice is added and after every bank sync. When a payment with the same IBAN, amount
 and purpose is `accepted`, the open invoices the payer can see are paid too.
 
+**The booking's PDF.** When OpenBudget knows which booking paid an invoice with a `file`, that booking links to the
+PDF in Seafile (`{Seafile:BaseUrl}/lib/{libraryId}/file{path}`), in the booking list and its details, for whoever
+sees the booking's account. A booking matched when paying it is linked right away. After a payment, a scheduled
+transfer or a standing order, each bank sync looks for its booking for 60 days after it was paid, with the same
+`likely` rules, from the day it was paid on. A booking links to one invoice, and an invoice to one booking. The link
+stays when the invoice is deleted a year later, and goes with the booking. `GET /invoices` doesn't show it.
+
 **Scheduled and cash flow.** Open invoices are listed under "Expected" in the Scheduled view of each project the
 account is in, on their due date, or today without one. Whoever may edit the account's bookings can dismiss them
 there ("Already paid"). The cash flow expects them on their due date, or tomorrow when it has passed or there's none,
 but only on accounts that are Exclusive to the project, as invoices have no category.
 
-**Stored data.** The recipient, IBAN, purpose, invoice number and file are encrypted with `OPENBUDGET_SECRETS_KEY`;
+**Stored data.** The recipient, IBAN, purpose, invoice number and file (also the booking's copy) are encrypted with `OPENBUDGET_SECRETS_KEY`;
 the amount, due date and state aren't. Paid and dismissed invoices are kept for a year, so the same PDF isn't added
 again, and then deleted.
 

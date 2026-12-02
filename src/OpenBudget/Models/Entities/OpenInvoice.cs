@@ -62,6 +62,12 @@ public class OpenInvoice
     /// <summary>The date of the booking, order or payment that paid it.</summary>
     public DateOnly? PaidDate { get; set; }
 
+    /// <summary>
+    /// The booking that paid it, once found (<see cref="TransactionDocument"/>). Until then a paid invoice with a file is
+    /// looked for after each bank sync, for <see cref="OpenBudget.Payments.InvoiceStore.LinkDays"/> days after <see cref="PaidDate"/>.
+    /// </summary>
+    public long? TransactionId { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

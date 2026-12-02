@@ -412,4 +412,7 @@
   <data name="Tx_Suggested" xml:space="preserve">
     <value>Vorgeschlagen — in der Buchung bestätigen oder eine andere Kategorie wählen</value>
   </data>
+  <data name="Tx_Invoice" xml:space="preserve">
+    <value>Rechnung: {0}</value>
+  </data>
 </root>

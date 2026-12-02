@@ -193,4 +193,10 @@
   <data name="Transfer_Choose" xml:space="preserve">
     <value>Die Gegenbuchung dieser Umbuchung:</value>
   </data>
+  <data name="Invoice" xml:space="preserve">
+    <value>Rechnung</value>
+  </data>
+  <data name="Invoice_Title" xml:space="preserve">
+    <value>Rechnung: {0}</value>
+  </data>
 </root>
