@@ -131,6 +131,7 @@ internal sealed class PaymentRig : IDisposable
         StableFor = TimeSpan.FromMilliseconds(1),
         SettleTime = TimeSpan.FromMilliseconds(150),
         UnknownPageAfter = TimeSpan.FromMilliseconds(100),
+        CheckboxWait = TimeSpan.FromMilliseconds(20),
         OpenLimit = TimeSpan.FromMilliseconds(600),
         QueueLimit = TimeSpan.FromSeconds(5),
     };

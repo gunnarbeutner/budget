@@ -16,7 +16,7 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261202044252_InvoiceLinks";
+    public override string LastMigrationId => "20261202060800_PaymentMessages";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1445,6 +1445,9 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("EncryptedDetails")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("EncryptedMessage")
+                    .HasColumnType("TEXT");
+
                 b.Property<DateOnly>("ExecutionDate")
                     .HasColumnType("TEXT");
 
@@ -1469,6 +1472,9 @@ partial class BudgetDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("State")
                     .HasColumnType("INTEGER");
+
+                b.Property<DateOnly?>("SuggestedDate")
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("TransferType")
                     .HasMaxLength(200)

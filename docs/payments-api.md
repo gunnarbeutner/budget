@@ -44,7 +44,7 @@ refused.
 | `GET /accounts` | The accounts the user can pay from (see [Accounts shared through a project](#accounts-shared-through-a-project)). Each has `id`, `name`, `bank`, `ibanEnd`, `project` (a project the user sees it in, preferring a shared one, or `null`) and `shared` (`true` when it belongs to someone else). |
 | `POST /matches` | Standing orders, scheduled transfers, transactions (any age if they are clearly for this invoice, otherwise 180 days) and own open or `unknown` payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
 | `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. It's `409 duplicate` only while the user has an open payment with the same IBAN, amount and purpose. `allowDuplicate` is required but does nothing. |
-| `GET /payments/{uuid}` | The state, and whether to approve. It still returns the result after the details were deleted. |
+| `GET /payments/{uuid}` | The state, and whether to approve. It still returns the result after the details were deleted. See [What ING said](#what-ing-said). |
 | `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted. |
 | `GET /invoices` | The open invoices on every account the user can see. See [Invoices to pay](#invoices-to-pay). |
 | `PUT /invoices/{fingerprint}` | Adds an invoice (`201`), or returns the one with this fingerprint on an account the user sees (`200`, unchanged). |
@@ -64,6 +64,20 @@ number after it is compared. A customer number (`KdNr.`) alone never counts.
 FinTS (HKCDB and HKCSB), even if it was empty. `null` means that they aren't known. Orders read from ING's website don't
 change these times. After a payment is `accepted` or `unknown`, the regular background sync refreshes its account
 once, if background syncs are on and allowed for that login. Otherwise, the next regular sync does it.
+
+## What ING said
+
+A payment's answer has `message` (a string or `null`) and `suggestedDate` (`yyyy-MM-dd` or `null`):
+
+- **Reason `refused`** (state `failed`): ING showed the transfer form again with fields marked invalid, so it wasn't
+  submitted. `message` is what ING wrote next to those fields. `suggestedDate` is the last date (`dd.MM.yyyy`) in it
+  that's after the requested one, such as the next working day.
+- **On an unknown page after submitting** (an error page, or the approval page saying the approval was declined),
+  `message` is the page's main visible text. The payment stays `unknown`, as before.
+
+OpenBudget never reads ING's wording: it only passes the text on. It's single-spaced, cut to 300 characters, and IBANs
+and the payment's recipient, amount, purpose and reference are replaced by `…`. It's stored encrypted, shown only to the
+payment's owner, never logged, and deleted with the details.
 
 ## Accounts shared through a project
 
@@ -132,6 +146,18 @@ again, and then deleted.
   account, it stops.
 - Afterwards, it only reads the page. If it isn't sure of the result, the payment becomes `unknown`, never `failed`.
   ING's pages for rejected and expired transfers haven't been seen, so these are `unknown` too.
+- **ING's instant transfer is always turned off.** Once a date is filled in, ING shows a ticked checkbox for it.
+  OpenBudget unticks it and reads it back. The form may have no checkbox, but if it has more than one, or one stays
+  ticked, OpenBudget stops before Next.
+- **A refused form is the one exception to `unknown`.** If, right after Next, the form is still there (the same
+  address, with all six fields) and ING marked fields invalid, the transfer wasn't submitted, so the payment is
+  `failed` with reason `refused`. That's certain because: the form had no marked field just before the click (it
+  would have stopped then, also as `refused`, without clicking); nobody else had the page yet; the same marks are read
+  twice, on the loaded form; and a form that ING shows again with errors is one it didn't accept. Every other page after
+  Next, or a form without marks, is read as before, and ends `unknown` if nothing better is known.
+- A field counts as marked when it has `aria-invalid="true"`, or it or an element between it and its form has a class
+  ending in `error` or `invalid` (such as `has-error` or `…--error`). This is one place in the code
+  (`IngTransferPage.FieldErrorJs`). ING's real markup for it hasn't been read in code yet.
 - It says to approve only if the summary and the name both match. The purpose may be missing from the summary if
   OpenBudget checked it in the form. If the user submitted the form, the summary must show it.
 - After a restart, nothing continues. Payments that may have been submitted become `unknown`, and others become
@@ -160,11 +186,11 @@ The recipient, IBAN, amount and purpose are encrypted with `OPENBUDGET_SECRETS_K
 If the key changes while a payment is open, new ones are refused with `503`.
 
 Logs contain the payment's ID, its step, fixed page names, the host and numbers of elements. They never contain payment
-details, text from pages, full addresses, tokens or sign-in details.
+details, text from pages (also not ING's messages, which only the payment's owner gets through the API), full addresses, tokens or sign-in details.
 
 ## Limits
 
-- Only scheduled transfers in euros are supported. ING may send them as instant transfers.
+- Only scheduled transfers in euros are supported. ING's instant transfer is always turned off (see above).
 - OpenBudget doesn't read ING's list of scheduled transfers or its Details page. `transferType` is always `null`.
 - Only a full name match is recognised. Everything else is `unclear`, and OpenBudget says not to approve.
 - **The IBAN header on the form hasn't been checked with a real transfer.** Neither have the amount and date formats.

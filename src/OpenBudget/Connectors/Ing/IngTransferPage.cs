@@ -33,10 +33,26 @@ public sealed class TransferStoppedException : Exception
 
     public TransferStoppedException(PaymentReason reason, bool final = false) : base(reason.ToString()) => (Reason, Final) = (reason, final);
 
+    /// <summary>ING refused the form before it was submitted. The message isn't this exception's, so it's never logged.</summary>
+    public TransferStoppedException(TransferRefusal refusal) : base(nameof(PaymentReason.Refused)) =>
+        (Reason, Final, Refusal) = (PaymentReason.Refused, true, refusal);
+
     public PaymentReason Reason { get; }
 
     /// <summary>Something is certainly wrong (another account pays), so the owner isn't asked to go on with this page.</summary>
     public bool Final { get; }
+
+    /// <summary>What ING said, when it refused the form.</summary>
+    public TransferRefusal? Refusal { get; }
+}
+
+/// <summary>
+/// ING showed the form again with fields marked invalid: what it said next to them (cut short, without the payment's
+/// details), and the last date in it after the requested one. Never logged.
+/// </summary>
+public sealed record TransferRefusal(string Message, DateOnly? SuggestedDate)
+{
+    public override string ToString() => nameof(TransferRefusal);
 }
 
 /// <summary>How a value on the page compares with the payment.</summary>
@@ -89,11 +105,87 @@ internal sealed class IngTransferPage
 
     internal static readonly string[] Fields = [RecipientField, IbanField, AmountField, PurposeField, DateField, ReferenceField];
 
+    /// <summary>The longest message kept from a page.</summary>
+    internal const int MessageLength = 300;
+
+    /// <summary>
+    /// The only place that decides whether ING marked a field invalid, and what it said about it (JavaScript, used by
+    /// <see cref="PageScript"/>). <c>marked(e)</c>: <c>aria-invalid="true"</c>, or a class whose last part is "error" or
+    /// "invalid" (<c>error</c>, <c>has-error</c>, <c>g2p-form__row--error</c>, <c>is-invalid</c>…). <c>fieldError(f)</c> is
+    /// null unless the field, or an element between it and its form, is marked. Then it's the visible text tied to the
+    /// field (<c>aria-errormessage</c>, <c>aria-describedby</c>), else that of alerts and error or feedback elements in the
+    /// marked element, else the marked element's own text without labels and form fields. ING's wording is never used.
+    /// </summary>
+    internal const string FieldErrorJs = """
+        const marked = e => e.getAttribute('aria-invalid') === 'true' || Array.from(e.classList).some(c => /(^|[-_])(error|invalid)$/i.test(c));
+        const shown = e => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        const plain = n => n.nodeType === 3 ? n.data
+          : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|INPUT|TEXTAREA|SELECT|OPTION|BUTTON|LABEL)$/.test(n.tagName) || !shown(n) ? ''
+          : ' ' + Array.from(n.childNodes).map(plain).join('') + ' ';
+        const tidy = s => s.replace(/\s+/g, ' ').trim();
+        const errorLike = e => e.getAttribute('role') === 'alert' || Array.from(e.classList).some(c => /(error|invalid|feedback)/i.test(c));
+        const fieldError = f => {
+          const form = f.form || f.closest('form');
+          let mark = null;
+          for (let e = f; e && e !== form && e !== document.body; e = e.parentElement) if (marked(e)) { mark = e; break; }
+          if (!mark) return null;
+          const ids = ((f.getAttribute('aria-errormessage') || '') + ' ' + (f.getAttribute('aria-describedby') || '')).split(/\s+/).filter(Boolean);
+          let text = tidy(ids.map(id => document.getElementById(id)).filter(e => e && shown(e)).map(plain).join(' '));
+          const box = mark === f ? f.parentElement : mark;
+          if (!text && box) {
+            const found = Array.from(box.querySelectorAll('*')).filter(e => !e.contains(f) && errorLike(e));
+            text = tidy(found.filter(e => !found.some(o => o !== e && o.contains(e))).map(plain).join(' '));
+          }
+          if (!text && box) text = tidy(plain(box));
+          return text;
+        };
+        """;
+
+    /// <summary>
+    /// The transfer form's checkboxes (JavaScript): every checkbox inside the <c>form</c> element that holds the
+    /// recipient's field, hidden or not. ING's instant-transfer checkbox is the only one seen there.
+    /// </summary>
+    internal const string CheckboxesJs = """
+        const boxes = () => {
+          const f = document.querySelectorAll('[name="view:panel:form:zahlungsempfaenger:zahlungsempfaenger"]');
+          const form = f.length === 1 ? (f[0].form || f[0].closest('form')) : null;
+          return form ? Array.from(form.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) : [];
+        };
+        const ticked = e => e.matches('input') ? e.checked : e.getAttribute('aria-checked') === 'true';
+        """;
+
+    /// <summary>
+    /// Unticks the form's checkbox if there's exactly one and it's ticked, like a click. Returns how many there are. The
+    /// argument isn't used.
+    /// </summary>
+    internal const string UntickScript = "() => { " + CheckboxesJs + """
+          const all = boxes();
+          if (all.length === 1 && ticked(all[0])) all[0].click();
+          return String(all.length);
+        }
+        """;
+
+    /// <summary>
+    /// The main visible text of any page, through open shadow roots: the one <c>main</c> element's, or the body's. It's
+    /// only passed to the payment's owner, never logged. The argument isn't used.
+    /// </summary>
+    internal const string MainTextScript = """
+        () => {
+          const shown = e => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          const text = n => n.nodeType === 3 ? n.data
+            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON|NAV|HEADER|FOOTER)$/.test(n.tagName)
+              || (getComputedStyle(n).display !== 'contents' && !shown(n)) ? ''
+            : ' ' + (n.shadowRoot ? Array.from(n.shadowRoot.childNodes).map(text).join('') : '') + Array.from(n.childNodes).map(text).join('') + ' ';
+          const main = document.querySelectorAll('main');
+          return JSON.stringify({ origin: location.origin, text: text(main.length === 1 ? main[0] : document.body || document.documentElement) });
+        }
+        """;
+
     /// <summary>
     /// Describes a banking page: its address without the query, the title, and how often the elements the app uses
     /// occur. The argument isn't used.
     /// </summary>
-    internal const string PageScript = "() => { const usable = " + PuppeteerBrowserSession.UsableJs + """
+    internal const string PageScript = "() => { " + FieldErrorJs + CheckboxesJs + " const usable = " + PuppeteerBrowserSession.UsableJs + """
           ;
           const all = s => Array.from(document.querySelectorAll(s));
           const names = ['zahlungsempfaenger:zahlungsempfaenger', 'ibanBic:container:ibanBic:ibanBic', 'betrag:betrag',
@@ -102,13 +194,18 @@ internal sealed class IngTransferPage
             const found = all('[name="view:panel:form:' + n + '"]');
             return found.length === 1 && usable(found[0], false) ? found[0].value : null;
           });
+          const invalid = names.map(n => {
+            const found = all('[name="view:panel:form:' + n + '"]');
+            return found.length === 1 ? fieldError(found[0]) : null;
+          });
+          const checks = boxes();
           const next = all('button[name="buttons:next"][type="submit"]');
           const nextAll = all('[name="buttons:next"]');
           const header = all('.g2p-banking-header__account__iban');
           return JSON.stringify({
             origin: location.origin, path: location.pathname, title: document.title, ready: document.readyState !== 'loading',
             overview: all('.g2p-account__row, .quicklinks__postbox').length, container: all('.content-container').length,
-            values: fields, next: next.length === 1 && nextAll.length === 1 && usable(next[0], false),
+            values: fields, invalid, checkboxes: checks.length, ticked: checks.filter(ticked).length, next: next.length === 1 && nextAll.length === 1 && usable(next[0], false),
             headers: header.length, payingAccount: header.length === 1 && usable(header[0], false) ? header[0].textContent : null,
           });
         }
@@ -197,8 +294,12 @@ internal sealed class IngTransferPage
 
     /// <summary>A banking page as <see cref="PageScript"/> describes it.</summary>
     private sealed record PageState(
-        string Origin, string Path, string Title, bool Ready, int Overview, int Container, string?[] Values, bool Next, int Headers, string? PayingAccount)
+        string Origin, string Path, string Title, bool Ready, int Overview, int Container, string?[] Values, bool Next, int Headers, string? PayingAccount,
+        string?[]? Invalid = null, int Checkboxes = 0, int Ticked = 0)
     {
+        /// <summary>What ING said next to each field it marked invalid ("" when it said nothing readable).</summary>
+        public string[] Errors() => Invalid?.OfType<string>().ToArray() ?? [];
+
         public override string ToString() => nameof(PageState);
     }
 
@@ -304,6 +405,37 @@ internal sealed class IngTransferPage
         }
         // The page may still react to the last value (with its own requests).
         await Task.Delay(_options.StableFor, ct);
+        await UntickAsync(ct);
+    }
+
+    /// <summary>
+    /// ING shows a ticked checkbox for an instant transfer once the date is filled in. Those often fail at ING, so it's
+    /// always unticked and read back. It may never appear. Several checkboxes, or one that stays ticked, stop the app.
+    /// </summary>
+    private async Task UntickAsync(CancellationToken ct)
+    {
+        var until = DateTime.UtcNow + _options.CheckboxWait;
+        while (true)
+        {
+            var count = await StepAsync(_browser.ReadAsync(UntickScript, ""), ct);
+            if (count is not ("0" or "1"))
+            {
+                _log.LogWarning("Payment: the form has {Count} checkboxes.", count == null ? "unreadable" : count.Length > 3 ? "many" : count);
+                throw new TransferStoppedException(PaymentReason.PageChanged);
+            }
+            if (count == "1")
+            {
+                await Task.Delay(_options.StableFor, ct);
+                if (await PageAsync(ct) is not { Checkboxes: 1, Ticked: 0 })
+                {
+                    _log.LogWarning("Payment: the instant transfer could not be turned off.");
+                    throw new TransferStoppedException(PaymentReason.PageChanged);
+                }
+                return;
+            }
+            if (DateTime.UtcNow >= until) return;
+            await Task.Delay(_options.PollInterval, ct);
+        }
     }
 
     /// <summary>Reads the form back: every value and the paying account must be right, or the app stops.</summary>
@@ -311,6 +443,10 @@ internal sealed class IngTransferPage
     {
         var page = await PageAsync(ct);
         if (page == null || !IsForm(page)) throw new TransferStoppedException(PaymentReason.PageChanged);
+        // ING already refused something (before anything was submitted): the payment fails with its message.
+        if (page.Errors() is { Length: > 0 } refused) throw new TransferStoppedException(Refusal(refused, d, date, reference));
+        // An instant transfer, or a checkbox nobody knows: never submitted.
+        if (page.Checkboxes > 1 || page.Ticked > 0) throw new TransferStoppedException(PaymentReason.PageChanged);
         switch (Account(page, payingIban))
         {
             case TransferMatch.Different: throw new TransferStoppedException(PaymentReason.AccountMismatch, final: true);
@@ -337,6 +473,84 @@ internal sealed class IngTransferPage
     {
         if (!await StepAsync(_browser.ClickOnlyAsync(NextSelector), ct))
             _log.LogWarning("Payment: the button on the form could not be clicked.");
+    }
+
+    /// <summary>
+    /// Right after the click on Next: whether ING showed the form again with fields marked invalid, which means it refused
+    /// it and nothing was submitted. That's certain only because <see cref="CheckAsync"/> found no marked field just
+    /// before the click, nobody else had the page, and the same marks are read twice on the loaded form, with the fields
+    /// still there. Null as soon as the page is another one, or when the form stays without marks until
+    /// <see cref="PaymentOptions.PageTimeout"/>: then the usual reading of the result decides. Never clicks or types.
+    /// </summary>
+    public async Task<TransferRefusal?> RefusalAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct)
+    {
+        var until = DateTime.UtcNow + _options.PageTimeout;
+        var seen = ""; // the marks read before, or none
+        while (DateTime.UtcNow < until && _browser.IsConnected)
+        {
+            var page = await PageAsync(ct);
+            if (page == null && IngSites.Origin(_browser.Url) != IngSites.Origin(_sites.Banking)) return null;
+            if (page is { Ready: true } && !IsForm(page)) return null;
+            if (page is { Ready: true } && page.Errors() is { Length: > 0 } errors)
+            {
+                var key = "\u0001" + string.Join('\u0001', errors);
+                if (seen == key)
+                {
+                    _log.LogInformation("Payment: ING refused {Count} fields of the form.", errors.Length);
+                    return Refusal(errors, d, date, reference);
+                }
+                seen = key;
+                await Task.Delay(_options.StableFor, ct);
+                continue;
+            }
+            seen = "";
+            await Task.Delay(_options.PollInterval, ct);
+        }
+        return null;
+    }
+
+    /// <summary>The refusal from what ING said next to the fields.</summary>
+    private static TransferRefusal Refusal(string[] errors, PaymentDetails d, DateOnly date, string reference)
+    {
+        var message = Clean(string.Join(" ", errors.Where(e => e.Length > 0).Distinct(StringComparer.Ordinal)), d, reference);
+        return new TransferRefusal(message, SuggestedDate(message, date));
+    }
+
+    /// <summary>The last date (dd.MM.yyyy) in the text after <paramref name="requested"/>, or null.</summary>
+    internal static DateOnly? SuggestedDate(string text, DateOnly requested) =>
+        Regex.Matches(text, @"(?<![0-9])[0-9]{2}\.[0-9]{2}\.[0-9]{4}(?![0-9])", RegexOptions.None, TimeSpan.FromSeconds(1))
+            .Select(m => Date(m.Value)).OfType<DateOnly>().LastOrDefault(x => x > requested) is var found && found != default ? found : null;
+
+    /// <summary>
+    /// Text from a page for the payment's owner: spaces made single, without IBANs or any of the payment's details, cut
+    /// to <see cref="MessageLength"/> characters.
+    /// </summary>
+    internal static string Clean(string text, PaymentDetails d, string reference)
+    {
+        var s = Regex.Replace(text, @"\s+", " ", RegexOptions.None, TimeSpan.FromSeconds(1)).Trim();
+        s = Regex.Replace(s, @"\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}\b", "…", RegexOptions.None, TimeSpan.FromSeconds(1));
+        foreach (var value in new[] { d.Recipient, d.Purpose, reference, d.Amount, d.Amount.Replace('.', ','), Amount(d.Value) })
+            if (value.Trim().Length >= 3) s = s.Replace(value.Trim(), "…", StringComparison.OrdinalIgnoreCase);
+        return s.Length <= MessageLength ? s : string.Concat(s.AsSpan(0, MessageLength - 1).TrimEnd(), "…");
+
+        static string Amount(decimal v) => v.ToString("#,##0.00", CultureInfo.GetCultureInfo("de-DE"));
+    }
+
+    /// <summary>The main visible text of the page, whichever site it's on, made safe with <see cref="Clean"/>; null if there's none.</summary>
+    public async Task<string?> MessageAsync(PaymentDetails d, string reference, CancellationToken ct)
+    {
+        string? json;
+        try { json = await _browser.ReadAsync(MainTextScript, "").WaitAsync(_options.StepTimeout, ct); }
+        catch (TimeoutException) { return null; }
+        if (json == null) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var origin = doc.RootElement.GetProperty("origin").GetString();
+            if (origin != IngSites.Origin(_sites.Banking) && origin != IngSites.Origin(_sites.Apps)) return null;
+            return Clean(doc.RootElement.GetProperty("text").GetString() ?? "", d, reference) is { Length: > 0 } text ? text : null;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
     }
 
     /// <summary>Reads the page after the form was submitted, without touching it.</summary>

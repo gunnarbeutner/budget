@@ -172,6 +172,115 @@ public sealed class PaymentRunTests : IAsyncLifetime
         Assert.Equal(PaymentState.Unknown, (await _rig.PayAsync("b")).State);
     }
 
+    // ---- ING's instant transfer and refusals ----
+
+    [Fact]
+    public async Task A_ticked_instant_transfer_is_unticked_before_Next()
+    {
+        (Bank.Checkboxes, Bank.Ticked) = (1, true);
+        var p = await _rig.PayAsync();
+        Assert.Equal(PaymentState.Accepted, p.State);
+        Assert.False(Bank.Ticked);
+        Assert.Equal((1, 1), (Bank.Unticks, Bank.NextClicks));
+
+        // an unticked one is left alone
+        Assert.Equal(PaymentState.Accepted, (await _rig.PayAsync("b")).State);
+        Assert.Equal((1, 2), (Bank.Unticks, Bank.NextClicks));
+    }
+
+    [Theory]
+    [InlineData(2, false, true)]
+    [InlineData(2, true, true)]
+    [InlineData(1, true, false)]
+    public async Task Several_checkboxes_or_one_that_stays_ticked_stop_before_Next(int checkboxes, bool ticked, bool canUntick)
+    {
+        (Bank.Checkboxes, Bank.Ticked, Bank.CanUntick) = (checkboxes, ticked, canUntick);
+        var p = await _rig.PayAsync();
+        Assert.Equal((PaymentState.Failed, PaymentReason.PageChanged), StateOf(p));
+        Assert.False(p.MayBeSubmitted);
+        Assert.Equal(0, Bank.NextClicks);
+        Assert.Equal(checkboxes == 1 ? 1 : 0, Bank.Unticks);
+    }
+
+    [Fact]
+    public async Task A_field_ING_marks_invalid_after_Next_fails_it_with_its_message_and_the_next_date()
+    {
+        var id = Guid.NewGuid();
+        var request = PaymentRig.Request();
+        var date = DateOnly.ParseExact((string)request["executionDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        string D(DateOnly d) => d.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        Bank.RefuseOnNext[IngTransferPage.DateField] = $"Das gewählte Datum ({D(date)}) ist kein Geschäftstag  für {PaymentRig.Recipient} "
+            + $"(DE89 3704 0044 0532 0130 00). Der nächstmögliche Termin ist der {D(date.AddDays(3))}, nicht der {D(date.AddDays(-1))}.";
+        await _rig.PutAsync(id, request);
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Failed, PaymentReason.Refused), StateOf(p));
+        Assert.Equal(date.AddDays(3), p.SuggestedDate);
+        Assert.Equal(1, Bank.NextClicks);
+        Assert.Equal(FakePage.Form, Bank.Browser.Page);
+        Assert.Single(Bank.Browser.Clicks, IngTransferPage.NextSelector); // nothing else on the page after it, no Ausführen
+
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal(("failed", "refused"), (json.GetProperty("state").GetString(), json.GetProperty("reason").GetString()));
+        Assert.Equal($"Das gewählte Datum ({D(date)}) ist kein Geschäftstag für … (…). Der nächstmögliche Termin ist der {D(date.AddDays(3))}, nicht der {D(date.AddDays(-1))}.",
+            json.GetProperty("message").GetString());
+        Assert.Equal(date.AddDays(3).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), json.GetProperty("suggestedDate").GetString());
+    }
+
+    [Fact]
+    public async Task A_refusal_without_a_later_date_or_text_and_one_before_Next()
+    {
+        Bank.RefuseOnNext[IngTransferPage.AmountField] = "";
+        var p = await _rig.PayAsync();
+        Assert.Equal((PaymentState.Failed, PaymentReason.Refused, (DateOnly?)null), (p.State, p.Reason!.Value, p.SuggestedDate));
+        Assert.Equal("", _rig.Store.Message(p));
+
+        // already marked before Next: never clicked
+        Bank.RefuseOnNext.Clear();
+        Bank.Invalid[IngTransferPage.IbanField] = new string('x', 400);
+        p = await _rig.PayAsync("b");
+        Assert.Equal((PaymentState.Failed, PaymentReason.Refused), StateOf(p));
+        Assert.False(p.MayBeSubmitted);
+        Assert.Equal(1, Bank.NextClicks);
+        Assert.Equal(IngTransferPage.MessageLength, _rig.Store.Message(p)!.Length);
+    }
+
+    [Fact]
+    public async Task An_unknown_page_after_Next_is_unknown_with_its_text()
+    {
+        Bank.AfterNext = FakePage.Other;
+        Bank.MainText = "Ups da ist etwas schief gelaufen. Schalten Sie die Echtzeitüberweisung bitte aus. " + PaymentRig.PayeeIban;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Unknown, PaymentReason.PageChanged), StateOf(p));
+        Assert.Equal(1, Bank.NextClicks);
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal("Ups da ist etwas schief gelaufen. Schalten Sie die Echtzeitüberweisung bitte aus. …", json.GetProperty("message").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("suggestedDate").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_declined_approval_passes_the_pages_text_on()
+    {
+        Bank.AfterApproval = FakePage.Other;
+        Bank.MainText = "Sie haben die Freigabe abgebrochen";
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        Assert.Equal(PaymentState.Unknown, (await _rig.DoneAsync(id)).State);
+        Assert.Equal("Sie haben die Freigabe abgebrochen", (await _rig.GetAsync(id)).Json.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task An_accepted_payment_has_no_message()
+    {
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("message").ValueKind);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("suggestedDate").ValueKind);
+    }
+
     // ---- before Next ----
 
     [Fact]
@@ -682,6 +791,13 @@ public sealed class PaymentLogTests
         await rig.PayAsync(Purpose + " 4", "123.45");
         rig.Bank.Links = _ => 1;
         rig.Bank.Rewrite = (_, v) => v;
+        rig.Bank.RefuseOnNext[IngTransferPage.DateField] = "Seitentext-Geheim 07.12.2099";
+        await rig.PayAsync(Purpose + " refused", "123.45");
+        rig.Bank.RefuseOnNext.Clear();
+        rig.Bank.AfterNext = FakePage.Other;
+        rig.Bank.MainText = "Seitentext-Geheim Ups";
+        await rig.PayAsync(Purpose + " other", "123.45");
+        rig.Bank.AfterNext = FakePage.Approval;
         foreach (var at in new[] { "navigate", "html", "type", "click next", "result" })
         {
             rig.Bank.Before = (step, b) => step == at ? throw new InvalidOperationException($"Seitentext-Geheim {b.Url}") : Task.CompletedTask;
@@ -699,6 +815,7 @@ public sealed class PaymentLogTests
             PaymentRig.Pin, PaymentRig.Username, "cookie-secret", token, "0123456789abcdef0123456789abcdef", "umsatzanzeige", "zahlungsverkehr?",
         })
             Assert.DoesNotContain(lines, l => l.Contains(secret, StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("07.12.2099", StringComparison.Ordinal) || l.Contains("Ups", StringComparison.Ordinal));
 
         // and the database only holds them encrypted
         await using var db = await rig.Host.System.CreateDbContextAsync();

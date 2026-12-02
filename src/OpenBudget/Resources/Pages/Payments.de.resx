@@ -193,6 +193,9 @@
   <data name="Reason_UserTookOver" xml:space="preserve">
     <value>Du hast übernommen.</value>
   </data>
+  <data name="Reason_Refused" xml:space="preserve">
+    <value>ING hat die Überweisung abgelehnt, bevor sie eingereicht wurde.</value>
+  </data>
   <data name="Reason_BankError" xml:space="preserve">
     <value>Die ING hat einen Fehler gemeldet.</value>
   </data>

@@ -93,7 +93,7 @@ public static class PaymentsApiEndpoints
             var request = new PaymentRequest(accountId, details, dateText);
 
             // A repeated request gets its payment, even if it wouldn't be valid any more (its date has passed, say).
-            if (await store.FindExistingAsync(userId, paymentId, request, ct) is { } known) return Created(known.Result, known.Payment);
+            if (await store.FindExistingAsync(userId, paymentId, request, ct) is { } known) return Created(store, known.Result, known.Payment);
 
             if (PaymentValidation.Invalid(details) is { } invalid) return Invalid(invalid);
             if (PaymentValidation.ExecutionDate(dateText, time.GetUtcNow()) is not { } date) return Invalid("executionDate");
@@ -104,12 +104,12 @@ public static class PaymentsApiEndpoints
             // Not cancelled when the client hangs up: a payment that was saved must also start.
             var (result, payment) = await store.CreateAsync(userId, paymentId, request, date, account.Id, account.LoginId, CancellationToken.None);
             if (result == PaymentCreation.Created) payments.Start(payment!);
-            return Created(result, payment);
+            return Created(store, result, payment);
         });
 
         api.MapGet("/payments/{id}", async (string id, HttpContext http, PaymentStore store, CancellationToken ct) =>
             Guid.TryParseExact(id, "D", out var paymentId) && await store.GetAsync(UserId(http), paymentId, ct) is { } payment
-                ? Results.Ok(View(payment))
+                ? Results.Ok(View(store, payment))
                 : NotFound());
 
         api.MapPost("/payments/{id}/cancel", async (string id, HttpContext http, PaymentService payments, PaymentStore store) =>
@@ -117,7 +117,7 @@ public static class PaymentsApiEndpoints
             if (!Guid.TryParseExact(id, "D", out var paymentId)) return NotFound();
             await payments.CancelAsync(UserId(http), paymentId);
             return await store.GetAsync(UserId(http), paymentId) is not { } payment ? NotFound()
-                : payment.State == PaymentState.Cancelled ? Results.Ok(View(payment))
+                : payment.State == PaymentState.Cancelled ? Results.Ok(View(store, payment))
                 : Error(StatusCodes.Status409Conflict, "too_late", "The payment can't be cancelled any more.");
         });
 
@@ -206,23 +206,26 @@ public static class PaymentsApiEndpoints
 
         api.Map("/{**rest}", NotFound);
 
-        IResult Created(PaymentCreation result, Payment? payment) => result switch
+        IResult Created(PaymentStore store, PaymentCreation result, Payment? payment) => result switch
         {
-            PaymentCreation.Created => Results.Json(View(payment!), statusCode: StatusCodes.Status202Accepted),
-            PaymentCreation.Existing => Results.Ok(View(payment!)),
+            PaymentCreation.Created => Results.Json(View(store, payment!), statusCode: StatusCodes.Status202Accepted),
+            PaymentCreation.Existing => Results.Ok(View(store, payment!)),
             PaymentCreation.IdConflict => Error(StatusCodes.Status409Conflict, "id_conflict", "This ID was already used."),
             PaymentCreation.Duplicate => Error(StatusCodes.Status409Conflict, "duplicate", "A payment with the same IBAN, amount and purpose is still open.",
                 existing: payment),
             _ => Unavailable(),
         };
 
-        object View(Payment p) => new
+        object View(PaymentStore store, Payment p) => new
         {
             id = p.Id.ToString("D"),
             state = PaymentText.Of(p.State),
             approve = PaymentText.Approve(p),
             reason = p.Reason is { } reason ? PaymentText.Of(reason) : null,
             nameCheck = p.NameCheck is { } name ? PaymentText.Of(name) : null,
+            // ING's own words for the owner (never logged): why it refused the form, or what an unknown page said
+            message = store.Message(p),
+            suggestedDate = p.SuggestedDate,
             transferType = p.TransferType,
             executionDate = p.ExecutionDate,
             openUrl = publicUrl + "/payments/" + p.Id.ToString("D"),

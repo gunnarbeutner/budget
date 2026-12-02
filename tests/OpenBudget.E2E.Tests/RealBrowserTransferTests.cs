@@ -35,6 +35,9 @@ public sealed class RealBrowserTransferTests
     /// <summary>Changes the form's page.</summary>
     private Func<string, string> _form = html => html;
 
+    /// <summary>When set, ING refuses a submitted form: the form again, changed by this.</summary>
+    private Func<string, string>? _refuse;
+
     /// <summary>Changes the page on the other host.</summary>
     private Func<string, string> _result = html => html;
 
@@ -49,6 +52,7 @@ public sealed class RealBrowserTransferTests
         (_submits, _submitted, _confirmed) = (0, "", false);
         _form = html => html;
         _result = html => html;
+        _refuse = null;
         _serving = Task.WhenAll(ServeAsync(_banking, Banking), ServeAsync(_apps, _ => _result(Apps())));
     }
 
@@ -102,11 +106,29 @@ public sealed class RealBrowserTransferTests
             case "/app/zahlungsverkehr/ueberweisung_giro" when ctx.Request.HttpMethod == "POST":
                 using (var reader = new StreamReader(ctx.Request.InputStream)) _submitted = reader.ReadToEnd();
                 Interlocked.Increment(ref _submits);
+                if (_refuse != null) return _refuse(_form(Form()));
                 ctx.Response.Redirect(new Uri(_sites.Apps, "zahlungsverkehr?iban=" + PayingIban).ToString());
                 return null;
             case "/app/zahlungsverkehr/ueberweisung_giro":
-                const string P = "view:panel:form:";
-                return _form(Html("ING Internetbanking", $"""
+                return _form(Form());
+            default:
+                return Html("Other", "other");
+        }
+    }
+
+    private const string P = "view:panel:form:";
+
+    /// <summary>A checkbox for an instant transfer that appears ticked once a date is typed, like ING's.</summary>
+    private const string Instant = """
+        <script>document.querySelector('[name="view:panel:form:ausfuehrungsdatum:ausfuehrungsdatum"]').addEventListener('input', () => setTimeout(() => {
+          if (document.getElementById('instant')) return;
+          const row = document.createElement('div');
+          row.innerHTML = '<label id="instant" style="position:relative"><input type="checkbox" name="view:panel:form:echtzeit:echtzeit" style="opacity:0;position:absolute" checked><span>Als kostenlose Echtzeitüberweisung ausführen</span></label>';
+          document.querySelector('form').append(row);
+        }, 200));</script>
+        """;
+
+    private static string Form() => Html("ING Internetbanking", $"""
                     <div class="g2p-banking-header__account__iban">DE02 5001 0517 0137 0750 30</div>
                     <div class="content-container" style="padding-top:1200px"><form method="post">
                     <select name="{P}vorlage:vorlage"><option>-</option></select>
@@ -119,11 +141,7 @@ public sealed class RealBrowserTransferTests
                     <input maxlength="35" name="{P}e2eReferenz:e2eReferenz">
                     <button type="submit" name="buttons:cancel">Abbrechen</button><button type="submit" name="buttons:next">Weiter</button>
                     </form></div>
-                    """));
-            default:
-                return Html("Other", "other");
-        }
-    }
+                    """);
 
     /// <summary>The result of the name check, which ING shows inside the recipient's value.</summary>
     private const string Note = "<ing-notification-inline type=\"success\">Der Name stimmt mit dem Kontoinhaber überein.</ing-notification-inline>";
@@ -258,6 +276,88 @@ public sealed class RealBrowserTransferTests
         }
         Assert.That(_submits, Is.Zero);
     }
+
+    private static Func<string, string> WithInstant(int count = 1) =>
+        h => h.Replace("</body>", string.Concat(Enumerable.Range(0, count).Select(i => Instant.Replace("instant", "instant" + i, StringComparison.Ordinal)))
+            + "</body>", StringComparison.Ordinal);
+
+    [Test]
+    public Task A_ticked_instant_transfer_appearing_after_the_date_is_unticked() => WithPageAsync(async (page, browser) =>
+    {
+        _form = WithInstant();
+        await FillAndCheckAsync(page);
+        Assert.That(await browser.ReadAsync("() => String(document.querySelectorAll('input[type=checkbox]:checked').length + '/' + document.querySelectorAll('input[type=checkbox]').length)", ""),
+            Is.EqualTo("0/1"));
+        await page.ClickNextAsync(CancellationToken.None);
+        Assert.That(await page.RefusalAsync(Details, Date, Reference, CancellationToken.None), Is.Null);
+        Assert.That(_submits, Is.EqualTo(1));
+        Assert.That(HttpUtility.ParseQueryString(_submitted)["view:panel:form:echtzeit:echtzeit"], Is.Null, "sent as an ordinary transfer");
+    });
+
+    [Test]
+    public async Task Two_checkboxes_or_one_ticked_again_stop_before_Next()
+    {
+        _form = WithInstant(2);
+        await WithPageAsync(async (page, _) => Assert.That(await StopAsync(() => FillAndCheckAsync(page)), Is.EqualTo("PageChanged")));
+        // ticked again by the page after it was unticked: CheckAsync notices
+        _form = h => WithInstant()(h).Replace("</body>",
+            "<script>setInterval(() => document.querySelectorAll('input[type=checkbox]').forEach(c => c.checked = true), 20)</script></body>", StringComparison.Ordinal);
+        await WithPageAsync(async (page, _) => Assert.That(await StopAsync(() => FillAndCheckAsync(page)), Is.EqualTo("PageChanged")));
+        Assert.That(_submits, Is.Zero);
+    }
+
+    private const string DateInput = "<input name=\"view:panel:form:ausfuehrungsdatum:ausfuehrungsdatum\" value=\"01.01.2027\">";
+    private const string Refusal = "Das gewählte Datum ist kein Geschäftstag. Der nächstmögliche Ausführungstermin nach dem gewählten Datum ist der 18.01.2027.";
+
+    [Test]
+    public async Task A_field_marked_invalid_after_Next_is_a_refusal_with_its_text_and_date()
+    {
+        foreach (var (name, marked) in new (string, string)[]
+        {
+            ("aria", $"""<span><input aria-invalid="true" aria-describedby="hint err" name="{P}ausfuehrungsdatum:ausfuehrungsdatum" value="15.01.2027"><span id="hint" style="display:none">TT.MM.JJJJ</span><span id="err">{Refusal}</span></span>"""),
+            ("row class", $"""<div class="g2p-form__row g2p-form__row--error"><label>Ausführungsdatum</label>{DateInput}<div class="g2p-form__error-text"><p>{Refusal}</p></div></div>"""),
+            ("wicket", $"""<div class="error"><label>Datum</label>{DateInput}<ul class="feedbackPanel"><li class="feedbackPanelERROR"><span>{Refusal}</span></li></ul></div>"""),
+        })
+        {
+            _refuse = h => h.Replace(DateInput, marked, StringComparison.Ordinal);
+            await WithPageAsync(async (page, _) =>
+            {
+                await FillAndCheckAsync(page);
+                await page.ClickNextAsync(CancellationToken.None);
+                var refusal = await page.RefusalAsync(Details, Date, Reference, CancellationToken.None);
+                Assert.That(refusal, Is.EqualTo(new TransferRefusal(Refusal, new DateOnly(2027, 1, 18))), name);
+                Assert.That(await ResultAsync(page), Is.EqualTo(TransferResult.None));
+            });
+        }
+        Assert.That(_submits, Is.EqualTo(3));
+    }
+
+    [Test]
+    public async Task A_field_marked_invalid_before_Next_is_never_submitted()
+    {
+        _form = h => h.Replace(DateInput, $"""<div class="has-error">{DateInput}<span role="alert">kein Geschäftstag {Details.Iban}</span></div>""", StringComparison.Ordinal);
+        await WithPageAsync(async (page, _) =>
+        {
+            await page.OpenFormAsync(PayingIban, CancellationToken.None);
+            await page.FillAsync(Details, Date, Reference, CancellationToken.None);
+            var ex = Assert.ThrowsAsync<TransferStoppedException>(() => page.CheckAsync(Details, Date, Reference, PayingIban, CancellationToken.None));
+            Assert.That(ex!.Refusal, Is.EqualTo(new TransferRefusal("kein Geschäftstag …", null)));
+        });
+        Assert.That(_submits, Is.Zero);
+    }
+
+    [Test]
+    public Task An_error_page_on_the_other_host_is_no_refusal_but_its_text_is_read() => WithPageAsync(async (page, _) =>
+    {
+        _result = _ => Html("ING", "<header>Menü</header><main><h1>Ups da ist etwas schief gelaufen</h1><p>Schalten Sie die Echtzeitüberweisung bitte aus und versuchen Sie es erneut.</p><button>OK</button></main>");
+        await FillAndCheckAsync(page);
+        await page.ClickNextAsync(CancellationToken.None);
+        Assert.That(await page.RefusalAsync(Details, Date, Reference, CancellationToken.None), Is.Null);
+        Assert.That(await ResultAsync(page), Is.EqualTo(TransferResult.None));
+        Assert.That(await page.MessageAsync(Details, Reference, CancellationToken.None),
+            Is.EqualTo("Ups da ist etwas schief gelaufen Schalten Sie die Echtzeitüberweisung bitte aus und versuchen Sie es erneut."));
+        Assert.That(_submits, Is.EqualTo(1));
+    });
 
     [Test]
     public async Task A_covered_button_isnt_clicked_and_a_new_tab_is_noticed()

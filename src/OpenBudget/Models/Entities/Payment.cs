@@ -50,6 +50,9 @@ public enum PaymentReason
     Restarted = 9,
     UserTookOver = 10,
     BankError = 11,
+
+    /// <summary>ING refused the form and showed why next to a field. It was never submitted.</summary>
+    Refused = 12,
 }
 
 /// <summary>
@@ -104,6 +107,15 @@ public class Payment
     public PaymentNameCheck? NameCheck { get; set; }
 
     public PaymentReason? Reason { get; set; }
+
+    /// <summary>
+    /// What ING's page said (a refusal next to a field, or an unknown page), encrypted like the details, cut short and
+    /// without the payment's details. Only for its owner, never logged; deleted with the details.
+    /// </summary>
+    public string? EncryptedMessage { get; set; }
+
+    /// <summary>The next date ING suggested when it refused the requested one.</summary>
+    public DateOnly? SuggestedDate { get; set; }
 
     [MaxLength(200)]
     public string? TransferType { get; set; }

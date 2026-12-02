@@ -193,6 +193,9 @@
   <data name="Reason_UserTookOver" xml:space="preserve">
     <value>You took over.</value>
   </data>
+  <data name="Reason_Refused" xml:space="preserve">
+    <value>ING refused the transfer before it was submitted.</value>
+  </data>
   <data name="Reason_BankError" xml:space="preserve">
     <value>ING reported an error.</value>
   </data>

@@ -58,6 +58,26 @@ internal sealed class FakeTransferBank : IBrowserHost
     /// <summary>Links with each text on the page.</summary>
     public Func<string, int> Links { get; set; } = _ => 1;
 
+    /// <summary>Checkboxes in the form, and whether the first one is ticked (ING's instant transfer).</summary>
+    public int Checkboxes { get; set; }
+
+    public bool Ticked { get; set; }
+
+    /// <summary>Whether a click unticks it.</summary>
+    public bool CanUntick { get; set; } = true;
+
+    /// <summary>Clicks on the checkbox.</summary>
+    public int Unticks;
+
+    /// <summary>What ING says next to each field it marks invalid after Next; the form then stays.</summary>
+    public Dictionary<string, string> RefuseOnNext { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Fields marked invalid on the form right now.</summary>
+    public Dictionary<string, string> Invalid { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The main text of any page.</summary>
+    public string MainText { get; set; } = "Ups da ist etwas schief gelaufen";
+
     /// <summary>The page after Next.</summary>
     public FakePage AfterNext { get; set; } = FakePage.Approval;
 
@@ -176,6 +196,23 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
 
     public async Task<string?> ReadAsync(string function, string argument)
     {
+        if (function == IngTransferPage.UntickScript)
+        {
+            await StepAsync("untick");
+            if (Page != FakePage.Form) return "0";
+            if (bank.Checkboxes == 1 && bank.Ticked)
+            {
+                Actions++;
+                Interlocked.Increment(ref bank.Unticks);
+                if (bank.CanUntick) bank.Ticked = false;
+            }
+            return bank.Checkboxes.ToString(CultureInfo.InvariantCulture);
+        }
+        if (function == IngTransferPage.MainTextScript)
+        {
+            await bank.Before("text", this);
+            return IsConnected ? JsonSerializer.Serialize(new { origin = Url.GetLeftPart(UriPartial.Authority), text = bank.MainText }) : null;
+        }
         if (function == IngTransferPage.LinkScript)
         {
             await StepAsync("link " + argument);
@@ -213,6 +250,9 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         next = Page == FakePage.Form,
         headers = bank.Headers.Count,
         payingAccount = bank.Headers.Count == 1 ? bank.Headers[0] : null,
+        invalid = IngTransferPage.Fields.Select(f => Page == FakePage.Form ? bank.Invalid.GetValueOrDefault(f) : null),
+        checkboxes = Page == FakePage.Form ? bank.Checkboxes : 0,
+        ticked = Page == FakePage.Form && bank.Checkboxes > 0 && bank.Ticked ? 1 : 0,
     });
 
     private string ResultJson()
@@ -254,6 +294,12 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         {
             if (Page != FakePage.Form) return false;
             Interlocked.Increment(ref bank.NextClicks);
+            if (bank.RefuseOnNext.Count > 0)
+            {
+                foreach (var (field, text) in bank.RefuseOnNext) bank.Invalid[field] = text;
+                GoTo(FakePage.Form);
+                return true;
+            }
             GoTo(bank.AfterNext);
             await bank.AfterClick(this);
             return true;

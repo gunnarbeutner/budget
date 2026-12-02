@@ -290,7 +290,7 @@ public sealed class PaymentsApiTests : IAsyncLifetime
         var body = PaymentRig.Request();
         var (status, json) = await _rig.PutAsync(id, body);
         Assert.Equal(HttpStatusCode.Accepted, status);
-        Assert.Equal(["approve", "executionDate", "id", "nameCheck", "openUrl", "reason", "state", "transferType", "updatedAt"],
+        Assert.Equal(["approve", "executionDate", "id", "message", "nameCheck", "openUrl", "reason", "state", "suggestedDate", "transferType", "updatedAt"],
             json.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal(id.ToString("D"), json.GetProperty("id").GetString());
         Assert.Equal((string)body["executionDate"]!, json.GetProperty("executionDate").GetString());

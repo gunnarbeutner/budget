@@ -30,6 +30,9 @@ public sealed class PaymentOptions
     /// <summary>After this long on an unknown page after submitting, the owner is asked to look.</summary>
     public TimeSpan UnknownPageAfter { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long to wait for ING's instant-transfer checkbox after the values were typed. It may never appear.</summary>
+    public TimeSpan CheckboxWait { get; set; } = TimeSpan.FromSeconds(3);
+
     /// <summary>How long the browser stays open for the approval or the owner.</summary>
     public TimeSpan OpenLimit { get; set; } = TimeSpan.FromMinutes(15);
 
@@ -606,10 +609,24 @@ public sealed class PaymentService : IHostedService, IDisposable
                 // It may have clicked: only the page can tell. It never clicks again.
                 _log.LogWarning("Payment {Id}: not known whether the button was clicked.", job.Id);
             }
+            // ING showed the form again with fields marked invalid: it refused it, so nothing was submitted (see
+            // RefusalAsync). Only the app had the page so far, which the store checks too. Its message is never logged.
+            if (await page.RefusalAsync(details, date, reference, job.Token) is { } refusal
+                && await _store.RefusedAsync(job.Id, refusal.Message, refusal.SuggestedDate))
+            {
+                _log.LogInformation("Payment {Id}: refused by the bank.", job.Id);
+                return PaymentReason.Refused;
+            }
         }
         catch (TransferStoppedException ex)
         {
             _log.LogInformation("Payment {Id}: stopped ({Reason}).", job.Id, ex.Reason);
+            // before the click: ING already marked a field invalid
+            if (ex.Refusal is { } refused)
+            {
+                await _store.RefusedAsync(job.Id, refused.Message, refused.SuggestedDate);
+                return PaymentReason.Refused;
+            }
             if (ex.Final) return ex.Reason;
             stopped = ex.Reason;
         }
@@ -637,6 +654,7 @@ public sealed class PaymentService : IHostedService, IDisposable
         var seen = false;
         var reason = stopped ?? PaymentReason.Connection;
         (PaymentApproval, PaymentNameCheck?, PaymentReason?)? saved = null;
+        string? message = null;
         while (DateTime.UtcNow < until)
         {
             if (job.Browser is not { IsConnected: true }) return PaymentReason.Connection;
@@ -691,6 +709,9 @@ public sealed class PaymentService : IHostedService, IDisposable
                     await NextAsync(_store.NeedUserAsync(job.Id, PaymentReason.PageChanged), job);
                     saved = null;
                 }
+                // what the page says (an error, or that the approval was declined), for the owner only, never logged
+                if (asked && !job.TookOver && await page.MessageAsync(details, job.Payment.Reference, job.Token) is { } text && text != message
+                    && await _store.MessageAsync(job.Id, text)) message = text;
             }
             await Task.Delay(_options.PollInterval, job.Token);
         }

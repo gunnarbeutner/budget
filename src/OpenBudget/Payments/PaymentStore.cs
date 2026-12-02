@@ -185,6 +185,35 @@ public sealed class PaymentStore
             s => s.SetProperty(p => p.State, p => p.State == PaymentState.NeedsUser ? PaymentState.NeedsUser : PaymentState.AwaitingApproval)
                 .SetProperty(p => p.Approval, approval).SetProperty(p => p.NameCheck, name).SetProperty(p => p.Reason, reason));
 
+    /// <summary>What ING's page said, or null when there's none or it can't be decrypted. Only for the payment's owner.</summary>
+    public string? Message(Payment payment)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        return payment.EncryptedMessage != null && _secrets.TryDecrypt(payment.EncryptedMessage, MessagePurpose(payment.Id), out var text) ? text : null;
+    }
+
+    private static string MessagePurpose(Guid id) => Purpose + "message:" + id.ToString("D");
+
+    /// <summary>Saves what ING's page said, while the payment is open.</summary>
+    internal Task<bool> MessageAsync(Guid id, string message)
+    {
+        var encrypted = _secrets.Encrypt(message, MessagePurpose(id));
+        return UpdateAsync(id, p => p.State < PaymentState.Unknown, s => s.SetProperty(p => p.EncryptedMessage, encrypted));
+    }
+
+    /// <summary>
+    /// ING refused the form (see <see cref="OpenBudget.Connectors.Ing.TransferRefusal"/>): the transfer wasn't submitted,
+    /// so it fails, even after the click. Only while the app alone has the page (its owner never had control of it).
+    /// </summary>
+    internal Task<bool> RefusedAsync(Guid id, string message, DateOnly? suggestedDate)
+    {
+        var encrypted = _secrets.Encrypt(message, MessagePurpose(id));
+        return UpdateAsync(id, p => p.State == PaymentState.Filling || p.State == PaymentState.Checking || p.State == PaymentState.Submitting,
+            s => s.SetProperty(p => p.State, PaymentState.Failed).SetProperty(p => p.Reason, PaymentReason.Refused)
+                .SetProperty(p => p.EncryptedMessage, encrypted).SetProperty(p => p.SuggestedDate, suggestedDate)
+                .SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.Approval, PaymentApproval.Wait));
+    }
+
     /// <summary>The bank confirmed the order.</summary>
     internal Task<bool> AcceptAsync(Guid id) =>
         UpdateAsync(id, p => p.State < PaymentState.Unknown, s => s.SetProperty(p => p.State, PaymentState.Accepted).SetProperty(p => p.MayBeSubmitted, true)
@@ -239,6 +268,7 @@ public sealed class PaymentStore
         var owners = await due.Select(p => p.OwnerUserId).Distinct().ToListAsync(ct);
         if (owners.Count == 0) return;
         await due.ExecuteUpdateAsync(s => s.SetProperty(p => p.Deleted, true).SetProperty(p => p.EncryptedDetails, (string?)null)
+            .SetProperty(p => p.EncryptedMessage, (string?)null)
             .SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.AccountId, 0L).SetProperty(p => p.BankLoginId, 0), ct);
         owners.ForEach(Publish);
     }
