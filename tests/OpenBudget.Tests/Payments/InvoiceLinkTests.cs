@@ -149,6 +149,55 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_invoice_whose_order_was_deleted_is_open_again_after_a_while()
+    {
+        var fingerprint = await AddAsync();
+        await using (var db = await _rig.Host.System.CreateDbContextAsync())
+        {
+            db.ScheduledPayments.Add(new ScheduledPayment
+            {
+                OwnerUserId = _rig.Alice, AccountId = AccessWorld.AccountWp, Kind = ScheduledPaymentKind.Scheduled, NextDate = Today.AddDays(3),
+                Amount = -13013, CounterpartyIban = PaymentRig.PayeeIban, CounterpartyName = PaymentRig.Recipient, FetchedAt = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+        await Store.MatchOpenAsync(default);
+        Assert.Equal(InvoiceState.Paid, (await RowAsync(fingerprint)).State);
+
+        // deleted at the bank: right after it was paid, nothing changes yet
+        await using (var db = await _rig.Host.System.CreateDbContextAsync())
+            await db.ScheduledPayments.ExecuteDeleteAsync();
+        await Store.MatchOpenAsync(default);
+        Assert.Equal(InvoiceState.Paid, (await RowAsync(fingerprint)).State);
+
+        // later, with still nothing that pays it, it's open again
+        await using (var db = await _rig.Host.System.CreateDbContextAsync())
+            await db.OpenInvoices.ExecuteUpdateAsync(x => x.SetProperty(i => i.ClosedAt, DateTime.UtcNow.AddHours(-1)));
+        await Store.MatchOpenAsync(default);
+        var row = await RowAsync(fingerprint);
+        Assert.Equal((InvoiceState.Open, (string?)null, (DateOnly?)null, (DateTime?)null), (row.State, row.PaidBy, row.PaidDate, row.ClosedAt));
+    }
+
+    [Fact]
+    public async Task A_payment_with_its_order_still_there_stays_paid()
+    {
+        var fingerprint = await AddAsync();
+        await Store.PaidByPaymentAsync(_rig.Alice, new PaymentDetails(PaymentRig.Recipient, PaymentRig.PayeeIban, "130.13", "EUR", Purpose), Today, default);
+        await using (var db = await _rig.Host.System.CreateDbContextAsync())
+        {
+            db.ScheduledPayments.Add(new ScheduledPayment
+            {
+                OwnerUserId = _rig.Alice, AccountId = AccessWorld.AccountWp, Kind = ScheduledPaymentKind.Scheduled, NextDate = Today.AddDays(3),
+                Amount = -13013, CounterpartyIban = PaymentRig.PayeeIban, CounterpartyName = PaymentRig.Recipient, FetchedAt = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync();
+            await db.OpenInvoices.ExecuteUpdateAsync(x => x.SetProperty(i => i.ClosedAt, DateTime.UtcNow.AddHours(-1)));
+        }
+        await Store.MatchOpenAsync(default);
+        Assert.Equal((InvoiceState.Paid, "payment"), ((await RowAsync(fingerprint)).State, (await RowAsync(fingerprint)).PaidBy));
+    }
+
+    [Fact]
     public async Task After_a_scheduled_transfer_its_booking_is_linked_when_it_comes()
     {
         var fingerprint = await AddAsync();

@@ -273,6 +273,51 @@ public sealed class InvoiceStore
             }
         }
         await LinkPaidAsync(ct);
+        await ReopenUnpaidAsync(ct);
+    }
+
+    /// <summary>How long after a payment or order paid an invoice it's left alone, so the bank's lists can show it first.</summary>
+    internal static readonly TimeSpan PendingGrace = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// An invoice that a payment, scheduled transfer or standing order paid, but no booking yet, is open again once nothing
+    /// pays it any more: the order was deleted at the bank, for example. One that fails doesn't stop the others.
+    /// </summary>
+    public async Task ReopenUnpaidAsync(CancellationToken ct)
+    {
+        var before = Now - PendingGrace;
+        string[] pending = ["payment", "scheduledTransfer", "standingOrder"];
+        List<OpenInvoice> paid;
+        await using (var db = await _system.CreateDbContextAsync(ct))
+            paid = await db.OpenInvoices.AsNoTracking()
+                .Where(i => i.State == InvoiceState.Paid && i.TransactionId == null && i.PaidBy != null && pending.Contains(i.PaidBy)
+                    && i.ClosedAt != null && i.ClosedAt < before)
+                .ToListAsync(ct);
+        foreach (var invoice in paid)
+        {
+            try { await ReopenIfUnpaidAsync(invoice, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning("Invoice {Id} could not be checked again ({Kind}).", invoice.Id, ex.GetType().Name);
+            }
+        }
+    }
+
+    private async Task ReopenIfUnpaidAsync(OpenInvoice invoice, CancellationToken ct)
+    {
+        if (Details(invoice) is not { } d) return;
+        var scope = await AccessScopeProvider.ComputeAsync(_system, invoice.AddedByUserId, ct);
+        if (!scope.IsAuthenticated) return;
+        var matcher = new PaymentMatchService(new ScopedTo(_system, scope), _payments, _clock);
+        var found = await matcher.FindAsync(invoice.AddedByUserId, new PaymentDetails(d.Recipient, d.Iban, Money(invoice.Cents), invoice.Currency, d.Purpose), ct);
+        // Unknown means the answer isn't there yet: then nothing changes.
+        if (found == null || found.Matches.Any(m => m.Strength == "likely")) return;
+        var now = Now;
+        await using var db = await _system.CreateDbContextAsync(ct);
+        if (await db.OpenInvoices.Where(i => i.Id == invoice.Id && i.State == InvoiceState.Paid && i.TransactionId == null).ExecuteUpdateAsync(s => s
+                .SetProperty(i => i.State, InvoiceState.Open).SetProperty(i => i.PaidBy, (string?)null).SetProperty(i => i.PaidDate, (DateOnly?)null)
+                .SetProperty(i => i.ClosedAt, (DateTime?)null).SetProperty(i => i.UpdatedAt, now), ct) == 1)
+            Publish(invoice.OwnerUserId);
     }
 
     // ---- the booking that paid it ----
