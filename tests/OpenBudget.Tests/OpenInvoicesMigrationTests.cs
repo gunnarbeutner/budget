@@ -35,10 +35,11 @@ public sealed class OpenInvoicesMigrationTests
         await db.Database.ExecuteSqlRawAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, Insert, "f1", 1));
         await db.Database.ExecuteSqlRawAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, Insert, "f1", 2));
         await Assert.ThrowsAsync<SqliteException>(() => db.Database.ExecuteSqlRawAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, Insert, "f1", 1)));
-        Assert.Equal(2, await db.OpenInvoices.CountAsync());
+        // raw SQL: the model has columns of later migrations
+        Assert.Equal(2L, await db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM open_invoices").SingleAsync());
 
         await db.Database.ExecuteSqlRawAsync("DELETE FROM accounts WHERE Id = 1");
-        Assert.Equal(2L, (await db.OpenInvoices.SingleAsync()).AccountId);
+        Assert.Equal(2L, await db.Database.SqlQueryRaw<long>("SELECT AccountId AS Value FROM open_invoices").SingleAsync());
 
         await migrator.MigrateAsync(Before);
         Assert.Equal(0L, await db.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM sqlite_master WHERE name = 'open_invoices'").SingleAsync());
