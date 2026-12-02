@@ -16,7 +16,7 @@ namespace OpenBudget.Tests;
 public class InCashflowTests
 {
     // the source's packed balance blob: first "<tag>:<number>" pair is the amount.
-    private static string Balance(decimal euros) => $"11:{euros:0.000000},3:EUR,";
+    private static string Balance(decimal euros) => FormattableString.Invariant($"11:{euros:0.000000},3:EUR,");
 
     private static ProjectAccountAssignment Assign(long accountId, AccountScope scope, bool inCashflow = true) => new()
     {
