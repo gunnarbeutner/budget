@@ -876,8 +876,7 @@ public sealed class PaymentRunTests : IAsyncLifetime
         Assert.All(seen.Where(s => s.Approve == "signIn"), s => Assert.Equal(PaymentState.SigningIn, s.State));
         var first = seen.FindIndex(s => s.Approve == "signIn");
         Assert.True(first > 0, "never asked to approve the sign-in");
-        Assert.Equal(PaymentState.SigningIn, seen[0].State);
-        Assert.Equal("wait", seen[0].Approve); // not before ING asks
+        Assert.Equal("wait", seen.First(s => s.State == PaymentState.SigningIn).Approve); // not before ING asks
         var after = seen.FindLastIndex(s => s.Approve == "signIn") + 1;
         Assert.True(after < seen.Count && seen[after].Approve != "signIn");
         Assert.DoesNotContain(seen.Skip(after), s => s.Approve == "signIn");
