@@ -17,11 +17,13 @@ public class InvoicePlanTests
             ("/H/Rechnungen alt/a.pdf", "x", invoice, [], null),
             ("/H/Käufer/Rechnungen/deep/a.pdf", "x", invoice, [42], "Maler Muster GmbH"),
             ("/H/Fotos/Plan.pdf", "y", Facts("Grundriss"), [], null),
+            ("/H/Energie/Plan.pdf", "y", Facts("Grundriss"), [], null),
         ], "/H/Rechnungen").Split('\n');
 
         Assert.Contains("move;/H/Käufer/Rechnungen/deep/a.pdf;/H/Rechnungen/2024/2024-03-05 Maler Muster R-2024-7.pdf;;42;linked;text;2024-03-05;Maler Muster;R-2024-7", csv);
         Assert.Contains(csv, l => l.StartsWith("delete-duplicate;/H/Rechnungen alt/a.pdf;;/H/Käufer/Rechnungen/deep/a.pdf;", StringComparison.Ordinal));
-        Assert.Contains(csv, l => l.StartsWith("skip-not-invoice;/H/Fotos/Plan.pdf;", StringComparison.Ordinal));
+        Assert.Contains(csv, l => l.StartsWith("skip-not-invoice;/H/Energie/Plan.pdf;", StringComparison.Ordinal));
+        Assert.Contains(csv, l => l.StartsWith("keep-duplicate;/H/Fotos/Plan.pdf;;/H/Energie/Plan.pdf;", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -55,4 +57,25 @@ public class InvoicePlanTests
         Assert.Contains("move;/H/Investitionen/Rechnungen/Scan.pdf;", csv, StringComparison.Ordinal);
         Assert.Contains("skip-not-invoice;/H/Angebot Maler.pdf;", csv, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Plan_keeps_the_name_without_a_linked_payee_or_with_a_short_number()
+    {
+        var dated = Facts("Rechnung Nr. 6686", "Rechnungsdatum 19.06.2026", "Gesamt 50,00");
+        var csv = InvoicePlanCli.Plan(
+        [
+            ("/H/Gartenpflege 2026.pdf", "a", dated, [], null),
+            ("/H/Garten Juni.pdf", "b", dated, [7], "Gartenkobolde GmbH"),
+        ], "/H/Rechnungen");
+
+        Assert.Contains("move;/H/Gartenpflege 2026.pdf;/H/Rechnungen/2026/Gartenpflege 2026.pdf;", csv, StringComparison.Ordinal);
+        Assert.Contains("move;/H/Garten Juni.pdf;/H/Rechnungen/2026/Garten Juni.pdf;", csv, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("6686", false)]
+    [InlineData("R240269", true)]
+    [InlineData("20240582", true)]
+    [InlineData("737", false)]
+    public void IsPlausibleNumber_wants_length_or_letters(string number, bool plausible) => Assert.Equal(plausible, InvoicePlanCli.IsPlausibleNumber(number));
 }

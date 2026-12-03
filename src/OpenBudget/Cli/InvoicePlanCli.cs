@@ -17,13 +17,15 @@ namespace OpenBudget.Cli;
 /// <code>
 /// docker exec openbudget dotnet OpenBudget.dll invoice-plan --user NAME --out FILE.csv --root LIBRARY:/folder
 ///     --target /folder/Rechnungen [--skip NAME ...] [--not-invoice WORD ...]
+/// docker exec openbudget dotnet OpenBudget.dll invoice-plan --user NAME --verify MISSING.csv   (every link names an existing file)
 /// </code>
 /// It only reads: for every PDF below the root (except below the target and in folders named by <c>--skip</c>, any depth,
 /// case-insensitive) it writes one CSV row with the planned target "TARGET/YYYY/YYYY-MM-DD Vendor InvoiceNo.pdf", whether
 /// the file looks like an invoice (linked; an invoice word in its text or name; or in a folder named for invoices; never when
 /// its name contains a <c>--not-invoice</c> word such as "Angebot"), which copy survives when the same content is there several times (a linked copy first,
 /// then the shallowest), and the bookings it is linked to. Date, vendor and number come from the PDF text, then the linked
-/// booking's payee, then the file name and year folder; with nothing readable the file keeps its name.
+/// booking's payee (and a plausible invoice number); without a linked payee, or with an implausible number, the file keeps
+/// its name and only moves into its year folder. A duplicate is deleted only when its surviving copy moves.
 /// </summary>
 public static class InvoicePlanCli
 {
@@ -35,7 +37,7 @@ public static class InvoicePlanCli
 
     public static async Task<int> RunAsync(string[] args)
     {
-        string? user = null, output = null, root = null, target = null;
+        string? user = null, output = null, root = null, target = null, verify = null;
         var skip = new List<string>();
         var notInvoice = new List<string>();
         var queue = new Queue<string>(args);
@@ -51,11 +53,12 @@ public static class InvoicePlanCli
                 case "--root": root = value; break;
                 case "--target": target = value; break;
                 case "--skip": skip.Add(value); break;
+                case "--verify": verify = value; break;
                 case "--not-invoice": notInvoice.Add(value); break;
                 default: return Usage();
             }
         }
-        if (user == null || output == null || root == null || target == null || root.IndexOf(':', StringComparison.Ordinal) <= 0) return Usage();
+        if (user == null || (verify == null && (output == null || root == null || target == null || root.IndexOf(':', StringComparison.Ordinal) <= 0))) return Usage();
 
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
@@ -72,18 +75,58 @@ public static class InvoicePlanCli
         builder.Services.AddSingleton<InvoiceLinks>();
         using var host = builder.Build();
 
-        var library = root[..root.IndexOf(':', StringComparison.Ordinal)];
-        var rootPath = CloudFileService.NormalizePath(root[(root.IndexOf(':', StringComparison.Ordinal) + 1)..]);
-        var targetPath = CloudFileService.NormalizePath(target);
+        if (verify != null) return await VerifyAsync(host.Services, user, verify, CancellationToken.None);
+        var rootSpec = root!;
+        var library = rootSpec[..rootSpec.IndexOf(':', StringComparison.Ordinal)];
+        var rootPath = CloudFileService.NormalizePath(rootSpec[(rootSpec.IndexOf(':', StringComparison.Ordinal) + 1)..]);
+        var targetPath = CloudFileService.NormalizePath(target!);
         var rows = await ReadAsync(host.Services, user, library, rootPath, targetPath, skip, CancellationToken.None);
-        await File.WriteAllTextAsync(output, Plan(rows.Select(r => (r.Path, r.Fingerprint, r.Facts, r.Bookings, r.Payee)).ToList(), targetPath, notInvoice));
+        await File.WriteAllTextAsync(output!, Plan(rows.Select(r => (r.Path, r.Fingerprint, r.Facts, r.Bookings, r.Payee)).ToList(), targetPath, notInvoice));
         Console.WriteLine($"{rows.Count} PDFs planned; see {output}");
         return 0;
     }
 
+    /// <summary>
+    /// Checks that every booking document of the user names an existing file: writes the missing ones (link id, booking,
+    /// place) to <paramref name="output"/> and prints the counts. Exit code 1 when one is missing.
+    /// </summary>
+    private static async Task<int> VerifyAsync(IServiceProvider services, string user, string output, CancellationToken ct)
+    {
+        var files = services.GetRequiredService<CloudFileService>();
+        var links = services.GetRequiredService<InvoiceLinks>();
+        var normalized = user.ToUpperInvariant();
+        await using var db = await services.GetRequiredService<SystemDbContextFactory>().CreateDbContextAsync(ct);
+        var userId = await db.Users.Where(u => u.NormalizedUserName == normalized).Select(u => u.Id).FirstOrDefaultAsync(ct)
+            ?? throw new InvalidOperationException("Unknown user.");
+        var docs = await db.TransactionDocuments.AsNoTracking().Where(d => d.OwnerUserId == userId).ToListAsync(ct);
+        var folders = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var missing = new StringBuilder();
+        var bad = 0;
+        foreach (var d in docs)
+        {
+            var file = links.Decrypt(d.Fingerprint, d.EncryptedFile);
+            var exists = false;
+            if (file != null)
+            {
+                var dir = CloudFileService.NormalizePath(Path.GetDirectoryName(file.Path)?.Replace('\\', '/'));
+                var key = file.LibraryId + ":" + dir;
+                if (!folders.TryGetValue(key, out var names))
+                    folders[key] = names = (await files.ListFolderAsync(userId, file.LibraryId, dir, ct)).Where(e => !e.IsDir).Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+                exists = names.Contains(Path.GetFileName(file.Path));
+            }
+            if (exists) continue;
+            bad++;
+            missing.AppendLine(CultureInfo.InvariantCulture, $"{d.Id};{d.TransactionId};{(file == null ? "(undecryptable)" : file.LibraryId + ":" + file.Path)}");
+        }
+        await File.WriteAllTextAsync(output, missing.ToString(), ct);
+        Console.WriteLine($"links: {docs.Count}, missing files: {bad}");
+        return bad == 0 ? 0 : 1;
+    }
+
     private static int Usage()
     {
-        Console.Error.WriteLine($"Usage: {Command} --user NAME --out FILE.csv --root LIBRARY:/folder --target /folder/Rechnungen [--skip NAME ...]");
+        Console.Error.WriteLine($"Usage: {Command} --user NAME --out FILE.csv --root LIBRARY:/folder --target /folder/Rechnungen [--skip NAME ...] [--not-invoice WORD ...]");
+        Console.Error.WriteLine($"       {Command} --user NAME --verify MISSING.csv");
         return 2;
     }
 
@@ -138,37 +181,55 @@ public static class InvoicePlanCli
     {
         var survivors = rows.GroupBy(r => r.Fingerprint, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.Bookings.Count > 0).ThenBy(r => r.Path.Count(c => c == '/')).ThenBy(r => r.Path, StringComparer.Ordinal).First().Path, StringComparer.Ordinal);
+        var invoiceLike = rows.ToDictionary(r => r.Path, r => InvoiceReason(r.Path, r.Facts, r.Bookings, notInvoice), StringComparer.Ordinal);
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var csv = new StringBuilder("action;source;target;duplicate_of;linked_bookings;invoice_like;date_from;invoice_date;vendor;invoice_number\n");
         foreach (var r in rows.OrderBy(r => r.Path, StringComparer.Ordinal))
         {
             var name = Path.GetFileNameWithoutExtension(r.Path);
-            var words = InvoiceMatcher.Fold(r.Facts.Text + " " + name).Split(Separators, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
-            var folders = InvoiceMatcher.Fold(Path.GetDirectoryName(r.Path)?.Replace('\\', '/') ?? "");
-            var invoiceLike =
-                r.Bookings.Count > 0 ? "linked"
-                : (notInvoice ?? []).Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase)) ? ""
-                : InvoiceWords.FirstOrDefault(words.Contains) ?? (folders.Contains("rechnung", StringComparison.Ordinal) ? "folder" : "");
             var survivor = survivors[r.Fingerprint];
             var (date, from) = r.Facts.InvoiceDate is { } d ? (d, "text")
                 : InvoiceText.DatesIn(name).Cast<DateOnly?>().FirstOrDefault() is { } n ? (n, "name") : ((DateOnly?)null, "");
             var year = date?.Year ?? YearOf(r.Path);
-            var vendor = r.Payee is { } p ? InvoiceMatcher.VendorName(p) : VendorFromName(name);
-            var file = date is { } day && vendor != null ? InvoiceMatcher.FileName(day, vendor, r.Facts.InvoiceNumber) : Path.GetFileName(r.Path);
+            // a new name only from a linked booking's payee and a plausible number; otherwise the file keeps its name
+            var vendor = r.Payee is { } p ? InvoiceMatcher.VendorName(p) : null;
+            var number = IsPlausibleNumber(r.Facts.InvoiceNumber) ? r.Facts.InvoiceNumber : null;
+            var file = date is { } day && vendor != null && (r.Facts.InvoiceNumber == null || number != null)
+                ? InvoiceMatcher.FileName(day, vendor, number) : Path.GetFileName(r.Path);
             var folder = year is { } y ? target + "/" + y.ToString(CultureInfo.InvariantCulture) : target;
-            var planned = folder + "/" + file;
-            var copy = 2;
-            while (!taken.Add(planned)) planned = folder + "/" + Path.GetFileNameWithoutExtension(file) + $" ({copy++}).pdf";
-            var action = survivor != r.Path ? "delete-duplicate" : invoiceLike.Length == 0 ? "skip-not-invoice" : "move";
-            if (action != "move") taken.Remove(planned);
+            var action =
+                survivor != r.Path ? (invoiceLike[survivor].Length > 0 ? "delete-duplicate" : "keep-duplicate")
+                : invoiceLike[r.Path].Length == 0 ? "skip-not-invoice" : "move";
+            var planned = "";
+            if (action == "move")
+            {
+                planned = folder + "/" + file;
+                var copy = 2;
+                while (!taken.Add(planned)) planned = folder + "/" + Path.GetFileNameWithoutExtension(file) + $" ({copy++}).pdf";
+            }
             csv.AppendLine(string.Join(';', new[]
             {
-                action, r.Path, action == "move" ? planned : "", survivor != r.Path ? survivor : "", string.Join(' ', r.Bookings),
-                invoiceLike, from, r.Facts.InvoiceDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "", vendor ?? "", r.Facts.InvoiceNumber ?? "",
+                action, r.Path, planned, survivor != r.Path ? survivor : "", string.Join(' ', r.Bookings),
+                invoiceLike[r.Path], from, r.Facts.InvoiceDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "", vendor ?? "", number ?? "",
             }.Select(Cell)));
         }
         return csv.ToString();
     }
+
+    /// <summary>Why a file looks like an invoice ("linked", an invoice word, "folder"), or "" when it does not.</summary>
+    private static string InvoiceReason(string path, InvoiceFacts facts, IReadOnlyList<long> bookings, IReadOnlyList<string>? notInvoice)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        var words = InvoiceMatcher.Fold(facts.Text + " " + name).Split(Separators, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var folders = InvoiceMatcher.Fold(Path.GetDirectoryName(path)?.Replace('\\', '/') ?? "");
+        return bookings.Count > 0 ? "linked"
+            : (notInvoice ?? []).Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase)) ? ""
+            : InvoiceWords.FirstOrDefault(words.Contains) ?? (folders.Contains("rechnung", StringComparison.Ordinal) ? "folder" : "");
+    }
+
+    /// <summary>An invoice number worth a file name: at least five characters, or letters and digits mixed.</summary>
+    internal static bool IsPlausibleNumber(string? number) =>
+        number is { Length: > 0 } && (number.Length >= 5 || (number.Any(char.IsLetter) && number.Any(char.IsAsciiDigit)));
 
     private static readonly char[] Separators = [' ', '\n', '-', '_', '.', ',', ':', ';', '/', '(', ')'];
 
