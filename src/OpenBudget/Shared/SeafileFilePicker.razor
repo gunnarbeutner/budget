@@ -6,8 +6,9 @@
 @inject IStringLocalizer<SeafileFilePicker> L
 
 @* Picks a file from the signed-in user's Seafile libraries: browse the libraries and folders, or search by name in
-   the shown folder and below (in all libraries from the top). Only the files IsWanted keeps are offered; what happens
-   with the chosen file is up to the caller (OnPick). *@
+   the shown folder and below (in all libraries from the top). Only the files IsWanted keeps are offered, or with Kinds
+   the files of the kind chosen in the picker (the first by default); what happens with the chosen file is up to the
+   caller (OnPick). *@
 
 <Modal Show="@Show" Title="@Title" SizeClass="modal-lg" OnClose="CloseAsync">
     <ChildContent>
@@ -30,6 +31,16 @@
             <form class="d-flex gap-2 mb-2" @onsubmit="SearchAsync" @onsubmit:preventDefault="true">
                 <input type="search" class="form-control form-control-sm" data-testid="seafile-picker-search" aria-label="@L["Search"]"
                        placeholder="@(trail.Count > 1 ? L["Search_Placeholder_Folder", trail[^1].Name] : L["Search_Placeholder"])" @bind="query" />
+                @if (Kinds is { Count: > 1 })
+                {
+                    <select class="form-select form-select-sm w-auto" data-testid="seafile-picker-kind" aria-label="@L["Kind"]"
+                            value="@kind" @onchange="ChangeKindAsync">
+                        @for (var k = 0; k < Kinds.Count; k++)
+                        {
+                            <option value="@k">@Kinds[k].Label</option>
+                        }
+                    </select>
+                }
                 <button type="submit" class="btn btn-outline-secondary btn-sm" data-testid="seafile-picker-search-go">
                     <i class="bi bi-search" aria-hidden="true"></i><span class="visually-hidden">@L["Search"]</span>
                 </button>
@@ -75,7 +86,9 @@
     /// <summary>The label of the button that takes the chosen file.</summary>
     [Parameter, EditorRequired] public string ConfirmLabel { get; set; } = "";
     /// <summary>Which files (by name) are offered; folders and libraries always are.</summary>
-    [Parameter, EditorRequired] public Func<string, bool> IsWanted { get; set; } = _ => true;
+    [Parameter] public Func<string, bool> IsWanted { get; set; } = _ => true;
+    /// <summary>File kinds the user can switch between; when set, it replaces IsWanted.</summary>
+    [Parameter] public IReadOnlyList<SeafileFileKind>? Kinds { get; set; }
     /// <summary>
     /// Takes the chosen file. Returns an error to show in the picker, or null when done (the caller then closes it).
     /// A CloudException or ArgumentException it throws shows as an error too.
@@ -95,6 +108,9 @@
     private string? query;
     private string? error;
     private bool linking;
+    private int kind;
+
+    private Func<string, bool> Wanted => Kinds is { Count: > 0 } kinds ? kinds[Math.Clamp(kind, 0, kinds.Count - 1)].IsWanted : IsWanted;
 
     private IReadOnlyList<CloudItem>? Shown => results ?? items;
 
@@ -105,6 +121,7 @@
             userId = (await Access.GetAsync()).UserId;
             trail = [new Crumb(L["Libraries"].Value, CloudFolder.Root)];
             query = null;
+            kind = 0;
             await ListAsync();
         }
         shown = Show;
@@ -137,7 +154,7 @@
         if (userId == null) return;
         try
         {
-            items = await Files.ListAsync(userId, trail[^1].Folder, IsWanted);
+            items = await Files.ListAsync(userId, trail[^1].Folder, Wanted);
             if (trail.Count == 1)
                 foreach (var library in items) libraryNames[library.RepoId] = library.Name;
         }
@@ -148,6 +165,13 @@
         }
     }
 
+    private async Task ChangeKindAsync(ChangeEventArgs e)
+    {
+        kind = int.TryParse(e.Value?.ToString(), out var k) ? k : 0;
+        if (results != null && !string.IsNullOrWhiteSpace(query)) await SearchAsync();
+        else await ListAsync();
+    }
+
     private async Task SearchAsync()
     {
         if (userId == null || string.IsNullOrWhiteSpace(query)) return;
@@ -155,7 +179,7 @@
         items = null;
         try
         {
-            results = await Files.SearchAsync(userId, trail[^1].Folder, query, IsWanted);
+            results = await Files.SearchAsync(userId, trail[^1].Folder, query, Wanted);
         }
         catch (Exception ex) when (ex is CloudException or ArgumentException)
         {

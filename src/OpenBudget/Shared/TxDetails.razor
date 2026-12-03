@@ -224,7 +224,7 @@
     @if (canAttach && Row.CanEdit)
     {
         <SeafileFilePicker Show="attaching" Title="@L["Action_Attach"].Value" ConfirmLabel="@L["Attach_Confirm"].Value"
-                           IsWanted="OpenBudget.Connectors.CloudFiles.CloudFileService.IsDocumentFile" OnPick="AttachAsync" OnClose="() => attaching = false" />
+                           Kinds="DocumentKinds" OnPick="AttachAsync" OnClose="() => attaching = false" />
     }
 
     @if (!Row.CanEdit)
@@ -236,6 +236,12 @@
 </div>
 
 @code {
+    private IReadOnlyList<OpenBudget.Connectors.CloudFiles.SeafileFileKind> DocumentKinds =>
+    [
+        new(L["Kind_Pdf"].Value, OpenBudget.Connectors.CloudFiles.CloudFileService.IsPdfFile),
+        new(L["Kind_All"].Value, OpenBudget.Connectors.CloudFiles.CloudFileService.IsDocumentFile),
+    ];
+
     [Parameter, EditorRequired] public TransactionRow Row { get; set; } = null!;
     [Parameter] public (long Id, string Name)? Statement { get; set; }
     /// <summary>Whether to list the account (the list spans several accounts).</summary>

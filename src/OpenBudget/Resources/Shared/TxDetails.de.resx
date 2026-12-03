@@ -202,4 +202,10 @@
   <data name="Attach_NoPermission" xml:space="preserve">
     <value>Du darfst diese Buchung nur ansehen.</value>
   </data>
+  <data name="Kind_Pdf" xml:space="preserve">
+    <value>PDF-Dateien</value>
+  </data>
+  <data name="Kind_All" xml:space="preserve">
+    <value>Alle Dokumente</value>
+  </data>
 </root>

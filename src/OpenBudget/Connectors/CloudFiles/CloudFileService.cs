@@ -26,6 +26,9 @@ public sealed record CloudItem(string RepoId, string Path, string Name, bool IsF
 /// <summary>A file chosen in the picker: its library and path there, and "Library/folder/file" to show.</summary>
 public sealed record SeafilePick(string RepoId, string Path, string DisplayPath);
 
+/// <summary>A choice of file types the picker offers, by label and file-name filter.</summary>
+public sealed record SeafileFileKind(string Label, Func<string, bool> IsWanted);
+
 /// <summary>
 /// Files on Seafile, read server-side with OpenBudget's one service account, which users share their libraries with
 /// read-only: browsing and searching those libraries, reading files (booking documents and invoices), and the linked
@@ -109,6 +112,9 @@ public sealed class CloudFileService : ICloudFileReader
 
     /// <summary>Whether <paramref name="name"/> is a document that can be attached to a booking (<see cref="DocumentExtensions"/>).</summary>
     public static bool IsDocumentFile(string name) => DocumentExtensions.Contains(Path.GetExtension(name));
+
+    /// <summary>Whether <paramref name="name"/> is a PDF, the documents the picker offers first.</summary>
+    public static bool IsPdfFile(string name) => string.Equals(Path.GetExtension(name), ".pdf", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The most folders one search walks through, and the most files it returns.</summary>
     public const int SearchFolderLimit = 500;

@@ -34,6 +34,7 @@ public sealed class BookingDocumentTests : EndToEndTestBase
         Seafile.AddFile("repo-docs", "/Rechnungen/2026/grocer-march.pdf", Encoding.UTF8.GetBytes("march"));
         Seafile.AddFile("repo-docs", "/Rechnungen/2026/grocer-april.pdf", Encoding.UTF8.GetBytes("april"));
         Seafile.AddFile("repo-docs", "/Depot.portfolio", [1]);
+        Seafile.AddFile("repo-docs", "/Rechnungen/2026/scan.jpg", [1]);
 
         await GoToAsync(Url);
         await Row("−25,00").ClickAsync();
@@ -47,6 +48,12 @@ public sealed class BookingDocumentTests : EndToEndTestBase
         await Expect(picker.Locator("[data-picker-item='Depot.portfolio']")).ToHaveCountAsync(0);
         await picker.Locator("[data-picker-item='Rechnungen']").ClickAsync();
         await picker.Locator("[data-picker-item='2026']").ClickAsync();
+        // PDFs by default; other documents on request
+        await Expect(picker.Locator("[data-picker-item='scan.jpg']")).ToHaveCountAsync(0);
+        await Page.GetByTestId("seafile-picker-kind").SelectOptionAsync("1");
+        await Expect(picker.Locator("[data-picker-item='scan.jpg']")).ToHaveCountAsync(1);
+        await Page.GetByTestId("seafile-picker-kind").SelectOptionAsync("0");
+        await Expect(picker.Locator("[data-picker-item='scan.jpg']")).ToHaveCountAsync(0);
         await picker.Locator("[data-picker-item='grocer-march.pdf']").ClickAsync();
         await Page.GetByTestId("seafile-picker-link").ClickAsync();
         await Expect(picker).ToHaveCountAsync(0);

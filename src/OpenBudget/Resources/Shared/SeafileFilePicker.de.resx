@@ -85,4 +85,7 @@
   <data name="Cancel" xml:space="preserve">
     <value>Abbrechen</value>
   </data>
+  <data name="Kind" xml:space="preserve">
+    <value>Dateityp</value>
+  </data>
 </root>

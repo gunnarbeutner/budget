@@ -202,4 +202,10 @@
   <data name="Attach_NoPermission" xml:space="preserve">
     <value>You may only view this booking.</value>
   </data>
+  <data name="Kind_Pdf" xml:space="preserve">
+    <value>PDF files</value>
+  </data>
+  <data name="Kind_All" xml:space="preserve">
+    <value>All documents</value>
+  </data>
 </root>
