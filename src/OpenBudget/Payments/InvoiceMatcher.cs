@@ -21,7 +21,8 @@ public sealed record InvoiceMatch(InvoiceCandidate Invoice, InvoiceMatchKind Kin
 /// <see cref="DaysBefore"/> days before and <see cref="DaysAfter"/> days after the invoice date. Its score: the amount
 /// is a total (3) or another amount (1); the booking's counterparty IBAN is in the invoice (3); a word of the payee is
 /// (2); a reference of the purpose is, or the invoice number is in the purpose (4); paid within two weeks (1).
-/// An invoice is placed confidently when its best booking has evidence beyond amount and date, reaches
+/// An invoice is placed confidently when its best booking has evidence beyond amount and date, paid a total (another
+/// amount only with the IBAN; a total below the largest one, as on a statement, only with IBAN or reference), reaches
 /// <see cref="ConfidentScore"/>, leads the next one by two, and no other invoice fits that booking as well.
 /// </summary>
 public static class InvoiceMatcher
@@ -68,6 +69,8 @@ public static class InvoiceMatcher
             var second = list.Count > 1 ? list[1].Score : 0;
             string? doubt =
                 !top.Evidence.Any(e => e is "iban" or "name" or "reference") ? "only amount and date fit"
+                : !top.Evidence.Contains("total", StringComparer.Ordinal) && !top.Evidence.Contains("iban", StringComparer.Ordinal) ? "amount is not a total"
+                : top.Booking.Cents != invoice.Facts.TotalCents.Max() && !top.Evidence.Any(e => e is "iban" or "reference") ? "part of a larger statement"
                 : top.Score < ConfidentScore ? "weak evidence"
                 : top.Score - second < 2 ? "several bookings fit"
                 : bestForBooking[top.Booking.Id] is var b && (b.Score > top.Score || b.Count > 1) ? "another invoice fits the booking as well"

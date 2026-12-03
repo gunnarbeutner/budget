@@ -112,4 +112,14 @@ public class InvoiceMatcherTests
         Assert.Equal("2026-11-28 Telekom 4711-0815.pdf", InvoiceMatcher.FileName(new DateOnly(2026, 11, 28), InvoiceMatcher.VendorName("Telekom Deutschland GmbH"), "4711/0815"));
         Assert.Equal("2026-11-28 Rechnung.pdf", InvoiceMatcher.FileName(new DateOnly(2026, 11, 28), InvoiceMatcher.VendorName(null), null));
     }
+
+    [Fact]
+    public void Match_InstalmentOfALargerStatement_IsAmbiguous()
+    {
+        var result = InvoiceMatcher.Match([Invoice("a", "Stadtwerke Beispiel", "Datum 02.11.2026", "Gesamtbetrag 1.200,00", "Abschlag zu zahlen 100,00")],
+            [Booking(1, 15, 10000, "Stadtwerke Beispiel")]);
+
+        Assert.Equal(InvoiceMatchKind.Ambiguous, result[0].Kind);
+        Assert.Equal("part of a larger statement", result[0].Reason);
+    }
 }
