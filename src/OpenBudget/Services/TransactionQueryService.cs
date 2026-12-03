@@ -354,21 +354,40 @@ public class TransactionQueryService
     }
 
     /// <summary>
-    /// The statement document (PDF) a bank published for an account that covers a booking: the first one dated on or after
-    /// the booking within 62 days. Null when there is none (or the user may not see it).
+    /// The statement document (PDF) a bank published for an account that covers a booking: the first account statement
+    /// (<see cref="IsAccountStatement"/>) dated on or after the booking within 62 days. Null when there is none (or the user may not see it).
     /// </summary>
     public async Task<(long Id, string Name)?> FindStatementAsync(long accountId, DateTime bookingUtc, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var from = DateTime.SpecifyKind(bookingUtc.Date, DateTimeKind.Utc);
         var to = from.AddDays(62);
-        var s = await db.BankStatements.AsNoTracking()
+        var documents = await db.BankStatements.AsNoTracking()
             .Where(x => x.AccountId == accountId && x.Date >= from && x.Date <= to)
-            .OrderBy(x => x.Date)
+            .OrderBy(x => x.Date).ThenBy(x => x.Id)
             .Select(x => new { x.Id, x.Name })
-            .FirstOrDefaultAsync(ct);
+            .ToListAsync(ct);
+        if (documents.Count == 0) return null;
+        var accountNames = await db.Accounts.AsNoTracking().Where(a => a.Id == accountId).Select(a => a.Name).ToListAsync(ct);
+        var s = documents.FirstOrDefault(d => IsAccountStatement(d.Name, accountNames));
         return s == null ? null : (s.Id, s.Name);
     }
+
+    /// <summary>
+    /// Whether a postbox document is an account statement rather than a notice, a trade confirmation or a tax
+    /// certificate: its name says "…auszug" or starts with "Statement" (as the banks name statements), or it is named after an account (as
+    /// MoneyMoney names the statements it imported).
+    /// </summary>
+    public static bool IsAccountStatement(string name, IEnumerable<string?> accountNames)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (name.Contains("auszug", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Statement", StringComparison.OrdinalIgnoreCase)) return true;
+        var key = Letters(name);
+        // "Scalable Capital-Depot" is a statement of the account now named "Scalable Capital-Depot (alt)"
+        return key.Length > 0 && accountNames.Any(a => a != null && Letters(a).StartsWith(key, StringComparison.Ordinal));
+    }
+
+    private static string Letters(string text) => new(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
     /// <summary>
     /// Earliest and latest transaction timestamps within a scope (source + optional leaf
