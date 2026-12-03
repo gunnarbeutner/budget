@@ -24,6 +24,8 @@ if (args.Length > 0 && args[0].Equals(DocumentsCli.Command, StringComparison.Ord
     return await DocumentsCli.RunAsync(args[1..]);
 if (args.Length > 0 && args[0].Equals(InvoiceBackfillCli.Command, StringComparison.OrdinalIgnoreCase))
     return await InvoiceBackfillCli.RunAsync(args[1..]);
+if (args.Length > 0 && args[0].Equals(InvoicePlanCli.Command, StringComparison.OrdinalIgnoreCase))
+    return await InvoicePlanCli.RunAsync(args[1..]);
 if (args.Length > 0 && args[0].Equals(MoneyMoneyIconsCli.Command, StringComparison.OrdinalIgnoreCase))
     return await MoneyMoneyIconsCli.RunAsync(args[1..]);
 
