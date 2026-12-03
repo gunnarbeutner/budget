@@ -70,7 +70,7 @@ public static class InvoiceMatcher
             string? doubt =
                 !top.Evidence.Any(e => e is "iban" or "name" or "reference") ? "only amount and date fit"
                 : !top.Evidence.Contains("total", StringComparer.Ordinal) && !top.Evidence.Contains("iban", StringComparer.Ordinal) ? "amount is not a total"
-                : top.Booking.Cents != invoice.Facts.TotalCents.Max() && !top.Evidence.Any(e => e is "iban" or "reference") ? "part of a larger statement"
+                : top.Booking.Cents != invoice.Facts.TotalCents.DefaultIfEmpty().Max() && !top.Evidence.Any(e => e is "iban" or "reference") ? "part of a larger statement"
                 : top.Score < ConfidentScore ? "weak evidence"
                 : top.Score - second < 2 ? "several bookings fit"
                 : bestForBooking[top.Booking.Id] is var b && (b.Score > top.Score || b.Count > 1) ? "another invoice fits the booking as well"

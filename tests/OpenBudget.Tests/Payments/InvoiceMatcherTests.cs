@@ -122,4 +122,13 @@ public class InvoiceMatcherTests
         Assert.Equal(InvoiceMatchKind.Ambiguous, result[0].Kind);
         Assert.Equal("part of a larger statement", result[0].Reason);
     }
+
+    [Fact]
+    public void Match_WithoutTotalsButWithIban_IsConfident()
+    {
+        var result = InvoiceMatcher.Match([Invoice("a", "Beispiel Verlag", "Datum 02.11.2026", "Preis 50,00", "IBAN DE89 3704 0044 0532 0130 00")],
+            [Booking(1, 15, 5000, "Beispiel Verlag", iban: "DE89370400440532013000")]);
+
+        Assert.Equal(InvoiceMatchKind.Confident, result[0].Kind);
+    }
 }
