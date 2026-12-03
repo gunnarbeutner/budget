@@ -96,7 +96,10 @@ public sealed class TransactionEditService
         return await SetCheckedAsync(ids, anyUnchecked, ct);
     }
 
-    /// <summary>Clears the "new" marker of rows the user has looked at. Not an undoable edit; silently skips what is not editable.</summary>
+    /// <summary>
+    /// Clears the "new" marker of the rows the user has seen, in one save. Not an undoable edit; silently skips what is
+    /// not editable.
+    /// </summary>
     public async Task MarkViewedAsync(IReadOnlyCollection<long> ids, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -128,6 +131,35 @@ public sealed class TransactionEditService
             .ToListAsync(ct);
         if (ids.Count == 0) return new EditResult(null, 0, 0);
         return await SetCheckedAsync(ids, true, ct);
+    }
+
+    /// <summary>"Mark as unread": sets the "new" marker again.</summary>
+    public Task<EditResult> MarkUnreadAsync(IReadOnlyCollection<long> ids, CancellationToken ct = default) =>
+        EditAsync(ids, validate: null, apply: t =>
+        {
+            if (t.IsNew) return false;
+            t.IsNew = true;
+            return true;
+        }, ct);
+
+    /// <summary>
+    /// "Mark all as read" for a filter: clears the "new" marker of every editable transaction the query matches (any
+    /// paging is ignored) and leaves the check marks alone. One receipt, so one undo.
+    /// </summary>
+    public async Task<EditResult> MarkAllReadAsync(TransactionQuery query, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var ids = await TransactionQueryService.BuildFilteredQuery(db, query)
+            .Where(t => t.IsNew)
+            .Select(t => t.Id)
+            .ToListAsync(ct);
+        if (ids.Count == 0) return new EditResult(null, 0, 0);
+        return await EditAsync(ids, validate: null, apply: t =>
+        {
+            if (!t.IsNew) return false;
+            t.IsNew = false;
+            return true;
+        }, ct);
     }
 
     /// <summary>Restores the fields a receipt recorded. The same permission checks apply as for the original edit.</summary>

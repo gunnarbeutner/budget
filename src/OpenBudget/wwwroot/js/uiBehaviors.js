@@ -171,6 +171,51 @@ window.obTx = (function () {
         if (touchTimer) { clearTimeout(touchTimer); touchTimer = null; }
     }
 
+    // New rows report once they have been on screen; the reports go out in small batches.
+    var seenObserver = null, domObserver = null, seenPending = [], seenTimer = null;
+
+    function flushSeen() {
+        if (seenTimer) { clearTimeout(seenTimer); seenTimer = null; }
+        if (!ref || seenPending.length === 0) { seenPending = []; return; }
+        var ids = seenPending; seenPending = [];
+        ref.invokeMethodAsync("OnRowsSeen", ids).catch(function () { });
+    }
+
+    function onIntersect(entries) {
+        entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            seenObserver.unobserve(entry.target);
+            var id = Number(entry.target.getAttribute("data-tx-id"));
+            if (id) seenPending.push(id);
+        });
+        if (seenPending.length > 0 && !seenTimer) seenTimer = setTimeout(flushSeen, 150);
+    }
+
+    function observeNewRows(root) {
+        if (!seenObserver || !root || !root.querySelectorAll) return;
+        if (root.matches && root.matches("[data-tx-new]")) seenObserver.observe(root);
+        root.querySelectorAll("[data-tx-new]").forEach(function (el) { seenObserver.observe(el); });
+    }
+
+    function startSeen() {
+        if (typeof IntersectionObserver === "undefined") return;
+        seenObserver = new IntersectionObserver(onIntersect, { threshold: 0.5 });
+        observeNewRows(document.body);
+        domObserver = new MutationObserver(function (mutations) {
+            mutations.forEach(function (m) {
+                if (m.type === "attributes") observeNewRows(m.target);
+                else m.addedNodes.forEach(observeNewRows);
+            });
+        });
+        domObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tx-new"] });
+    }
+
+    function stopSeen() {
+        flushSeen();
+        if (domObserver) { domObserver.disconnect(); domObserver = null; }
+        if (seenObserver) { seenObserver.disconnect(); seenObserver = null; }
+    }
+
     function swallowClick(e) {
         if (Date.now() < suppressClickUntil) { e.stopPropagation(); e.preventDefault(); }
     }
@@ -186,8 +231,10 @@ window.obTx = (function () {
             document.addEventListener("touchend", endPress, { passive: true });
             document.addEventListener("touchcancel", endPress, { passive: true });
             document.addEventListener("click", swallowClick, true);
+            startSeen();
         },
         detach: function () {
+            stopSeen();
             if (keyHandler) document.removeEventListener("keydown", keyHandler);
             document.removeEventListener("touchstart", startPress);
             document.removeEventListener("touchmove", movePress);

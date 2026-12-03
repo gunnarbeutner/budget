@@ -392,15 +392,87 @@ public sealed class TransactionEditingTests : EndToEndTestBase
         Assert.That((await LoadAsync(101)).Checked, Is.False);
     }
 
+    private async Task MarkNewAsync(params long[] ids)
+    {
+        await using var db = await Factory.Services.GetRequiredService<SystemDbContextFactory>().CreateDbContextAsync();
+        foreach (var t in await db.Transactions.Where(t => ids.Contains(t.Id)).ToListAsync()) t.IsNew = true;
+        await db.SaveChangesAsync();
+    }
+
+    private async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        for (var i = 0; i < 50 && !await condition(); i++) await Task.Delay(100);
+    }
+
     [Test]
-    public async Task Viewing_a_row_clears_its_new_dot()
+    public async Task Rows_seen_keep_their_new_dot_until_the_view_is_left()
     {
         await GoToAsync(UncategorizedUrl);
         await Expect(Row("\u221230,00").GetByTestId("tx-new-dot")).ToBeVisibleAsync();
         await Row("\u221230,00").ClickAsync();
-        await Expect(Row("\u221230,00").GetByTestId("tx-new-dot")).ToHaveCountAsync(0);
-        for (var i = 0; i < 40 && (await LoadAsync(102)).IsNew; i++) await Task.Delay(100);
+        await Expect(Page.GetByTestId("tx-details")).ToContainTextAsync("REF-102");
+        await Expect(Row("\u221230,00").GetByTestId("tx-new-dot")).ToBeVisibleAsync();
+        await Task.Delay(500);
+        Assert.That((await LoadAsync(102)).IsNew, Is.True);
+
+        // "new only" narrows the stay to the unread rows, the seen one among them
+        await Page.GetByTestId("filter-toggle").ClickAsync();
+        await Page.GetByTestId("filter-new").ClickAsync();
+        await Expect(Page.GetByText(new Regex("1 transactions"))).ToBeVisibleAsync();
+        await Expect(Row("\u221230,00").GetByTestId("tx-new-dot")).ToBeVisibleAsync();
+        Assert.That((await LoadAsync(102)).IsNew, Is.True);
+
+        // leaving the filter leaves the view: everything shown is marked as read in one go
+        await Page.GetByTestId("filter-new").ClickAsync();
+        await WaitUntilAsync(async () => !(await LoadAsync(102)).IsNew);
         Assert.That((await LoadAsync(102)).IsNew, Is.False);
+        await Expect(Row("\u221230,00").GetByTestId("tx-new-dot")).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    public async Task Arrow_keys_walk_every_row_of_the_new_only_view()
+    {
+        await MarkNewAsync(101, 103, 110);
+        await GoToAsync(UncategorizedUrl + "&new=1");
+        await Expect(Page.GetByText(new Regex("4 transactions"))).ToBeVisibleAsync();
+        await Row("\u221230,00").ClickAsync();
+        await Page.Locator("body").ClickAsync(new() { Position = new() { X = 5, Y = 5 } });
+        await Page.Keyboard.PressAsync("ArrowUp");
+        await Expect(Page.GetByTestId("tx-details")).ToContainTextAsync("REF-103");
+        foreach (var reference in new[] { "REF-102", "REF-110", "REF-101" })
+        {
+            await Page.Keyboard.PressAsync("ArrowDown");
+            await Expect(Page.GetByTestId("tx-details")).ToContainTextAsync(reference);
+        }
+        await Page.Keyboard.PressAsync("Shift+ArrowUp");
+        await Page.Keyboard.PressAsync("Shift+ArrowUp");
+        await Expect(Page.GetByTestId("action-bar-count")).ToContainTextAsync("3 selected");
+        await Expect(Page.GetByText(new Regex("4 transactions"))).ToBeVisibleAsync();      // nothing left the view while staying
+        Assert.That((await LoadAsync(103)).IsNew, Is.True);
+    }
+
+    [Test]
+    public async Task Mark_as_unread_and_mark_all_as_read()
+    {
+        await GoToAsync(UncategorizedUrl);
+        await Row("\u221225,00").ClickAsync(new() { Button = MouseButton.Right });
+        await Page.GetByTestId("ctx-unread").ClickAsync();
+        await Expect(Page.GetByTestId("toast").First).ToContainTextAsync("marked as unread");
+        await Expect(Row("\u221225,00").GetByTestId("tx-new-dot")).ToBeVisibleAsync();
+        Assert.That((await LoadAsync(101)).IsNew, Is.True);
+
+        // leaving the view does not clear a row marked as unread during the stay
+        await Page.GetByTestId("filter-toggle").ClickAsync();
+        await Page.GetByTestId("filter-checked").SelectOptionAsync("no");
+        await WaitUntilAsync(async () => !(await LoadAsync(102)).IsNew);
+        Assert.That((await LoadAsync(102)).IsNew, Is.False);
+        Assert.That((await LoadAsync(101)).IsNew, Is.True);
+
+        await Page.GetByTestId("mark-all-read").ClickAsync();
+        await Expect(Page.GetByTestId("toast").Filter(new() { HasText = "marked as read" })).ToBeVisibleAsync();
+        Assert.That((await LoadAsync(101)).IsNew, Is.False);
+        Assert.That((await LoadAsync(101)).Checked, Is.False);
+        await Expect(Row("\u221225,00").GetByTestId("tx-new-dot")).ToHaveCountAsync(0);
     }
 
     [Test]

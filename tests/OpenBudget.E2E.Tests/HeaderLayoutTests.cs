@@ -106,7 +106,7 @@ public sealed class HeaderLayoutTests : EndToEndTestBase
         Assert.That(chevron.Left + (chevron.Right - chevron.Left) * 4.65f / 16, Is.EqualTo(16).Within(1), "chevron stroke on the gutter");
         Assert.That((await Box(".browse-title-text")).Left, Is.EqualTo(16).Within(1), "title on the gutter");
         var title = await Box(".browse-title-text");
-        var actions = Page.Locator(".browse-toolbar .browse-summary > .browse-action");
+        var actions = Page.Locator(".browse-toolbar .browse-summary > .browse-action:visible");
         Assert.That(await actions.CountAsync(), Is.GreaterThanOrEqualTo(3), "filter, summary and mark-all actions");
         var previousRight = title.Right;
         for (var i = 0; i < await actions.CountAsync(); i++)
@@ -199,7 +199,7 @@ public sealed class HeaderLayoutTests : EndToEndTestBase
         Assert.That(await Page.Locator(".browse-title i").CountAsync(), Is.EqualTo(0), "the title has no chevron");
         var titleBox = (await title.BoundingBoxAsync())!;
 
-        var actions = Page.Locator(".browse-toolbar .browse-summary > .browse-action");
+        var actions = Page.Locator(".browse-toolbar .browse-summary > .browse-action:visible");
         Assert.That(await actions.CountAsync(), Is.GreaterThanOrEqualTo(3), "filter, summary and mark-all actions");
         var previousRight = titleBox.X + titleBox.Width;
         for (var i = 0; i < await actions.CountAsync(); i++)
@@ -244,7 +244,7 @@ public sealed class HeaderLayoutTests : EndToEndTestBase
         Assert.That(total.Height, Is.LessThan(30), "the total stays on one line");
         Assert.That(titleBox.Height, Is.LessThan(30), "the title stays on one line");
         Assert.That(total.X + total.Width, Is.EqualTo(avatar.X + avatar.Width).Within(1), "total ends at the avatar's edge");
-        var actions = Page.Locator(".browse-toolbar .browse-summary > .browse-action");
+        var actions = Page.Locator(".browse-toolbar .browse-summary > .browse-action:visible");
         Assert.That(await actions.CountAsync(), Is.GreaterThanOrEqualTo(2), "the actions show");
         for (var i = 0; i < await actions.CountAsync(); i++)
         {

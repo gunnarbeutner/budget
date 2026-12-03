@@ -199,6 +199,13 @@
                             <i class="bi @(summaryCollapsed ? "bi-chevron-down" : "bi-chevron-up")" aria-hidden="true"></i>
                         </button>
                     }
+                    @if (newCount > 0)
+                    {
+                        <button type="button" class="btn btn-sm btn-link p-0 text-decoration-none browse-action browse-action-wide" data-testid="mark-all-read" @onclick="MarkAllReadAsync"
+                                title="@L["MarkAllRead_Title"]">
+                            <i class="bi bi-envelope-open" aria-hidden="true"></i><span class="browse-action-label"> @L["MarkAllRead"]</span>
+                        </button>
+                    }
                     @if (txTotals is { Count: > 0 })
                     {
                         <button type="button" class="btn btn-sm btn-link p-0 text-decoration-none browse-action" data-testid="mark-all-checked" @onclick="MarkAllCheckedAsync"
@@ -441,9 +448,9 @@
                                 var row = item.Row;
                                 var isSelected = selected.Contains(row.Id);
                                 var isExpanded = expandedId == row.Id;
-                                var showNew = row.IsNew && !viewedIds.Contains(row.Id);
+                                var showNew = row.IsNew;
                             }
-                            <div class="tx-item @(isSelected ? "selected" : "") @(isExpanded ? "expanded" : "") @(row.IsPending ? "tx-item-pending" : "")" data-tx-id="@row.Id" data-tx-index="@item.Index" data-testid="tx-item" @key="row.Id">
+                            <div class="tx-item @(isSelected ? "selected" : "") @(isExpanded ? "expanded" : "") @(row.IsPending ? "tx-item-pending" : "")" data-tx-id="@row.Id" data-tx-index="@item.Index" data-tx-new="@(row.IsNew && row.CanEdit ? "true" : null)" data-testid="tx-item" @key="row.Id">
                                 @if (item.ShowDay)
                                 {
                                     <div class="tx-day" data-testid="tx-day">
@@ -639,7 +646,13 @@
     // ---- selection ----
 
     private readonly HashSet<long> selected = [];
-    private readonly HashSet<long> viewedIds = [];
+    // New rows shown during this stay in the list: they keep their marker until the user leaves the view (another
+    // selection, filter or period, or another page), then CommitSeenAsync clears them all at once.
+    private readonly HashSet<long> seenIds = [];
+    // Rows marked as unread during this stay; showing them again does not count as seeing them.
+    private readonly HashSet<long> keepUnreadIds = [];
+    // Whether the list on screen is the "new only" one.
+    private bool listNewOnly;
     private readonly Dictionary<long, int> rowIndex = [];
     private readonly Dictionary<long, TransactionRow> rowCache = [];
     private long? cursorId;
@@ -878,6 +891,7 @@
             // id is reused. Fire-and-forget because Dispose is synchronous; swallow the cases where
             // JS is unreachable (circuit already gone, or server-side prerender disposal).
             _ = DestroyChartAsync();
+            _ = CommitSeenAsync();
             _ = DetachShortcutsAsync();
             selfRef?.Dispose();
             foreach (var cts in toastTimers.Values) cts.Cancel();
@@ -947,6 +961,7 @@
     {
         if (_loadedProjectId == ProjectId) return;
         _loadedProjectId = ProjectId;
+        await CommitSeenAsync();
         ResetForProjectSwitch();
         await RefreshSyncingLoginsAsync();
         project = await ProjectService.GetProjectAsync(ProjectId);
@@ -1151,6 +1166,7 @@
     // YTD and years the list stays and scrolls to the period.
     private async Task PeriodChangedAsync(bool wasRange)
     {
+        await CommitSeenAsync();
         RememberTimeState();
         UpdateUrl();
         if (wasRange || period == ViewPeriod.Range)
@@ -1497,7 +1513,14 @@
         pickerData ??= await LoadPickerDataAsync(project);
         categoryLabels = ProjectCategoryLabels(pickerData);
         runningBalance = null;
-        if (!keepSelection) ResetSelectionState();
+        // Switching to "new only" narrows the view to the unread rows, which include those seen so far: the stay goes on.
+        var enteringNewOnly = newOnly && !listNewOnly;
+        listNewOnly = newOnly;
+        if (!keepSelection)
+        {
+            if (!enteringNewOnly) await CommitSeenAsync();
+            ResetSelectionState();
+        }
 
         // Holdings are independent of the tx filters/period; load them only while a depot account
         // is selected and clear them otherwise so the card doesn't linger on the next selection.
@@ -1513,10 +1536,8 @@
         // LoadTxRowsAsync below.
         txTotals = await TransactionQueries.QueryTotalsAsync(await BuildTransactionQueryAsync(0, 1));
         uncategorizedPeriod = selectionKind == "all" && tree != null ? await LoadUncategorizedPeriodAsync(tree) : null;
-        if (ShowSummaryStrip)
-        {
-            newCount = (await TransactionQueries.QueryTotalsAsync(await BuildTransactionQueryAsync(0, 1, newOnlyOverride: true))).Count;
-        }
+        // The new rows of the list: the summary strip's count, and whether "Mark all as read" has anything to do.
+        newCount = newOnly ? txTotals.Count : (await TransactionQueries.QueryTotalsAsync(await BuildTransactionQueryAsync(0, 1, newOnlyOverride: true))).Count;
         if (keepSelection) await PruneSelectionAsync();
         await PruneSuggestionsAsync();
         // refreshing in place keeps the current rows on screen until the new ones arrive

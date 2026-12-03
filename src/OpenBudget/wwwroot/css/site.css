@@ -1476,6 +1476,8 @@ button.cat-pill:hover { filter: brightness(0.96); }
     .browse-toolbar > .browse-balance { grid-column: 4; grid-row: 1; margin-left: 4px; }
     .browse-toolbar > .browse-summary:has(> :not(.browse-action)) { grid-column: 1 / -1; grid-row: 2; contain: inline-size; flex-wrap: wrap; margin-left: -10px; }
     .browse-summary .browse-action-label { display: none; }
+    /* The phone title row has room for the core actions only; the rest stay on wider screens. */
+    .browse-summary > .btn.browse-action-wide { display: none; }
     .browse-toolbar .browse-balance-note { display: none; }
     /* Icon-only actions in 40×44 touch boxes; a toggle shows its state in its colour instead of a chevron. */
     .browse-summary > .btn { display: inline-flex; align-items: center; justify-content: center; position: relative; min-width: 40px; height: 44px; font-size: 18px; border-radius: 6px; }

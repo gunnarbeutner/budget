@@ -386,6 +386,66 @@ public sealed class TransactionEditingTests
         Assert.True((await LoadAsync(t, Tx1)).IsNew);
     }
 
+    [Fact]
+    public async Task Viewing_many_rows_saves_once_and_publishes_once()
+    {
+        await using var t = await WorldAsync();
+        await using (var db = await t.System.CreateDbContextAsync())
+        {
+            foreach (var id in new long[] { Tx1, Tx2, 10, 11 }) (await db.Transactions.SingleAsync(x => x.Id == id)).IsNew = true;
+            await db.SaveChangesAsync();
+        }
+        var changes = new List<DataChange>();
+        t.Notifier.Changed += (change, _) => changes.Add(change);
+
+        await EditFor(t, AccessWorld.Alice).MarkViewedAsync([Tx1, Tx2, 10, 11]);
+
+        foreach (var id in new long[] { Tx1, Tx2, 10, 11 }) Assert.False((await LoadAsync(t, id)).IsNew);
+        Assert.Single(changes);
+    }
+
+    [Fact]
+    public async Task Mark_as_unread_sets_the_marker_again_and_can_be_undone()
+    {
+        await using var t = await WorldAsync();
+        var edit = EditFor(t, AccessWorld.Alice);
+        await edit.SetCheckedAsync([Tx1], true);
+
+        var result = await edit.MarkUnreadAsync([Tx1, Tx2]);
+
+        Assert.Equal(2, result.Changed);
+        Assert.True((await LoadAsync(t, Tx1)).IsNew);
+        Assert.True((await LoadAsync(t, Tx1)).Checked);              // the check mark stays
+        await edit.UndoAsync(result.Receipt!);
+        Assert.False((await LoadAsync(t, Tx1)).IsNew);
+    }
+
+    [Fact]
+    public async Task Mark_as_unread_by_someone_who_may_not_edit_is_denied()
+    {
+        await using var t = await WorldAsync(ProjectRole.Viewer);
+        await Assert.ThrowsAsync<AccessDeniedException>(() => EditFor(t, AccessWorld.Bob).MarkUnreadAsync([Tx1]));
+        Assert.False((await LoadAsync(t, Tx1)).IsNew);
+    }
+
+    [Fact]
+    public async Task Mark_all_as_read_covers_the_filter_and_leaves_check_marks_alone()
+    {
+        await using var t = await WorldAsync();
+        var edit = EditFor(t, AccessWorld.Alice);
+        await edit.MarkUnreadAsync([Tx1, Tx2, 10]);
+        var query = new TransactionQuery { OwnerUserId = AccessWorld.Alice, AccountIds = [AccessWorld.AccountWp], Take = 1 };
+
+        var result = await edit.MarkAllReadAsync(query);
+
+        Assert.Equal(2, result.Changed);                           // Tx1 and 10
+        Assert.False((await LoadAsync(t, Tx1)).IsNew);
+        Assert.False((await LoadAsync(t, Tx1)).Checked);
+        Assert.True((await LoadAsync(t, Tx2)).IsNew);              // another account: outside the filter
+        await edit.UndoAsync(result.Receipt!);
+        Assert.True((await LoadAsync(t, 10)).IsNew);
+    }
+
     // ---- what the list shows about editability ----
 
     [Fact]

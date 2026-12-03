@@ -260,7 +260,6 @@ public partial class Browse
     private void ResetSelectionState()
     {
         selected.Clear();
-        viewedIds.Clear();
         rowIndex.Clear();
         rowCache.Clear();
         cursorId = anchorId = expandedId = null;
@@ -383,8 +382,9 @@ public partial class Browse
     {
         var id = item.Row.Id;
         cursorId = id;
-        if (e.ShiftKey && anchorId is { } anchorRow && rowIndex.TryGetValue(anchorRow, out var anchorIndex))
+        if (e.ShiftKey && anchorId is { } anchorRow && rowIndex.TryGetValue(anchorRow, out var anchorHint))
         {
+            var anchorIndex = await CurrentIndexAsync(anchorRow, anchorHint) ?? anchorHint;
             await SelectRangeAsync(anchorIndex, item.Index, additive: e.CtrlKey || e.MetaKey);
         }
         else if (e.CtrlKey || e.MetaKey)
@@ -406,6 +406,21 @@ public partial class Browse
             expandedId = id;
         }
         await AfterSelectionChangedAsync();
+    }
+
+    /// <summary>
+    /// Where <paramref name="id"/> sits in the list now. <paramref name="hint"/> is the index it was loaded at; edits
+    /// can drop or shift rows since then, so the ids around it are looked up again. Null when the row left the list.
+    /// </summary>
+    private async Task<int?> CurrentIndexAsync(long id, int hint)
+    {
+        const int Around = 25;
+        var start = Math.Max(0, hint - Around);
+        var ids = await TransactionQueries.QueryIdsAsync(await BuildTransactionQueryAsync(0, 1), start, 2 * Around + 1);
+        var at = ids.IndexOf(id);
+        if (at < 0) return null;
+        rowIndex[id] = start + at;
+        return start + at;
     }
 
     private async Task SelectRangeAsync(int from, int to, bool additive)
@@ -433,14 +448,58 @@ public partial class Browse
         {
             expandedStatement = row.AccountId is { } account ? await TransactionQueries.FindStatementAsync(account, row.Date) : null;
             expandedOffsetTargets = await OffsetTargetsForAsync(row);
-            // Looking at a new row is what clears its marker.
-            if (row.IsNew && row.CanEdit && viewedIds.Add(id)) await Edits.MarkViewedAsync([id]);
+            MarkSeen(row);
         }
         else
         {
             expandedStatement = null;
         }
         await UpdateSelectionTotalsAsync();
+    }
+
+    // ---- the "new" marker ----
+
+    private void MarkSeen(TransactionRow row)
+    {
+        if (row.IsNew && row.CanEdit && !keepUnreadIds.Contains(row.Id)) seenIds.Add(row.Id);
+    }
+
+    /// <summary>New rows the list has shown on screen (reported by obTx's visibility observer).</summary>
+    [JSInvokable]
+    public Task OnRowsSeen(long[] ids)
+    {
+        foreach (var id in ids)
+            if (rowCache.TryGetValue(id, out var row)) MarkSeen(row);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Clears the marker of every row seen during the stay, in one batch. The set is taken before the first await, so
+    /// it also runs fire-and-forget from Dispose; when the circuit is already gone the rows stay new.
+    /// </summary>
+    private async Task CommitSeenAsync()
+    {
+        keepUnreadIds.Clear();
+        if (seenIds.Count == 0) return;
+        long[] ids = [.. seenIds];
+        seenIds.Clear();
+        try { await Edits.MarkViewedAsync(ids); }
+        catch (ObjectDisposedException) { /* circuit gone */ }
+        catch (OperationCanceledException) { /* circuit gone */ }
+    }
+
+    private async Task MarkUnreadAsync(IReadOnlyCollection<long> ids)
+    {
+        keepUnreadIds.UnionWith(ids);
+        seenIds.ExceptWith(ids);
+        await RunEditAsync(() => Edits.MarkUnreadAsync(ids), result => Plural("Toast_MarkedUnread", result.Changed));
+    }
+
+    private async Task MarkAllReadAsync()
+    {
+        if (project == null) return;
+        var query = await BuildTransactionQueryAsync(0, 1);
+        await RunEditAsync(() => Edits.MarkAllReadAsync(query), result => Plural("Toast_MarkedRead", result.Changed));
     }
 
     private async Task ClearSelection()
@@ -520,15 +579,19 @@ public partial class Browse
 
     private async Task MoveCursorAsync(int step, bool extend)
     {
-        var current = cursorId is { } c && rowIndex.TryGetValue(c, out var i) ? i : (step > 0 ? -1 : 1);
-        var target = Math.Clamp(current + step, 0, Math.Max(0, (txTotals?.Count ?? 1) - 1));
+        // A cursor row that left the list (an edit took it out of the filter) hands its place to the next row.
+        var target = 0;
+        if (cursorId is { } c && rowIndex.TryGetValue(c, out var hint))
+            target = await CurrentIndexAsync(c, hint) is { } current ? current + step : (step > 0 ? hint : hint - 1);
+        target = Math.Clamp(target, 0, Math.Max(0, (txTotals?.Count ?? 1) - 1));
         var ids = await TransactionQueries.QueryIdsAsync(await BuildTransactionQueryAsync(0, 1), target, 1);
         if (ids.Count == 0) return;
         var id = ids[0];
         rowIndex[id] = target;
         cursorId = id;
-        if (extend && anchorId is { } anchorRow && rowIndex.TryGetValue(anchorRow, out var anchorIndex))
+        if (extend && anchorId is { } anchorRow && rowIndex.TryGetValue(anchorRow, out var anchorHint))
         {
+            var anchorIndex = await CurrentIndexAsync(anchorRow, anchorHint) ?? anchorHint;
             await SelectRangeAsync(anchorIndex, target, additive: false);
         }
         else
@@ -697,6 +760,7 @@ public partial class Browse
             new("remove-category", L["Ctx_RemoveCategory"], "bi-x-circle", blocked != null, blocked),
             new("note", L["Ctx_EditNote"], "bi-sticky", blocked != null, blocked),
             new("check", L["Ctx_ToggleCheck"], "bi-check2-square", blocked != null, blocked),
+            new("unread", L["Ctx_MarkUnread"], "bi-envelope", blocked != null, blocked),
         };
         if (single != null)
         {
@@ -748,6 +812,9 @@ public partial class Browse
                 break;
             case "check":
                 await ToggleCheckSelectionAsync();
+                break;
+            case "unread":
+                await MarkUnreadAsync([.. selected]);
                 break;
             case "search-payee" when single?.Name is { } payee:
                 searchInput = searchEffective = payee;
