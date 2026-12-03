@@ -77,6 +77,12 @@ public interface ISeafileApi
     Task<SeafileFileDetail> GetFileDetailAsync(string repoId, string path, CancellationToken ct);
 
     Task<byte[]> DownloadAsync(string repoId, string path, long maxBytes, CancellationToken ct);
+
+    /// <summary>Creates the folder and the missing folders above it (nothing when it exists).</summary>
+    Task CreateDirAsync(string repoId, string path, CancellationToken ct);
+
+    /// <summary>Uploads a new file into <paramref name="dir"/>; Seafile never overwrites an existing file here (it would pick another name).</summary>
+    Task UploadAsync(string repoId, string dir, string name, byte[] content, CancellationToken ct);
 }
 
 /// <summary>Seafile Web API v2 (<c>/api2/…</c>) with <c>Authorization: Token &lt;t&gt;</c>. The token is never logged.</summary>
@@ -148,6 +154,43 @@ public sealed class SeafileApi : ISeafileApi
         return buffer.ToArray();
     }
 
+    public async Task CreateDirAsync(string repoId, string path, CancellationToken ct)
+    {
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var depth = 1; depth <= parts.Length; depth++)
+        {
+            var current = "/" + string.Join('/', parts[..depth]);
+            try
+            {
+                if ((await ListDirAsync(repoId, current, ct)) is not null) continue;
+            }
+            catch (SeafileNotFoundException)
+            {
+                // missing: created below
+            }
+            using var content = new FormUrlEncodedContent([new("operation", "mkdir")]);
+            using var response = await SendAsync(HttpMethod.Post, new Uri($"{_options.BaseUrl}/api2/repos/{Uri.EscapeDataString(repoId)}/dir/?p={Uri.EscapeDataString(current)}"), content, ct);
+            await EnsureSuccessAsync(response);
+        }
+    }
+
+    public async Task UploadAsync(string repoId, string dir, string name, byte[] content, CancellationToken ct)
+    {
+        using var doc = await GetJsonAsync($"/api2/repos/{Uri.EscapeDataString(repoId)}/upload-link/?p={Uri.EscapeDataString(dir)}", ct);
+        if (doc.RootElement.ValueKind != JsonValueKind.String || !Uri.TryCreate(doc.RootElement.GetString(), UriKind.Absolute, out var url))
+            throw new CloudException("Seafile did not return an upload link.");
+        using var form = new MultipartFormDataContent();
+        using var file = new ByteArrayContent(content);
+        using var parentDir = new StringContent(dir);
+        using var replace = new StringContent("0");
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+        form.Add(file, "file", name);
+        form.Add(parentDir, "parent_dir");
+        form.Add(replace, "replace");
+        using var response = await SendAsync(HttpMethod.Post, new Uri(url + (url.Query.Length > 0 ? "&" : "?") + "ret-json=1"), form, ct);
+        await EnsureSuccessAsync(response);
+    }
+
     private async Task<JsonDocument> GetJsonAsync(string relative, CancellationToken ct)
     {
         if (!IsConfigured) throw new InvalidOperationException("Seafile is not configured.");
@@ -163,9 +206,11 @@ public sealed class SeafileApi : ISeafileApi
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(Uri url, CancellationToken ct)
+    private Task<HttpResponseMessage> SendAsync(Uri url, CancellationToken ct) => SendAsync(HttpMethod.Get, url, null, ct);
+
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri url, HttpContent? content, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = new HttpRequestMessage(method, url) { Content = content };
         // Only the Seafile server gets the token (download links may point at its file server).
         if (url.AbsoluteUri.StartsWith(_options.BaseUrl + "/", StringComparison.OrdinalIgnoreCase))
             request.Headers.Authorization = new AuthenticationHeaderValue("Token", _options.Token);

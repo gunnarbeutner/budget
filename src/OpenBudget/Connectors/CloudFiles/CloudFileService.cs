@@ -194,6 +194,38 @@ public sealed class CloudFileService : ICloudFileReader
         return await _api.DownloadAsync(repoId, normalized, _options.MaxDownloadBytes, ct);
     }
 
+    /// <summary>The folders and files directly in a folder of one of the user's libraries; empty when the folder does not exist.</summary>
+    public async Task<IReadOnlyList<SeafileDirEntry>> ListFolderAsync(string userId, string repoId, string path, CancellationToken ct = default)
+    {
+        await RequireRepoAsync(userId, repoId, ct);
+        try
+        {
+            return await _api.ListDirAsync(repoId, NormalizePath(path), ct);
+        }
+        catch (SeafileNotFoundException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Stores a new file in a folder of one of the user's libraries, creating the folder when needed. Returns false and
+    /// stores nothing when a file of that name exists there: existing files are never replaced.
+    /// </summary>
+    public async Task<bool> UploadNewFileAsync(string userId, string repoId, string folder, string name, byte[] content, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (string.IsNullOrWhiteSpace(name) || name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal))
+            throw new ArgumentException("Invalid file name.", nameof(name));
+        await RequireRepoAsync(userId, repoId, ct);
+        var dir = NormalizePath(folder);
+        if (dir == "/") throw new ArgumentException("A folder is required.", nameof(folder));
+        await _api.CreateDirAsync(repoId, dir, ct);
+        if ((await _api.ListDirAsync(repoId, dir, ct)).Any(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))) return false;
+        await _api.UploadAsync(repoId, dir, name, content, ct);
+        return true;
+    }
+
     public static string NormalizePath(string? path)
     {
         var p = "/" + (path ?? "").Replace('\\', '/').Trim('/');

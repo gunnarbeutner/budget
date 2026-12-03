@@ -80,6 +80,9 @@ public class MailSourceException : Exception
 
 public sealed record MailMessage(string Id, string? Subject);
 
+/// <summary>A mail found by <see cref="IMailbox.SearchAsync"/>: subject, sender address and when it arrived.</summary>
+public sealed record MailSummary(string Id, string? Subject, string? From, DateTime? ReceivedAt);
+
 public sealed record MailAttachment(string BlobId, string? Name, string? Type, long? Size);
 
 /// <summary>The mailbox reads receipts need (a seam for tests).</summary>
@@ -95,6 +98,12 @@ public interface IMailbox
     /// of <paramref name="subjects"/>, newest first, at most <paramref name="max"/>.
     /// </summary>
     Task<IReadOnlyList<MailMessage>> QueryAsync(string accountId, DateTime? since, IReadOnlyList<string> subjects, int max, CancellationToken ct);
+
+    /// <summary>
+    /// Mails with attachments outside Trash and Junk received since <paramref name="since"/> that contain one of
+    /// <paramref name="terms"/> anywhere (subject, body, attachment names), newest first, at most <paramref name="max"/>.
+    /// </summary>
+    Task<IReadOnlyList<MailSummary>> SearchAsync(string accountId, DateTime since, IReadOnlyList<string> terms, int max, CancellationToken ct);
 
     Task<IReadOnlyList<MailAttachment>> AttachmentsAsync(string accountId, string messageId, CancellationToken ct);
 
@@ -169,6 +178,53 @@ public sealed class JmapMailbox : IMailbox, IDisposable
             foreach (var m in Result(responses, "g", "Email/get")["list"]?.AsArray() ?? [])
                 if (m?["id"]?.GetValue<string>() is { } id)
                     messages.Add(new MailMessage(id, m["subject"]?.GetValue<string>()));
+            if (ids.Count < PageSize) break;
+            position += PageSize;
+        }
+        return messages.Take(max).ToList();
+    }
+
+    public async Task<IReadOnlyList<MailSummary>> SearchAsync(string accountId, DateTime since, IReadOnlyList<string> terms, int max, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(terms);
+        var excluded = await TrashAndJunkAsync(accountId, ct);
+        var conditions = new JsonArray
+        {
+            new JsonObject { ["hasAttachment"] = true },
+            new JsonObject { ["after"] = since.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture) },
+        };
+        if (excluded.Count > 0)
+            conditions.Add(new JsonObject { ["inMailboxOtherThan"] = new JsonArray(excluded.Select(id => (JsonNode)id).ToArray()) });
+        if (terms.Count > 0)
+            conditions.Add(new JsonObject { ["operator"] = "OR", ["conditions"] = new JsonArray(terms.Select(t => (JsonNode)new JsonObject { ["text"] = t }).ToArray()) });
+        var messages = new List<MailSummary>();
+        var position = 0;
+        while (messages.Count < max)
+        {
+            var responses = await CallAsync(
+            [
+                ["Email/query", new JsonObject
+                {
+                    ["accountId"] = accountId,
+                    ["filter"] = new JsonObject { ["operator"] = "AND", ["conditions"] = conditions.DeepClone() },
+                    ["sort"] = new JsonArray(new JsonObject { ["property"] = "receivedAt", ["isAscending"] = false }),
+                    ["position"] = position,
+                    ["limit"] = PageSize,
+                }, "q"],
+                ["Email/get", new JsonObject
+                {
+                    ["accountId"] = accountId,
+                    ["#ids"] = new JsonObject { ["resultOf"] = "q", ["name"] = "Email/query", ["path"] = "/ids" },
+                    ["properties"] = new JsonArray("id", "subject", "from", "receivedAt"),
+                }, "g"],
+            ], ct);
+            var ids = Result(responses, "q", "Email/query")["ids"]?.AsArray() ?? [];
+            foreach (var m in Result(responses, "g", "Email/get")["list"]?.AsArray() ?? [])
+                if (m?["id"]?.GetValue<string>() is { } id)
+                    messages.Add(new MailSummary(id, m["subject"]?.GetValue<string>(),
+                        m["from"]?.AsArray().FirstOrDefault()?["email"]?.GetValue<string>(),
+                        DateTime.TryParse(m["receivedAt"]?.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : null));
             if (ids.Count < PageSize) break;
             position += PageSize;
         }
