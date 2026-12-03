@@ -8,11 +8,14 @@
 @inject IStringLocalizer<OpenBudget.Pages.BankLogins> L
 @inject ClockService Clock
 @inject IStringLocalizer<MailboxCard> MailboxL
+@inject IStringLocalizer<SeafileCard> SeafileL
+@inject OpenBudget.Connectors.CloudFiles.CloudFileService CloudFileService
 @inject IStringLocalizer<BankSyncHost> SyncL
 
 @* The bank logins of the signed-in user: the list with each login's accounts, adding a login (with its sign-in,
    TAN or app-approval dialogs and the first sync), editing and deleting. Shown by the bank logins page and inline
-   in Get started's first step. With ShowMailbox, the mailbox card sits among the logins in the same order (by name). *@
+   in Get started's first step. With ShowServices, the cards of the services set up on the server (the mailbox,
+   Seafile) sit among the logins in the same order (by name). *@
 
 
 @if (!Bank.IsEnabled)
@@ -22,9 +25,9 @@
         @L["Disabled_Body_Before"]<code>OPENBUDGET_SECRETS_KEY</code>@L["Disabled_Body_After"]
         <div class="small text-body-secondary mt-1">@Bank.DisabledReason</div>
     </div>
-    @if (ShowMailbox)
+    @foreach (var service in ServiceCards())
     {
-        <MailboxCard />
+        @service.Card
     }
     return;
 }
@@ -54,15 +57,14 @@ else
     {
         <div class="alert alert-secondary">@L["Empty"]</div>
     }
-    var mailboxShown = !ShowMailbox;
-    var mailboxName = MailboxL["Title"].Value;
+    var services = ServiceCards();
+    var servicesShown = 0;
     <div class="bank-login-list">
     @foreach (var login in logins)
     {
-        if (!mailboxShown && string.CompareOrdinal(login.DisplayName, mailboxName) > 0)
+        while (servicesShown < services.Count && string.CompareOrdinal(login.DisplayName, services[servicesShown].Title) > 0)
         {
-            mailboxShown = true;
-            <MailboxCard @key="MailboxKey" />
+            @services[servicesShown++].Card
         }
         var status = statuses.GetValueOrDefault(login.Id);
         var running = status is { Phase: not SyncPhase.Finished };
@@ -354,9 +356,9 @@ else
             </div>
         </div>
     }
-    @if (!mailboxShown)
+    @foreach (var service in services.Skip(servicesShown))
     {
-        <MailboxCard @key="MailboxKey" />
+        @service.Card
     }
     </div>
 }
@@ -516,10 +518,22 @@ else
     /// <summary>Whether the intro sentence shows (Get started has its own line instead).</summary>
     [Parameter] public bool ShowIntro { get; set; } = true;
 
-    /// <summary>Whether the mailbox card is listed among the logins (the connections page).</summary>
-    [Parameter] public bool ShowMailbox { get; set; }
+    /// <summary>Whether the cards of the services set up on the server are listed among the logins (the connections page).</summary>
+    [Parameter] public bool ShowServices { get; set; }
 
     private static readonly object MailboxKey = new();
+    private static readonly object SeafileKey = new();
+
+    private sealed record ServiceCard(string Title, RenderFragment Card);
+
+    /// <summary>The service cards to show, by title; Seafile only when the server has it.</summary>
+    private List<ServiceCard> ServiceCards()
+    {
+        if (!ShowServices) return [];
+        List<ServiceCard> cards = [new(MailboxL["Title"].Value, @<MailboxCard @key="MailboxKey" />)];
+        if (CloudFileService.IsEnabled) cards.Add(new(SeafileL["Title"].Value, @<SeafileCard @key="SeafileKey" />));
+        return cards.OrderBy(c => c.Title, StringComparer.Ordinal).ToList();
+    }
 
     private List<BankLoginView>? logins;
     private IReadOnlyList<ConnectorRegistration> connectors = [];

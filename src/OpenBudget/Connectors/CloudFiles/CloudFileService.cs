@@ -8,7 +8,7 @@ public sealed record CloudFileLinkView(
     int Id, string DisplayPath, DateTime? LastCheckedAt, DateTime? LastImportedAt,
     DateTime? RemoteModifiedAt, string? LastError);
 
-/// <summary>Whether the signed-in user can link files: the server has Seafile, and the user is mapped to a Seafile account.</summary>
+/// <summary>Whether the signed-in user can use Seafile: the server has Seafile, and the user is mapped to a Seafile account.</summary>
 public sealed record CloudFilesStatus(bool ServerConfigured, string? Account)
 {
     public bool Available => ServerConfigured && Account != null;
@@ -20,12 +20,16 @@ public sealed record CloudFolder(string? RepoId, string Path = "/")
     public static readonly CloudFolder Root = new(RepoId: null);
 }
 
-/// <summary>An entry of the picker: a library or folder (to open) or a PortfolioPerformance file (to link).</summary>
+/// <summary>An entry of the picker: a library or folder (to open) or a file (to pick).</summary>
 public sealed record CloudItem(string RepoId, string Path, string Name, bool IsFolder, long? Size, DateTime? LastModifiedUtc, string? SharedBy);
 
+/// <summary>A file chosen in the picker: its library and path there, and "Library/folder/file" to show.</summary>
+public sealed record SeafilePick(string RepoId, string Path, string DisplayPath);
+
 /// <summary>
-/// PortfolioPerformance files on Seafile, read server-side with OpenBudget's one service account: browsing the
-/// libraries shared with it, linking files and reading them (<see cref="ICloudFileReader"/>). A user only sees and
+/// Files on Seafile, read server-side with OpenBudget's one service account, which users share their libraries with
+/// read-only: browsing and searching those libraries, reading files (booking documents and invoices), and the linked
+/// Portfolio Performance files that are imported whenever they change (<see cref="ICloudFileReader"/>). A user only sees and
 /// reads libraries owned by their mapped Seafile account (<see cref="SeafileOptions.Accounts"/>), never another user's;
 /// every entry point takes the acting user id and only reads or writes that user's links.
 /// </summary>
@@ -110,25 +114,24 @@ public sealed class CloudFileService : ICloudFileReader
     public const int SearchFolderLimit = 500;
     public const int SearchResultLimit = 50;
 
-    /// <summary>The libraries of the user's account, or the folders and PortfolioPerformance files in a folder, folders first.</summary>
-    public Task<IReadOnlyList<CloudItem>> ListAsync(string userId, CloudFolder folder, CancellationToken ct = default) =>
-        ListAsync(userId, folder, IsPortfolioFile, ct);
+    /// <summary>The libraries of the user's Seafile account that are shared with OpenBudget, by name.</summary>
+    public async Task<IReadOnlyList<CloudItem>> ListLibrariesAsync(string userId, CancellationToken ct = default)
+    {
+        var account = await RequireAccountAsync(userId, ct);
+        return (await _api.ListReposAsync(ct))
+            .Where(r => r.IsOwnedBy(account))
+            .GroupBy(r => r.Id, StringComparer.Ordinal).Select(g => g.First())
+            .Select(r => new CloudItem(r.Id, "/", r.Name, true, null, null, r.OwnerName))
+            .OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+    }
 
     /// <summary>The libraries of the user's account, or the folders and the files <paramref name="isWanted"/> keeps in a folder, folders first.</summary>
     public async Task<IReadOnlyList<CloudItem>> ListAsync(string userId, CloudFolder folder, Func<string, bool> isWanted, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(isWanted);
-        if (folder.RepoId == null)
-        {
-            var account = await RequireAccountAsync(userId, ct);
-            return (await _api.ListReposAsync(ct))
-                .Where(r => r.IsOwnedBy(account))
-                .GroupBy(r => r.Id, StringComparer.Ordinal).Select(g => g.First())
-                .Select(r => new CloudItem(r.Id, "/", r.Name, true, null, null, r.OwnerName))
-                .OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
-        }
+        if (folder.RepoId == null) return await ListLibrariesAsync(userId, ct);
 
         await RequireRepoAsync(userId, folder.RepoId, ct);
         var path = NormalizePath(folder.Path);
@@ -194,7 +197,7 @@ public sealed class CloudFileService : ICloudFileReader
 
     private static string Combine(string folder, string name) => folder == "/" ? "/" + name : folder + "/" + name;
 
-    // ---- Linked files ----
+    // ---- Linked Portfolio Performance files ----
 
     public async Task<List<CloudFileLinkView>> GetLinkedFilesAsync(string userId, CancellationToken ct = default)
     {
@@ -204,7 +207,7 @@ public sealed class CloudFileService : ICloudFileReader
     }
 
     /// <summary>
-    /// Links a file in one of the user's libraries for server-side reading. Linking the same file again updates its
+    /// Links a Portfolio Performance file in one of the user's libraries for server-side reading. Linking the same file again updates its
     /// display path and reads it anew.
     /// </summary>
     public async Task<int> LinkFileAsync(string userId, string repoId, string path, string displayPath, CancellationToken ct = default)

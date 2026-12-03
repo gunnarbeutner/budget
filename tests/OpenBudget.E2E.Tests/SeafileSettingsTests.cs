@@ -10,12 +10,13 @@ using OpenBudget.Tests.Connectors;
 namespace OpenBudget.E2E.Tests;
 
 /// <summary>
-/// The Seafile section of the Portfolio Performance page against the fake Seafile: the owner's shared library is
-/// offered (another account's is not), a ".portfolio" file is picked and imported, a failure shows on the link, and the
-/// link is removed.
+/// The Seafile settings against the fake Seafile: the Seafile card on the connections page (account and shared
+/// libraries), and the linked files of the Portfolio Performance page, where the owner's shared library is offered
+/// (another account's is not), a ".portfolio" file is picked and imported, a failure shows on the link, and the link
+/// is removed.
 /// </summary>
 [TestFixture]
-public sealed class CloudFileSettingsTests : EndToEndTestBase
+public sealed class SeafileSettingsTests : EndToEndTestBase
 {
     private FakeSeafile Seafile => Factory.Seafile;
 
@@ -40,6 +41,21 @@ public sealed class CloudFileSettingsTests : EndToEndTestBase
     }
 
     [Test]
+    public async Task The_connections_page_shows_the_seafile_account_and_its_shared_libraries()
+    {
+        Seafile.AddRepo("repo-e2e-a", "Finance", KestrelWebApplicationFactory.SeafileAccount, "E2E");
+        Seafile.AddRepo("repo-e2e-b", "Belege", KestrelWebApplicationFactory.SeafileAccount, "E2E");
+        Seafile.AddRepo("repo-other", "Someone else", "other@example.org");
+
+        await GoToAsync("/connections");
+        var card = Page.GetByTestId("seafile-card");
+        await Expect(card.GetByTestId("seafile-account")).ToContainTextAsync(KestrelWebApplicationFactory.SeafileAccount);
+        await Expect(card.Locator("[data-seafile-library]")).ToHaveCountAsync(2);
+        await Expect(card.Locator("[data-seafile-library='Belege']")).ToBeVisibleAsync();
+        await Expect(card.Locator("[data-seafile-library='Someone else']")).ToHaveCountAsync(0);
+    }
+
+    [Test]
     public async Task Pick_a_file_import_it_see_errors_and_unlink()
     {
         Seafile.AddRepo("repo-e2e", "Finance", KestrelWebApplicationFactory.SeafileAccount, "E2E");
@@ -50,19 +66,18 @@ public sealed class CloudFileSettingsTests : EndToEndTestBase
         await GoToAsync("/portfolio-performance");
         var section = Page.GetByTestId("cloudfiles-section");
         await Expect(section).ToBeVisibleAsync();
-        await Expect(section.GetByTestId("cloudfiles-account")).ToContainTextAsync(KestrelWebApplicationFactory.SeafileAccount);
         await Expect(section.GetByTestId("cloudfiles-no-files")).ToBeVisibleAsync();
 
         // Pick the file: only the owner's libraries, folders and .portfolio files are offered.
         await section.GetByTestId("cloudfiles-pick").ClickAsync();
-        var picker = Page.GetByTestId("cloudfiles-picker");
+        var picker = Page.GetByTestId("seafile-picker");
         await Expect(picker.Locator("[data-picker-item='Finance']")).ToBeVisibleAsync();
         await Expect(picker.Locator("[data-picker-item='Someone else']")).ToHaveCountAsync(0);
         await picker.Locator("[data-picker-item='Finance']").ClickAsync();
         await Expect(picker.Locator("[data-picker-item='Notes.docx']")).ToHaveCountAsync(0);
         await picker.Locator("[data-picker-item='PP']").ClickAsync();
         await picker.Locator("[data-picker-item='Depot.portfolio']").ClickAsync();
-        await Page.GetByTestId("picker-link").ClickAsync();
+        await Page.GetByTestId("seafile-picker-link").ClickAsync();
 
         var row = section.Locator("[data-cloud-file='Finance/PP/Depot.portfolio']");
         await Expect(row).ToBeVisibleAsync();

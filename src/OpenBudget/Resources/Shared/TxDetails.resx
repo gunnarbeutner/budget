@@ -196,4 +196,10 @@
   <data name="Action_Attach" xml:space="preserve">
     <value>Attach document</value>
   </data>
+  <data name="Attach_Confirm" xml:space="preserve">
+    <value>Attach</value>
+  </data>
+  <data name="Attach_NoPermission" xml:space="preserve">
+    <value>You may only view this booking.</value>
+  </data>
 </root>

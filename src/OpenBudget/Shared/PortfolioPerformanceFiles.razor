@@ -4,11 +4,12 @@
 @inject CloudFileService Files
 @inject CloudFileSyncCoordinator CloudFiles
 @inject ClockService Clock
-@inject IStringLocalizer<CloudFileSettings> L
+@inject IStringLocalizer<PortfolioPerformanceFiles> L
 
-@* The Seafile section of the Portfolio Performance page: pick PortfolioPerformance files from the libraries the
-   signed-in user's Seafile account shares with OpenBudget, and see when each linked file was last read. Everything
-   shown and changed is the signed-in user's own; nothing renders when Seafile is not configured on the server. *@
+@* The Portfolio Performance files the signed-in user linked on Seafile: when each was last read and imported, and
+   linking another from the libraries shared with OpenBudget (SeafileFilePicker). Without a Seafile account it points
+   to the Seafile card on the connections page (SeafileCard). Everything shown and changed is the signed-in user's own;
+   nothing renders when Seafile is not configured on the server. *@
 
 @if (Files.IsEnabled)
 {
@@ -27,13 +28,11 @@
         {
             <p class="small text-body-secondary" data-testid="cloudfiles-not-configured">
                 <i class="bi bi-cloud-slash" aria-hidden="true"></i> @L["NotConfiguredForUser"]
+                <a href="/connections#seafile" data-testid="cloudfiles-setup-link">@L["SetupLink"]</a>
             </p>
         }
         else
         {
-            <p class="small mb-2" data-testid="cloudfiles-account">
-                <i class="bi bi-cloud-check" aria-hidden="true"></i> @L["Account", status.Account!]
-            </p>
             @if (files.Count > 0)
             {
                 <div class="table-responsive">
@@ -74,72 +73,20 @@
             {
                 <p class="small text-body-secondary" data-testid="cloudfiles-no-files">@L["NoFiles"]</p>
             }
-            <button type="button" class="btn btn-outline-primary btn-sm" data-testid="cloudfiles-pick" @onclick="OpenPickerAsync">
+            <button type="button" class="btn btn-outline-primary btn-sm" data-testid="cloudfiles-pick" @onclick="() => pickerOpen = true">
                 <i class="bi bi-file-earmark-plus" aria-hidden="true"></i> @L["LinkFile"]
             </button>
         }
     </section>
 
-    <Modal Show="@pickerOpen" Title="@L["Picker_Title"].Value" SizeClass="modal-lg" OnClose="@(() => pickerOpen = false)">
-        <ChildContent>
-            <div data-testid="cloudfiles-picker">
-                <nav aria-label="@L["Picker_Path"]" class="small mb-2" data-testid="picker-path">
-                    @for (var i = 0; i < trail.Count; i++)
-                    {
-                        var depth = i;
-                        @if (i > 0) { <span class="text-body-secondary"> / </span> }
-                        @if (i < trail.Count - 1)
-                        {
-                            <button type="button" class="btn btn-link btn-sm p-0 align-baseline" @onclick="() => GoUpAsync(depth)">@trail[i].Name</button>
-                        }
-                        else
-                        {
-                            <strong>@trail[i].Name</strong>
-                        }
-                    }
-                </nav>
-                @if (pickerError != null)
-                {
-                    <div class="alert alert-warning py-2" role="alert" data-testid="picker-error">@pickerError</div>
-                }
-                @if (items == null)
-                {
-                    <div class="d-flex align-items-center gap-2 text-body-secondary"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> @L["Picker_Loading"]</div>
-                }
-                else if (items.Count == 0)
-                {
-                    <p class="text-body-secondary small" data-testid="picker-empty">@L["Picker_Empty"]</p>
-                }
-                else
-                {
-                    <div class="list-group mb-2" style="max-height: 50vh; overflow-y: auto;">
-                        @foreach (var item in items)
-                        {
-                            var it = item;
-                            <button type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2 @(selected == it ? "active" : "")"
-                                    data-picker-item="@it.Name" data-kind="@(it.IsFolder ? "folder" : "file")" @onclick="() => ChooseAsync(it)">
-                                <i class="bi @(it.IsFolder ? (it.Path == "/" ? "bi-collection" : "bi-folder") : "bi-file-earmark") " aria-hidden="true"></i>
-                                <span class="flex-grow-1 text-break">@it.Name</span>
-                                @if (it.SharedBy is { } by) { <span class="small opacity-75">@by</span> }
-                            </button>
-                        }
-                    </div>
-                }
-            </div>
-        </ChildContent>
-        <Footer>
-            <button type="button" class="btn btn-secondary" @onclick="() => pickerOpen = false">@L["Cancel"]</button>
-            <button type="button" class="btn btn-primary" data-testid="picker-link" disabled="@(selected == null || linking)" @onclick="LinkAsync">@L["Picker_Link"]</button>
-        </Footer>
-    </Modal>
+    <SeafileFilePicker Show="pickerOpen" Title="@L["Picker_Title"].Value" ConfirmLabel="@L["Picker_Link"].Value"
+                       IsWanted="CloudFileService.IsPortfolioFile" OnPick="LinkAsync" OnClose="() => pickerOpen = false" />
 
 }
 
 @code {
     /// <summary>Shown inside Get started (no intro text).</summary>
     [Parameter] public bool FromGetStarted { get; set; }
-
-    private sealed record Crumb(string Name, CloudFolder Folder);
 
     private bool loaded;
     private string? userId;
@@ -148,11 +95,6 @@
     private readonly HashSet<int> checking = [];
 
     private bool pickerOpen;
-    private List<Crumb> trail = [];
-    private IReadOnlyList<CloudItem>? items;
-    private CloudItem? selected;
-    private string? pickerError;
-    private bool linking;
 
     protected override async Task OnInitializedAsync()
     {
@@ -191,75 +133,19 @@
         await LoadAsync();
     }
 
-    // ---- Picker ----
-
-    private async Task OpenPickerAsync()
+    private async Task<string?> LinkAsync(SeafilePick pick)
     {
-        pickerOpen = true;
-        trail = [new Crumb(L["Picker_Libraries"].Value, CloudFolder.Root)];
-        await ListAsync();
-    }
-
-    private async Task GoUpAsync(int depth)
-    {
-        trail = trail.Take(depth + 1).ToList();
-        await ListAsync();
-    }
-
-    private async Task ChooseAsync(CloudItem item)
-    {
-        if (item.IsFolder)
-        {
-            trail.Add(new Crumb(item.Name, new CloudFolder(item.RepoId, item.Path)));
-            await ListAsync();
-        }
-        else
-        {
-            selected = item;
-        }
-    }
-
-    private async Task ListAsync()
-    {
-        items = null;
-        selected = null;
-        pickerError = null;
-        if (userId == null) return;
-        try
-        {
-            items = await Files.ListAsync(userId, trail[^1].Folder);
-        }
-        catch (Exception ex) when (ex is CloudException or ArgumentException)
-        {
-            items = [];
-            pickerError = ex.Message;
-        }
-    }
-
-    private async Task LinkAsync()
-    {
-        if (selected == null || userId == null) return;
-        linking = true;
-        pickerError = null;
-        try
-        {
-            var path = string.Join("/", trail.Skip(1).Select(c => c.Name).Append(selected.Name));
-            var id = await Files.LinkFileAsync(userId, selected.RepoId, selected.Path, path);
-            pickerOpen = false;
-            await LoadAsync();
-            // Read the new file right away.
-            checking.Add(id);
-            try { await CloudFiles.CheckNowAsync(userId, id); }
-            finally { checking.Remove(id); }
-            await LoadAsync();
-        }
-        catch (Exception ex) when (ex is CloudException or ArgumentException)
-        {
-            pickerError = ex.Message;
-        }
-        finally
-        {
-            linking = false;
-        }
+        if (userId == null) return null;
+        var id = await Files.LinkFileAsync(userId, pick.RepoId, pick.Path, pick.DisplayPath);
+        pickerOpen = false;
+        await LoadAsync();
+        // Read the new file right away. The picker calls this as a plain delegate, so this component re-renders itself.
+        checking.Add(id);
+        StateHasChanged();
+        try { await CloudFiles.CheckNowAsync(userId, id); }
+        finally { checking.Remove(id); }
+        await LoadAsync();
+        StateHasChanged();
+        return null;
     }
 }

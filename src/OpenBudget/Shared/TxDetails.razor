@@ -223,7 +223,8 @@
 
     @if (canAttach && Row.CanEdit)
     {
-        <DocumentPicker Show="attaching" TransactionId="Row.Id" OnClose="() => attaching = false" OnLinked="DocumentLinkedAsync" />
+        <SeafileFilePicker Show="attaching" Title="@L["Action_Attach"].Value" ConfirmLabel="@L["Attach_Confirm"].Value"
+                           IsWanted="OpenBudget.Connectors.CloudFiles.CloudFileService.IsDocumentFile" OnPick="AttachAsync" OnClose="() => attaching = false" />
     }
 
     @if (!Row.CanEdit)
@@ -394,10 +395,22 @@
     private bool attachChecked;
     private bool attaching;
 
-    private async Task DocumentLinkedAsync()
+    private async Task<string?> AttachAsync(OpenBudget.Connectors.CloudFiles.SeafilePick pick)
     {
+        var userId = (await Access.GetAsync()).UserId;
+        if (userId == null) return null;
+        try
+        {
+            await Documents.LinkAsync(userId, [Row.Id], pick.RepoId, pick.Path);
+        }
+        catch (AccessDeniedException)
+        {
+            return L["Attach_NoPermission"];
+        }
         attaching = false;
+        StateHasChanged();
         await OnChanged.InvokeAsync();
+        return null;
     }
 
     protected override async Task OnParametersSetAsync()

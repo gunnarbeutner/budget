@@ -59,7 +59,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="Heading" xml:space="preserve">
-    <value>Seafile</value>
+    <value>Dateien auf Seafile</value>
   </data>
   <data name="Table_File" xml:space="preserve">
     <value>Datei</value>
@@ -85,34 +85,19 @@
   <data name="Never" xml:space="preserve">
     <value>nie</value>
   </data>
-  <data name="Cancel" xml:space="preserve">
-    <value>Abbrechen</value>
-  </data>
   <data name="Picker_Title" xml:space="preserve">
     <value>Portfolio Performance-Datei wählen</value>
-  </data>
-  <data name="Picker_Path" xml:space="preserve">
-    <value>Ordner</value>
-  </data>
-  <data name="Picker_Loading" xml:space="preserve">
-    <value>Wird geladen…</value>
-  </data>
-  <data name="Picker_Empty" xml:space="preserve">
-    <value>Hier gibt es keine Bibliotheken, Ordner oder .portfolio-Dateien.</value>
   </data>
   <data name="Picker_Link" xml:space="preserve">
     <value>Verknüpfen</value>
   </data>
   <data name="Intro" xml:space="preserve">
-    <value>OpenBudget liest Portfolio-Performance-Dateien auf dem Server aus Seafile, auch wenn dein Computer aus ist: Gib die Bibliothek (oder den Ordner) für das Seafile-Konto von OpenBudget lesend frei und verknüpfe dann hier die Datei. Neue Versionen werden importiert, während OpenBudget geöffnet ist.</value>
-  </data>
-  <data name="Account" xml:space="preserve">
-    <value>Bibliotheken von {0}</value>
+    <value>OpenBudget liest verknüpfte Portfolio-Performance-Dateien auf dem Server aus Seafile, auch wenn dein Computer aus ist. Neue Versionen werden importiert, während OpenBudget geöffnet ist.</value>
   </data>
   <data name="NotConfiguredForUser" xml:space="preserve">
-    <value>Für dich ist auf diesem Server kein Seafile-Konto eingerichtet; wende dich an den Administrator.</value>
+    <value>Zum Verknüpfen von Dateien brauchst du ein Seafile-Konto.</value>
   </data>
-  <data name="Picker_Libraries" xml:space="preserve">
-    <value>Bibliotheken</value>
+  <data name="SetupLink" xml:space="preserve">
+    <value>Siehe Seafile unter Verbindungen.</value>
   </data>
 </root>

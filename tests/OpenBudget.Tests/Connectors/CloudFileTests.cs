@@ -157,17 +157,29 @@ public sealed class CloudFileTests
         await using var w = await CloudFileWorld.CreateAsync();
         w.SeedLibraries();
 
-        var root = await w.Service.ListAsync(Alice, CloudFolder.Root);
+        var root = await w.Service.ListAsync(Alice, CloudFolder.Root, CloudFileService.IsPortfolioFile);
         var library = Assert.Single(root);
         Assert.Equal(("repo-a", "/", "Finanzen", true, "Alice"), (library.RepoId, library.Path, library.Name, library.IsFolder, library.SharedBy));
 
-        var top = await w.Service.ListAsync(Alice, new CloudFolder(library.RepoId, library.Path));
+        var top = await w.Service.ListAsync(Alice, new CloudFolder(library.RepoId, library.Path), CloudFileService.IsPortfolioFile);
         Assert.Equal([("PP", true)], top.Select(i => (i.Name, i.IsFolder)));
-        var pp = await w.Service.ListAsync(Alice, new CloudFolder("repo-a", top[0].Path));
+        var pp = await w.Service.ListAsync(Alice, new CloudFolder("repo-a", top[0].Path), CloudFileService.IsPortfolioFile);
         Assert.Equal([("Depot.portfolio", "/PP/Depot.portfolio")], pp.Select(i => (i.Name, i.Path)));
 
-        Assert.Equal(["Bobs Dateien"], (await w.Service.ListAsync(Bob, CloudFolder.Root)).Select(i => i.Name));
+        Assert.Equal(["Bobs Dateien"], (await w.Service.ListAsync(Bob, CloudFolder.Root, CloudFileService.IsPortfolioFile)).Select(i => i.Name));
         Assert.Contains(w.Fake.Requests, r => r.StartsWith("GET /api2/repos/repo-a/dir/?p=%2FPP", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_libraries_are_those_of_the_users_account_whatever_they_hold()
+    {
+        await using var w = await CloudFileWorld.CreateAsync();
+        w.SeedLibraries();
+        w.Fake.AddRepo("repo-docs", "Belege", CloudFileWorld.AliceAccount, "Alice");
+
+        Assert.Equal(["Belege", "Finanzen"], (await w.Service.ListLibrariesAsync(Alice)).Select(i => i.Name));
+        Assert.Equal(["Bobs Dateien"], (await w.Service.ListLibrariesAsync(Bob)).Select(i => i.Name));
+        await Assert.ThrowsAsync<CloudException>(() => w.Service.ListLibrariesAsync("u-carol"));
     }
 
     [Fact]
@@ -178,10 +190,10 @@ public sealed class CloudFileTests
         w.Fake.AddFile("repo-sso", "/Depot.portfolio", [1]);
         w.Fake.AddRepo("repo-x", "Other", "ffff@auth.local", "X", contactEmail: "x@example.org");
 
-        Assert.Equal(["Depot"], (await w.Service.ListAsync(Alice, CloudFolder.Root)).Select(i => i.Name));
+        Assert.Equal(["Depot"], (await w.Service.ListAsync(Alice, CloudFolder.Root, CloudFileService.IsPortfolioFile)).Select(i => i.Name));
         var linkId = await w.Service.LinkFileAsync(Alice, "repo-sso", "/Depot.portfolio", "");
         Assert.Equal([1], (await w.Service.ReadAsync(Alice, linkId, null, default)).Content);
-        await Assert.ThrowsAsync<CloudException>(() => w.Service.ListAsync(Alice, new CloudFolder("repo-x")));
+        await Assert.ThrowsAsync<CloudException>(() => w.Service.ListAsync(Alice, new CloudFolder("repo-x"), CloudFileService.IsPortfolioFile));
     }
 
     [Fact]
@@ -190,9 +202,9 @@ public sealed class CloudFileTests
         await using var w = await CloudFileWorld.CreateAsync();
         w.SeedLibraries();
 
-        await Assert.ThrowsAsync<CloudException>(() => w.Service.ListAsync(Alice, new CloudFolder("repo-b")));
+        await Assert.ThrowsAsync<CloudException>(() => w.Service.ListAsync(Alice, new CloudFolder("repo-b"), CloudFileService.IsPortfolioFile));
         await Assert.ThrowsAsync<CloudException>(() => w.Service.LinkFileAsync(Alice, "repo-b", "/Bob.portfolio", "x"));
-        await Assert.ThrowsAsync<ArgumentException>(() => w.Service.ListAsync(Alice, new CloudFolder("repo-a", "/PP/../..")));
+        await Assert.ThrowsAsync<ArgumentException>(() => w.Service.ListAsync(Alice, new CloudFolder("repo-a", "/PP/../.."), CloudFileService.IsPortfolioFile));
 
         // A link whose library later belongs to someone else (or is unshared) is not read.
         var linkId = await w.Service.LinkFileAsync(Alice, "repo-a", "/PP/Depot.portfolio", "Depot");
@@ -212,7 +224,7 @@ public sealed class CloudFileTests
         Assert.Equal(new CloudFilesStatus(true, null), await w.Service.GetStatusAsync("u-carol"));
         Assert.Equal(new CloudFilesStatus(true, CloudFileWorld.AliceAccount), await w.Service.GetStatusAsync(Alice));
         Assert.Equal(CloudFileWorld.BobAccount, (await w.Service.GetStatusAsync(Bob)).Account); // user names are case-insensitive
-        await Assert.ThrowsAsync<CloudException>(() => w.Service.ListAsync("u-carol", CloudFolder.Root));
+        await Assert.ThrowsAsync<CloudException>(() => w.Service.ListAsync("u-carol", CloudFolder.Root, CloudFileService.IsPortfolioFile));
     }
 
     // ---- Reading and change detection ----
@@ -292,7 +304,7 @@ public sealed class CloudFileTests
         await using var w = await CloudFileWorld.CreateAsync();
         w.SeedLibraries();
         var wrong = w.Build(new SeafileOptions { BaseUrl = FakeSeafile.BaseUrl, Token = "wrong", Accounts = w.Options.Accounts });
-        var e = await Assert.ThrowsAsync<CloudException>(() => wrong.ListAsync(Alice, CloudFolder.Root));
+        var e = await Assert.ThrowsAsync<CloudException>(() => wrong.ListAsync(Alice, CloudFolder.Root, CloudFileService.IsPortfolioFile));
         Assert.Contains("Seafile:Token", e.Message, StringComparison.Ordinal);
     }
 

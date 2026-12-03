@@ -42,13 +42,13 @@ public sealed class BookingDocumentTests : EndToEndTestBase
 
         // browse to the file: only documents are offered
         await Details.GetByTestId("tx-details-attach").ClickAsync();
-        var picker = Page.GetByTestId("document-picker");
+        var picker = Page.GetByTestId("seafile-picker");
         await picker.Locator("[data-picker-item='Belege']").ClickAsync();
         await Expect(picker.Locator("[data-picker-item='Depot.portfolio']")).ToHaveCountAsync(0);
         await picker.Locator("[data-picker-item='Rechnungen']").ClickAsync();
         await picker.Locator("[data-picker-item='2026']").ClickAsync();
         await picker.Locator("[data-picker-item='grocer-march.pdf']").ClickAsync();
-        await Page.GetByTestId("document-picker-link").ClickAsync();
+        await Page.GetByTestId("seafile-picker-link").ClickAsync();
         await Expect(picker).ToHaveCountAsync(0);
 
         var documents = Details.GetByTestId("tx-details-document");
@@ -59,10 +59,10 @@ public sealed class BookingDocumentTests : EndToEndTestBase
 
         // search for the second one from the top
         await Details.GetByTestId("tx-details-attach").ClickAsync();
-        await Page.GetByTestId("document-picker-search").FillAsync("april");
-        await Page.GetByTestId("document-picker-search-go").ClickAsync();
+        await Page.GetByTestId("seafile-picker-search").FillAsync("april");
+        await Page.GetByTestId("seafile-picker-search-go").ClickAsync();
         await picker.Locator("[data-picker-item='grocer-april.pdf']").ClickAsync();
-        await Page.GetByTestId("document-picker-link").ClickAsync();
+        await Page.GetByTestId("seafile-picker-link").ClickAsync();
         await Expect(documents).ToHaveCountAsync(2);
         await Expect(Row("−25,00").GetByTestId("tx-invoice")).ToContainTextAsync("2");
 

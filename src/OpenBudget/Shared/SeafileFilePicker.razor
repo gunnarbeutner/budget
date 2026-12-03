@@ -1,20 +1,18 @@
 @using OpenBudget.Connectors.CloudFiles
-@using OpenBudget.Payments
 @using OpenBudget.Services
 @inject CloudFileService Files
-@inject BookingDocuments Documents
 @inject AccessScopeProvider Access
 @inject ClockService Clock
-@inject IStringLocalizer<DocumentPicker> L
+@inject IStringLocalizer<SeafileFilePicker> L
 
-@* Picks a document from the signed-in user's Seafile libraries and links it to a booking: browse the libraries and
-   folders, or search by name in the shown folder and below (in all libraries from the top). Only documents
-   (CloudFileService.DocumentExtensions) are offered. *@
+@* Picks a file from the signed-in user's Seafile libraries: browse the libraries and folders, or search by name in
+   the shown folder and below (in all libraries from the top). Only the files IsWanted keeps are offered; what happens
+   with the chosen file is up to the caller (OnPick). *@
 
-<Modal Show="@Show" Title="@L["Title"].Value" SizeClass="modal-lg" OnClose="CloseAsync">
+<Modal Show="@Show" Title="@Title" SizeClass="modal-lg" OnClose="CloseAsync">
     <ChildContent>
-        <div data-testid="document-picker">
-            <nav aria-label="@L["Path"]" class="small mb-2" data-testid="document-picker-path">
+        <div data-testid="seafile-picker">
+            <nav aria-label="@L["Path"]" class="small mb-2" data-testid="seafile-picker-path">
                 @for (var i = 0; i < trail.Count; i++)
                 {
                     var depth = i;
@@ -30,15 +28,15 @@
                 }
             </nav>
             <form class="d-flex gap-2 mb-2" @onsubmit="SearchAsync" @onsubmit:preventDefault="true">
-                <input type="search" class="form-control form-control-sm" data-testid="document-picker-search" aria-label="@L["Search"]"
+                <input type="search" class="form-control form-control-sm" data-testid="seafile-picker-search" aria-label="@L["Search"]"
                        placeholder="@(trail.Count > 1 ? L["Search_Placeholder_Folder", trail[^1].Name] : L["Search_Placeholder"])" @bind="query" />
-                <button type="submit" class="btn btn-outline-secondary btn-sm" data-testid="document-picker-search-go">
+                <button type="submit" class="btn btn-outline-secondary btn-sm" data-testid="seafile-picker-search-go">
                     <i class="bi bi-search" aria-hidden="true"></i><span class="visually-hidden">@L["Search"]</span>
                 </button>
             </form>
             @if (error != null)
             {
-                <div class="alert alert-warning py-2" role="alert" data-testid="document-picker-error">@error</div>
+                <div class="alert alert-warning py-2" role="alert" data-testid="seafile-picker-error">@error</div>
             }
             @if (Shown == null)
             {
@@ -46,7 +44,7 @@
             }
             else if (Shown.Count == 0)
             {
-                <p class="text-body-secondary small" data-testid="document-picker-empty">@(results != null ? L["NoResults"] : L["Empty"])</p>
+                <p class="text-body-secondary small" data-testid="seafile-picker-empty">@(results != null ? L["NoResults"] : L["Empty"])</p>
             }
             else
             {
@@ -67,20 +65,27 @@
     </ChildContent>
     <Footer>
         <button type="button" class="btn btn-secondary" @onclick="CloseAsync">@L["Cancel"]</button>
-        <button type="button" class="btn btn-primary" data-testid="document-picker-link" disabled="@(selected == null || linking)" @onclick="LinkAsync">@L["Link"]</button>
+        <button type="button" class="btn btn-primary" data-testid="seafile-picker-link" disabled="@(selected == null || linking)" @onclick="LinkAsync">@ConfirmLabel</button>
     </Footer>
 </Modal>
 
 @code {
     [Parameter] public bool Show { get; set; }
-    /// <summary>The booking the chosen document is linked to.</summary>
-    [Parameter] public long TransactionId { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    /// <summary>The label of the button that takes the chosen file.</summary>
+    [Parameter, EditorRequired] public string ConfirmLabel { get; set; } = "";
+    /// <summary>Which files (by name) are offered; folders and libraries always are.</summary>
+    [Parameter, EditorRequired] public Func<string, bool> IsWanted { get; set; } = _ => true;
+    /// <summary>
+    /// Takes the chosen file. Returns an error to show in the picker, or null when done (the caller then closes it).
+    /// A CloudException or ArgumentException it throws shows as an error too.
+    /// </summary>
+    [Parameter, EditorRequired] public Func<SeafilePick, Task<string?>> OnPick { get; set; } = _ => Task.FromResult<string?>(null);
     [Parameter] public EventCallback OnClose { get; set; }
-    /// <summary>A document was linked.</summary>
-    [Parameter] public EventCallback OnLinked { get; set; }
 
     private sealed record Crumb(string Name, CloudFolder Folder);
 
+    private readonly Dictionary<string, string> libraryNames = new(StringComparer.Ordinal);
     private bool shown;
     private string? userId;
     private List<Crumb> trail = [];
@@ -132,7 +137,9 @@
         if (userId == null) return;
         try
         {
-            items = await Files.ListAsync(userId, trail[^1].Folder, CloudFileService.IsDocumentFile);
+            items = await Files.ListAsync(userId, trail[^1].Folder, IsWanted);
+            if (trail.Count == 1)
+                foreach (var library in items) libraryNames[library.RepoId] = library.Name;
         }
         catch (Exception ex) when (ex is CloudException or ArgumentException)
         {
@@ -148,7 +155,7 @@
         items = null;
         try
         {
-            results = await Files.SearchAsync(userId, trail[^1].Folder, query, CloudFileService.IsDocumentFile);
+            results = await Files.SearchAsync(userId, trail[^1].Folder, query, IsWanted);
         }
         catch (Exception ex) when (ex is CloudException or ArgumentException)
         {
@@ -164,16 +171,12 @@
         error = null;
         try
         {
-            await Documents.LinkAsync(userId, [TransactionId], selected.RepoId, selected.Path);
-            await OnLinked.InvokeAsync();
+            var library = libraryNames.GetValueOrDefault(selected.RepoId) ?? trail.ElementAtOrDefault(1)?.Name ?? "";
+            error = await OnPick(new SeafilePick(selected.RepoId, selected.Path, library + selected.Path));
         }
         catch (Exception ex) when (ex is CloudException or ArgumentException)
         {
             error = ex.Message;
-        }
-        catch (AccessDeniedException)
-        {
-            error = L["NoPermission"];
         }
         finally
         {

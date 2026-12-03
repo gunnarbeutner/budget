@@ -1,6 +1,6 @@
 # Seafile files and receipt mail
 
-OpenBudget reads PortfolioPerformance files from **Seafile** (`https://files.beutner.name`) and receipt mails from the
+OpenBudget reads PortfolioPerformance files, booking documents and invoices from **Seafile** (`https://files.beutner.name`) and receipt mails from the
 **Stalwart** mail server (`https://mail.beutner.name`, JMAP). For both, the server uses **one service account**;
 owners share their libraries and Inboxes read-only with it, and the operator maps OpenBudget users to the shared
 accounts. Users have no connect or grant step.
@@ -13,11 +13,13 @@ accounts. Users have no connect or grant step.
 | `Seafile:Token` (`Seafile__Token`) | API token of the service account (`Authorization: Token …`; get one with `POST /api2/auth-token/`). |
 | `Seafile:Accounts:<user name>` (`Seafile__Accounts__<user name>`) | The Seafile account whose libraries this OpenBudget user may link: its e-mail (`owner_contact_email`) or its internal id (`owner`, for SSO users `…@auth.local`), compared case-insensitively. |
 
-Without base URL and token the section is hidden. A user sees and reads only libraries **owned by their mapped
+Without base URL and token Seafile is hidden everywhere. A user sees and reads only libraries **owned by their mapped
 account** and shared with the service account (`/api2/repos/`, `owner` or `owner_contact_email`), never another user's.
 
 - **Owner:** in Seafile share the library (or a folder) read-only with the service account.
-- **User:** Portfolio Performance page → *Seafile* → **Link a file**, pick the `.portfolio` file. A link is (library
+- **User:** Connections → *Seafile* shows the mapped account and the libraries shared with OpenBudget. Files are
+  picked from there with one picker: booking details → **Attach document**, and for PortfolioPerformance the
+  Portfolio Performance page → *Files on Seafile* → **Link a file**, pick the `.portfolio` file. A PP link is (library
   id, path); the file's id from `/api2/repos/{id}/file/detail/` is the content tag, so unchanged files are not
   downloaded. Checks run while the user has OpenBudget open (at most every 15 minutes) or on **Check now**.
 - **Migration from OneDrive:** the `SeafileAndJmap` migration dropped the Microsoft connections (and their refresh

@@ -1,0 +1,93 @@
+@inherits DataChangeAwareComponent
+@using OpenBudget.Connectors.CloudFiles
+@using OpenBudget.Services
+@inject CloudFileService Files
+@inject IStringLocalizer<SeafileCard> L
+
+@* Seafile on the connections page, like the mailbox: the Seafile account the signed-in user is mapped to by the
+   administrator, the libraries of that account shared with OpenBudget, and how sharing works for everything read
+   from there (Portfolio Performance files, booking documents, invoices). Nothing renders when Seafile is not
+   configured on the server. *@
+
+@if (Files.IsEnabled)
+{
+    <div class="card bank-login-card" id="seafile" data-testid="seafile-card">
+        <div class="card-header bank-login-header">
+            <div class="bank-login-title">
+                <h5 class="mb-1">@L["Title"]</h5>
+                <div class="bank-login-meta small text-body-secondary"><span>@L["Uses"]</span></div>
+            </div>
+        </div>
+        <div class="card-body">
+            @if (status == null)
+            {
+                <div class="skeleton skeleton-line" style="width: 40%;"></div>
+            }
+            else if (status.Account is not { } account)
+            {
+                <p class="small mb-0" data-testid="seafile-account"><i class="bi bi-cloud-slash me-1" aria-hidden="true"></i>@L["NotConfiguredForUser"]</p>
+            }
+            else
+            {
+                <p class="small mb-2" data-testid="seafile-account"><i class="bi bi-cloud-check me-1" aria-hidden="true"></i>@L["Account", account]</p>
+                <p class="small text-body-secondary">@L["Help"]</p>
+                <h6 class="bank-accounts-heading">@L["Libraries_Heading"]</h6>
+                @if (error != null)
+                {
+                    <div class="alert alert-warning py-2 mb-0" role="alert" data-testid="seafile-error">@error</div>
+                }
+                else if (libraries == null)
+                {
+                    <div class="skeleton skeleton-line" style="width: 30%;"></div>
+                }
+                else if (libraries.Count == 0)
+                {
+                    <p class="small text-body-secondary mb-0" data-testid="seafile-no-libraries">@L["Libraries_None"]</p>
+                }
+                else
+                {
+                    <ul class="list-unstyled small mb-0" data-testid="seafile-libraries">
+                        @foreach (var library in libraries)
+                        {
+                            <li data-seafile-library="@library.Name"><i class="bi bi-collection me-1" aria-hidden="true"></i>@library.Name</li>
+                        }
+                    </ul>
+                }
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private string? userId;
+    private CloudFilesStatus? status;
+    private IReadOnlyList<CloudItem>? libraries;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Files.IsEnabled) return;
+        await LoadAsync();
+    }
+
+    protected override bool IsRelevantChange(DataChange change) => change.Area == DataArea.CloudFiles && change.UserId == userId;
+
+    protected override Task ReloadAfterChangeAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        userId = (await Access.GetAsync()).UserId;
+        if (userId == null) return;
+        status = await Files.GetStatusAsync(userId);
+        if (status.Account == null) return;
+        try
+        {
+            libraries = await Files.ListLibrariesAsync(userId);
+            error = null;
+        }
+        catch (CloudException ex)
+        {
+            error = ex.Message;
+        }
+    }
+}

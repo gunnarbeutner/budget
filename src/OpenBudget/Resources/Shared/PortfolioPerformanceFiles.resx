@@ -59,7 +59,7 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="Heading" xml:space="preserve">
-    <value>Seafile</value>
+    <value>Files on Seafile</value>
   </data>
   <data name="Table_File" xml:space="preserve">
     <value>File</value>
@@ -85,34 +85,19 @@
   <data name="Never" xml:space="preserve">
     <value>never</value>
   </data>
-  <data name="Cancel" xml:space="preserve">
-    <value>Cancel</value>
-  </data>
   <data name="Picker_Title" xml:space="preserve">
     <value>Choose a Portfolio Performance file</value>
-  </data>
-  <data name="Picker_Path" xml:space="preserve">
-    <value>Folder</value>
-  </data>
-  <data name="Picker_Loading" xml:space="preserve">
-    <value>Loading…</value>
-  </data>
-  <data name="Picker_Empty" xml:space="preserve">
-    <value>No libraries, folders or .portfolio files here.</value>
   </data>
   <data name="Picker_Link" xml:space="preserve">
     <value>Link</value>
   </data>
   <data name="Intro" xml:space="preserve">
-    <value>OpenBudget reads Portfolio Performance files from Seafile on the server, even when your computer is off: share the library (or folder) read-only with OpenBudget's Seafile account, then link the file here. New versions are imported while you have OpenBudget open.</value>
-  </data>
-  <data name="Account" xml:space="preserve">
-    <value>Libraries of {0}</value>
+    <value>OpenBudget reads linked Portfolio Performance files from Seafile on the server, even when your computer is off. New versions are imported while you have OpenBudget open.</value>
   </data>
   <data name="NotConfiguredForUser" xml:space="preserve">
-    <value>No Seafile account is set up for you on this server; ask the administrator.</value>
+    <value>Linking files needs a Seafile account for you.</value>
   </data>
-  <data name="Picker_Libraries" xml:space="preserve">
-    <value>Libraries</value>
+  <data name="SetupLink" xml:space="preserve">
+    <value>See Seafile under Connections.</value>
   </data>
 </root>

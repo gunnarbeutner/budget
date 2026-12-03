@@ -31,7 +31,7 @@ public sealed class SeafileOptions
     /// <summary>Minimum time between two automatic checks of a user's linked files (page loads in between do nothing).</summary>
     public TimeSpan CheckInterval { get; init; } = TimeSpan.FromMinutes(15);
 
-    /// <summary>Largest file downloaded (PortfolioPerformance files are a few MB).</summary>
+    /// <summary>Largest file downloaded (a Portfolio Performance file, a booking document or an invoice).</summary>
     public long MaxDownloadBytes { get; init; } = 256L * 1024 * 1024;
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(BaseUrl) && !string.IsNullOrWhiteSpace(Token);
