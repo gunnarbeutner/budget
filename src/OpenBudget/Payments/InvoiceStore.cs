@@ -333,9 +333,10 @@ public sealed class InvoiceStore
         List<OpenInvoice> paid;
         await using (var db = await _system.CreateDbContextAsync(ct))
             paid = await db.OpenInvoices.AsNoTracking()
-                // a pending booking that was linked may have been replaced by the booked one: its link went with it
+                // a pending booking that was linked may have been replaced by the booked one: its link went with it. A link
+                // removed by hand from a booking that is still there stays removed.
                 .Where(i => i.State == InvoiceState.Paid && i.PaidDate != null && i.PaidDate >= from
-                    && (i.TransactionId == null || !db.TransactionDocuments.Any(x => x.TransactionId == i.TransactionId)))
+                    && (i.TransactionId == null || !db.Transactions.Any(t => t.Id == i.TransactionId)))
                 .ToListAsync(ct);
         foreach (var invoice in paid)
         {
@@ -361,7 +362,10 @@ public sealed class InvoiceStore
             if (await LinkAsync(invoice, file, booking, ct)) return;
     }
 
-    /// <summary>Links the booking to the invoice's PDF, unless the booking is linked already or the invoice was linked meanwhile.</summary>
+    /// <summary>
+    /// Links the booking to the invoice's PDF, unless the booking paid another invoice or the invoice was linked meanwhile.
+    /// A booking that has the PDF already (linked by hand) keeps its one link.
+    /// </summary>
     private async Task<bool> LinkAsync(OpenInvoice invoice, InvoiceFile file, long transactionId, CancellationToken ct)
     {
         string owner;
@@ -370,12 +374,17 @@ public sealed class InvoiceStore
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
             var booking = await db.Transactions.AsNoTracking().Where(t => t.Id == transactionId && t.AccountId != null)
                 .Select(t => new { t.AccountId, t.OwnerUserId }).FirstOrDefaultAsync(ct);
-            if (booking == null || await db.TransactionDocuments.AnyAsync(x => x.TransactionId == transactionId, ct)) return false;
+            if (booking == null || await db.OpenInvoices.AnyAsync(i => i.TransactionId == transactionId && i.Id != invoice.Id, ct)) return false;
             // unchanged since it was read: not linked, or linked to a booking that's gone
             if (await db.OpenInvoices.Where(i => i.Id == invoice.Id && i.TransactionId == invoice.TransactionId)
                     .ExecuteUpdateAsync(s => s.SetProperty(i => i.TransactionId, transactionId), ct) != 1)
                 return false;
             owner = await db.Accounts.AsNoTracking().Where(a => a.Id == booking.AccountId).Select(a => a.OwnerUserId).FirstOrDefaultAsync(ct) ?? booking.OwnerUserId;
+            if (await db.TransactionDocuments.AnyAsync(x => x.TransactionId == transactionId && x.Fingerprint == invoice.Fingerprint, ct))
+            {
+                await tx.CommitAsync(ct);
+                return true;
+            }
             db.TransactionDocuments.Add(new TransactionDocument
             {
                 TransactionId = transactionId,

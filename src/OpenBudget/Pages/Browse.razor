@@ -501,11 +501,17 @@
                                                 <span class="tx-new-dot" data-testid="tx-new-dot" title="@L["Tx_NewTitle"]" aria-label="@L["Tx_NewTitle"]"></span>
                                             }
                                             <span class="tx-name">@(row.Name ?? "")</span>
-                                            @if (row.Invoice is { } invoice)
+                                            @if (row.Documents is [var document])
                                             {
-                                                <a class="tx-invoice" href="@invoice.Href" target="_blank" rel="noopener noreferrer" data-testid="tx-invoice"
-                                                   title="@L["Tx_Invoice", invoice.FileName]" aria-label="@L["Tx_Invoice", invoice.FileName]"
-                                                   @onclick:stopPropagation="true"><i class="bi bi-receipt" aria-hidden="true"></i></a>
+                                                <a class="tx-invoice" href="@document.Href" target="_blank" rel="noopener noreferrer" data-testid="tx-invoice"
+                                                   title="@L["Tx_Invoice", document.FileName]" aria-label="@L["Tx_Invoice", document.FileName]"
+                                                   @onclick:stopPropagation="true"><i class="bi bi-paperclip" aria-hidden="true"></i></a>
+                                            }
+                                            else if (row.Documents.Count > 1)
+                                            {
+                                                var names = string.Join(", ", row.Documents.Select(d => d.FileName));
+                                                <span class="tx-invoice" data-testid="tx-invoice" title="@L["Tx_Documents", row.Documents.Count, names]"
+                                                      aria-label="@L["Tx_Documents", row.Documents.Count, names]"><i class="bi bi-paperclip" aria-hidden="true"></i>@row.Documents.Count</span>
                                             }
                                             @if (row.IsPending)
                                             {

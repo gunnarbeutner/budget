@@ -168,6 +168,6 @@ public class TransactionRow
     public string? Primanota { get; init; }
     public string? ReturnReason { get; init; }
 
-    /// <summary>The PDF of the invoice this booking paid, in Seafile, or null.</summary>
-    public OpenBudget.Payments.InvoiceLink? Invoice { get; init; }
+    /// <summary>The booking's documents in Seafile (such as the PDF of the invoice it paid), by file name.</summary>
+    public IReadOnlyList<OpenBudget.Payments.InvoiceLink> Documents { get; init; } = [];
 }

@@ -111,10 +111,11 @@ public partial class BudgetDbContext
         modelBuilder.Entity<OpenInvoice>().HasIndex(i => new { i.AccountId, i.Fingerprint }).IsUnique();
         modelBuilder.Entity<OpenInvoice>().HasIndex(i => i.Fingerprint);
         modelBuilder.Entity<OpenInvoice>().HasOne<Account>().WithMany().HasForeignKey(i => i.AccountId).OnDelete(DeleteBehavior.Cascade);
-        // The invoice PDF a booking paid follows the booking's account, and goes with the booking or the account.
+        // A document of a booking follows the booking's account, and goes with the booking or the account. A booking has
+        // each document once; one document may belong to several bookings.
         modelBuilder.Entity<TransactionDocument>().HasQueryFilter(d =>
             ScopeUnrestricted || d.OwnerUserId == ScopeUserId || ScopeSharedAccountIds.Contains(d.AccountId));
-        modelBuilder.Entity<TransactionDocument>().HasIndex(d => d.TransactionId).IsUnique();
+        modelBuilder.Entity<TransactionDocument>().HasIndex(d => new { d.TransactionId, d.Fingerprint }).IsUnique();
         modelBuilder.Entity<TransactionDocument>().HasIndex(d => d.AccountId);
         modelBuilder.Entity<TransactionDocument>().HasOne<Transaction>().WithMany().HasForeignKey(d => d.TransactionId).OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<TransactionDocument>().HasOne<Account>().WithMany().HasForeignKey(d => d.AccountId).OnDelete(DeleteBehavior.Cascade);
@@ -278,7 +279,7 @@ public partial class BudgetDbContext
                 case OpenInvoice:
                     throw new AccessDeniedException("Invoices are changed through the invoice store only.");
                 case TransactionDocument:
-                    throw new AccessDeniedException("Invoice links are changed through the invoice store only.");
+                    throw new AccessDeniedException("Documents of bookings are changed through the invoice store and BookingDocuments only.");
                 case FinTsBankSetting:
                     if (!scope.IsAdmin) throw new AccessDeniedException("Only an admin can change the background setting of a bank.");
                     break;

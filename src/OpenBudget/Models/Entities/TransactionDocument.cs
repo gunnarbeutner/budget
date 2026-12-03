@@ -4,10 +4,12 @@ using System.ComponentModel.DataAnnotations.Schema;
 namespace OpenBudget.Models;
 
 /// <summary>
-/// The PDF of an invoice that a booking paid (Paperwork's <see cref="OpenInvoice"/>): a Seafile library and the path in it.
-/// It stays after the invoice is deleted. A booking has at most one, and an invoice links at most one booking. It follows
-/// the booking's account, like the account's scheduled payments, and goes with the booking or the account. Written only
-/// through <see cref="OpenBudget.Payments.InvoiceStore"/>.
+/// A document of a booking, such as the PDF of the invoice it paid: a Seafile library and the path in it. Linked when
+/// Paperwork's <see cref="OpenInvoice"/> is paid, or by hand. It stays after the invoice is deleted. A booking has each
+/// document (by <see cref="Fingerprint"/>) once and may have several; one document may belong to several bookings (a
+/// yearly contract paid monthly). It follows the booking's account, like the account's scheduled payments, and goes with
+/// the booking or the account. Written only through <see cref="OpenBudget.Payments.InvoiceStore"/> and
+/// <see cref="OpenBudget.Payments.BookingDocuments"/>.
 /// </summary>
 [Table("transaction_documents")]
 public class TransactionDocument
@@ -24,7 +26,7 @@ public class TransactionDocument
     [MaxLength(450)]
     public string OwnerUserId { get; set; } = string.Empty;
 
-    /// <summary>The invoice PDF's SHA-256 (<see cref="OpenInvoice.Fingerprint"/>).</summary>
+    /// <summary>The file's SHA-256 in lower-case hex (for an invoice, <see cref="OpenInvoice.Fingerprint"/>).</summary>
     [Required]
     [MaxLength(64)]
     public string Fingerprint { get; set; } = string.Empty;

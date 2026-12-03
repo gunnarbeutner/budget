@@ -96,9 +96,29 @@ public sealed class CloudFileService : ICloudFileReader
 
     // ---- Picker ----
 
-    /// <summary>The libraries of the user's account, or the folders and PortfolioPerformance files in a folder, folders first.</summary>
-    public async Task<IReadOnlyList<CloudItem>> ListAsync(string userId, CloudFolder folder, CancellationToken ct = default)
+    /// <summary>The extensions of documents that can be attached to a booking: PDFs, images, office files, e-invoices and mails.</summary>
+    public static readonly IReadOnlySet<string> DocumentExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
+        ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".tif", ".tiff",
+        ".doc", ".docx", ".odt", ".xls", ".xlsx", ".ods", ".txt", ".csv", ".xml", ".eml", ".msg",
+    };
+
+    /// <summary>Whether <paramref name="name"/> is a document that can be attached to a booking (<see cref="DocumentExtensions"/>).</summary>
+    public static bool IsDocumentFile(string name) => DocumentExtensions.Contains(Path.GetExtension(name));
+
+    /// <summary>The most folders one search walks through, and the most files it returns.</summary>
+    public const int SearchFolderLimit = 500;
+    public const int SearchResultLimit = 50;
+
+    /// <summary>The libraries of the user's account, or the folders and PortfolioPerformance files in a folder, folders first.</summary>
+    public Task<IReadOnlyList<CloudItem>> ListAsync(string userId, CloudFolder folder, CancellationToken ct = default) =>
+        ListAsync(userId, folder, IsPortfolioFile, ct);
+
+    /// <summary>The libraries of the user's account, or the folders and the files <paramref name="isWanted"/> keeps in a folder, folders first.</summary>
+    public async Task<IReadOnlyList<CloudItem>> ListAsync(string userId, CloudFolder folder, Func<string, bool> isWanted, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(isWanted);
         if (folder.RepoId == null)
         {
             var account = await RequireAccountAsync(userId, ct);
@@ -113,10 +133,56 @@ public sealed class CloudFileService : ICloudFileReader
         await RequireRepoAsync(userId, folder.RepoId, ct);
         var path = NormalizePath(folder.Path);
         return (await _api.ListDirAsync(folder.RepoId, path, ct))
-            .Where(e => e.IsDir || IsPortfolioFile(e.Name))
+            .Where(e => e.IsDir || isWanted(e.Name))
             .Select(e => new CloudItem(folder.RepoId, Combine(path, e.Name), e.Name, e.IsDir, e.Size, e.ModifiedUtc, null))
             .OrderByDescending(i => i.IsFolder).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>
+    /// The files <paramref name="isWanted"/> keeps whose name contains every word of <paramref name="query"/>
+    /// (case-insensitive), in <paramref name="within"/> and its subfolders, or in all of the user's libraries for
+    /// <see cref="CloudFolder.Root"/>; newest first. It walks at most <see cref="SearchFolderLimit"/> folders and returns
+    /// at most <see cref="SearchResultLimit"/> files.
+    /// </summary>
+    public async Task<IReadOnlyList<CloudItem>> SearchAsync(string userId, CloudFolder within, string query, Func<string, bool> isWanted, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(within);
+        ArgumentNullException.ThrowIfNull(isWanted);
+        var words = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (words.Length == 0) return [];
+        var pending = new Queue<(string RepoId, string Path)>();
+        if (within.RepoId == null)
+            foreach (var library in await ListAsync(userId, CloudFolder.Root, isWanted, ct)) pending.Enqueue((library.RepoId, "/"));
+        else
+        {
+            await RequireRepoAsync(userId, within.RepoId, ct);
+            pending.Enqueue((within.RepoId, NormalizePath(within.Path)));
+        }
+        var found = new List<CloudItem>();
+        for (var walked = 0; pending.Count > 0 && walked < SearchFolderLimit; walked++)
+        {
+            var (repoId, path) = pending.Dequeue();
+            foreach (var e in await _api.ListDirAsync(repoId, path, ct))
+            {
+                if (e.IsDir) pending.Enqueue((repoId, Combine(path, e.Name)));
+                else if (isWanted(e.Name) && words.All(w => e.Name.Contains(w, StringComparison.CurrentCultureIgnoreCase)))
+                    found.Add(new CloudItem(repoId, Combine(path, e.Name), e.Name, false, e.Size, e.ModifiedUtc, null));
+            }
+        }
+        return found.OrderByDescending(i => i.LastModifiedUtc).ThenBy(i => i.Path, StringComparer.CurrentCultureIgnoreCase).Take(SearchResultLimit).ToList();
+    }
+
+    /// <summary>The content of a file in one of the user's libraries (up to <see cref="SeafileOptions.MaxDownloadBytes"/>).</summary>
+    public async Task<byte[]> ReadFileAsync(string userId, string repoId, string path, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(repoId)) throw new ArgumentException("A file is required.", nameof(repoId));
+        var normalized = NormalizePath(path);
+        if (normalized == "/") throw new ArgumentException("A file is required.", nameof(path));
+        await RequireRepoAsync(userId, repoId, ct);
+        var detail = await _api.GetFileDetailAsync(repoId, normalized, ct);
+        if (detail.Size > _options.MaxDownloadBytes) throw new CloudException("The file is too large to read.");
+        return await _api.DownloadAsync(repoId, normalized, _options.MaxDownloadBytes, ct);
     }
 
     public static string NormalizePath(string? path)

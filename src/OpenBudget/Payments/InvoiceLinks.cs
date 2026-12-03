@@ -6,11 +6,11 @@ using OpenBudget.Services;
 
 namespace OpenBudget.Payments;
 
-/// <summary>A link from a booking to the PDF of the invoice it paid, in Seafile.</summary>
-public sealed record InvoiceLink(string FileName, string Href);
+/// <summary>A document of a booking in Seafile (<see cref="OpenBudget.Models.TransactionDocument"/>), such as the PDF of the invoice it paid.</summary>
+public sealed record InvoiceLink(long Id, string FileName, string Href);
 
 /// <summary>
-/// Reads the invoice PDFs of bookings (<see cref="OpenBudget.Models.TransactionDocument"/>) and makes their Seafile links.
+/// Reads the documents of bookings (<see cref="OpenBudget.Models.TransactionDocument"/>) and makes their Seafile links.
 /// Without <c>Seafile:BaseUrl</c> there are none.
 /// </summary>
 public sealed class InvoiceLinks
@@ -27,25 +27,38 @@ public sealed class InvoiceLinks
         _baseUrl = string.IsNullOrWhiteSpace(seafile.BaseUrl) ? null : seafile.BaseUrl.Trim().TrimEnd('/');
     }
 
+    /// <summary>Whether links can be shown (<c>Seafile:BaseUrl</c> is set).</summary>
+    public bool IsEnabled => _baseUrl != null;
+
     public string Encrypt(string fingerprint, InvoiceFile file) => _secrets.Encrypt(JsonSerializer.Serialize(file), Purpose + fingerprint);
 
-    /// <summary>The links of these bookings that <paramref name="db"/> sees (its read filter decides).</summary>
-    public async Task<Dictionary<long, InvoiceLink>> ForAsync(BudgetDbContext db, IReadOnlyCollection<long> transactionIds, CancellationToken ct)
+    /// <summary>The file a stored document points to, or null when it cannot be read.</summary>
+    public InvoiceFile? Decrypt(string fingerprint, string encryptedFile)
+    {
+        if (!_secrets.TryDecrypt(encryptedFile, Purpose + fingerprint, out var json)) return null;
+        try { return JsonSerializer.Deserialize<InvoiceFile>(json) is { LibraryId.Length: > 0, Path.Length: > 0 } file ? file : null; }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The documents of these bookings that <paramref name="db"/> sees (its read filter decides), by file name.</summary>
+    public async Task<Dictionary<long, IReadOnlyList<InvoiceLink>>> ForAsync(BudgetDbContext db, IReadOnlyCollection<long> transactionIds, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(transactionIds);
-        var links = new Dictionary<long, InvoiceLink>();
+        var links = new Dictionary<long, IReadOnlyList<InvoiceLink>>();
         if (_baseUrl == null || transactionIds.Count == 0) return links;
         var ids = transactionIds.Distinct().ToList();
-        var rows = await db.TransactionDocuments.AsNoTracking().Where(d => ids.Contains(d.TransactionId))
-            .Select(d => new { d.TransactionId, d.Fingerprint, d.EncryptedFile }).ToListAsync(ct);
-        foreach (var row in rows)
+        var rows = new List<(long Id, long TransactionId, string Fingerprint, string EncryptedFile)>();
+        foreach (var chunk in ids.Chunk(500))
+            rows.AddRange((await db.TransactionDocuments.AsNoTracking().Where(d => chunk.Contains(d.TransactionId))
+                .Select(d => new { d.Id, d.TransactionId, d.Fingerprint, d.EncryptedFile }).ToListAsync(ct))
+                .Select(d => (d.Id, d.TransactionId, d.Fingerprint, d.EncryptedFile)));
+        foreach (var group in rows.GroupBy(r => r.TransactionId))
         {
-            if (!_secrets.TryDecrypt(row.EncryptedFile, Purpose + row.Fingerprint, out var json)) continue;
-            InvoiceFile? file;
-            try { file = JsonSerializer.Deserialize<InvoiceFile>(json); }
-            catch (JsonException) { continue; }
-            if (file is { LibraryId.Length: > 0, Path.Length: > 0 }) links[row.TransactionId] = new InvoiceLink(FileName(file.Path), Href(_baseUrl, file));
+            var list = group.Select(r => (r.Id, File: Decrypt(r.Fingerprint, r.EncryptedFile))).Where(r => r.File != null)
+                .Select(r => new InvoiceLink(r.Id, FileName(r.File!.Path), Href(_baseUrl, r.File)))
+                .OrderBy(l => l.FileName, StringComparer.CurrentCultureIgnoreCase).ThenBy(l => l.Id).ToList();
+            if (list.Count > 0) links[group.Key] = list;
         }
         return links;
     }

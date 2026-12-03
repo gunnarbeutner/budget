@@ -1,0 +1,142 @@
+@using OpenBudget.Models
+@using OpenBudget.Payments
+@using OpenBudget.Services
+@inject BookingDocuments Documents
+@inject AccessScopeProvider Access
+@inject ClockService Clock
+@inject IStringLocalizer<TxDocuments> L
+
+@* A booking's documents in its details, laid out like its receipt: each opens in Seafile. Who may edit the booking
+   removes a link, or moves it (or links it too) to another booking picked from a search of the bookings they may edit,
+   by default those of the same payee. *@
+
+<div class="tx-details-purpose" data-testid="tx-details-documents">
+    <b class="text-body me-1">@L["Documents"]</b>
+    <ul class="tx-documents">
+        @foreach (var doc in Row.Documents)
+        {
+            var d = doc;
+            <li data-testid="tx-details-document" data-document="@d.FileName">
+                <a href="@d.Href" target="_blank" rel="noopener noreferrer" data-testid="tx-details-document-link" title="@L["Open", d.FileName]"><i class="bi @Icon(d.FileName)" aria-hidden="true"></i> @d.FileName</a>
+                @if (Row.CanEdit)
+                {
+                    <button type="button" class="btn btn-link btn-sm p-0 ms-2 align-baseline" data-testid="tx-document-move" disabled="@busy"
+                            aria-expanded="@((target?.Id == d.Id && target.Move).ToString().ToLowerInvariant())" @onclick="() => ToggleAsync(d, move: true)">@L["Move"]</button>
+                    <button type="button" class="btn btn-link btn-sm p-0 ms-2 align-baseline" data-testid="tx-document-also" disabled="@busy"
+                            aria-expanded="@((target?.Id == d.Id && !target.Move).ToString().ToLowerInvariant())" @onclick="() => ToggleAsync(d, move: false)">@L["Also"]</button>
+                    <button type="button" class="btn btn-link btn-sm p-0 ms-2 align-baseline text-danger" data-testid="tx-document-unlink" disabled="@busy"
+                            @onclick="() => UnlinkAsync(d)">@L["Unlink"]</button>
+                }
+                @if (target?.Id == d.Id)
+                {
+                    <div class="tx-details-offset" data-testid="tx-document-targets">
+                        <div class="small text-body-secondary mb-1">@(target.Move ? L["Move_Choose", d.FileName] : L["Also_Choose", d.FileName])</div>
+                        <form class="d-flex gap-2 mb-1" @onsubmit="FindAsync" @onsubmit:preventDefault="true">
+                            <input type="search" class="form-control form-control-sm" data-testid="tx-document-target-search" aria-label="@L["Find"]"
+                                   placeholder="@L["Find_Placeholder"]" @bind="query" />
+                            <button type="submit" class="btn btn-outline-secondary btn-sm" data-testid="tx-document-target-find">
+                                <i class="bi bi-search" aria-hidden="true"></i><span class="visually-hidden">@L["Find"]</span>
+                            </button>
+                        </form>
+                        @if (targets == null)
+                        {
+                            <span class="text-body-secondary small">@L["Loading"]</span>
+                        }
+                        else if (targets.Count == 0)
+                        {
+                            <span class="text-body-secondary small" data-testid="tx-document-targets-none">@L["None"]</span>
+                        }
+                        else
+                        {
+                            @foreach (var t in targets)
+                            {
+                                var to = t;
+                                <button type="button" class="ob-btn me-1 mb-1" data-testid="tx-document-target" disabled="@busy" @onclick="() => ApplyAsync(d, to.Id)">
+                                    @Clock.ToLocal(to.Date).ToAppDate() · @(to.Name ?? "") · @Formatting.FormatMoneyDe(to.Cents / 100m, to.Currency ?? "EUR")@if (!string.IsNullOrEmpty(to.AccountName)) { <span> · @to.AccountName</span> }
+                                </button>
+                            }
+                        }
+                    </div>
+                }
+            </li>
+        }
+    </ul>
+    @if (error != null)
+    {
+        <div class="text-danger small mt-1" data-testid="tx-document-error">@error</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TransactionRow Row { get; set; } = null!;
+    /// <summary>A link was removed, moved or added: the page reloads its data.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private sealed record Target(long Id, bool Move);
+
+    private Target? target;
+    private IReadOnlyList<DocumentTarget>? targets;
+    private string? query;
+    private string? error;
+    private bool busy;
+    private long shownRowId;
+
+    protected override void OnParametersSet()
+    {
+        if (shownRowId != Row.Id) (target, targets, error) = (null, null, null);
+        shownRowId = Row.Id;
+    }
+
+    internal static string Icon(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+    {
+        ".pdf" => "bi-file-earmark-pdf",
+        ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".heic" or ".tif" or ".tiff" => "bi-file-earmark-image",
+        _ => "bi-file-earmark-text",
+    };
+
+    private async Task ToggleAsync(InvoiceLink doc, bool move)
+    {
+        error = null;
+        if (target == new Target(doc.Id, move))
+        {
+            target = null;
+            return;
+        }
+        (target, query) = (new Target(doc.Id, move), null);
+        await FindAsync();
+    }
+
+    private async Task FindAsync()
+    {
+        targets = null;
+        if ((await Access.GetAsync()).UserId is not { } userId) return;
+        targets = await Documents.FindTargetsAsync(userId, Row.Id, query);
+    }
+
+    private Task UnlinkAsync(InvoiceLink doc) => ChangeAsync(userId => Documents.UnlinkAsync(userId, doc.Id));
+
+    private Task ApplyAsync(InvoiceLink doc, long to) => ChangeAsync(userId => target?.Move == true
+        ? Documents.MoveAsync(userId, doc.Id, to)
+        : Documents.LinkAlsoAsync(userId, doc.Id, to));
+
+    private async Task ChangeAsync(Func<string, Task<bool>> change)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            if ((await Access.GetAsync()).UserId is not { } userId) return;
+            await change(userId);
+            target = null;
+            await OnChanged.InvokeAsync();
+        }
+        catch (AccessDeniedException)
+        {
+            error = L["NoPermission"];
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

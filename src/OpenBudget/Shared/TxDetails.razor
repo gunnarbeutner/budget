@@ -7,6 +7,8 @@
 @inject IDbContextFactory<BudgetDbContext> DbFactory
 @inject OpenBudget.Assist.CategorySuggestionService Suggestions
 @inject TransferPairService Transfers
+@inject OpenBudget.Payments.BookingDocuments Documents
+@inject AccessScopeProvider Access
 
 @* The in-place expansion of a selected transaction: the bank's details as a flowing "Label value" list (empty ones
    skipped), the full purpose, then the note and the actions. Bank fields are plain text (never editable); category,
@@ -96,10 +98,6 @@
         {
             <span><b>@L["Statement"]</b><a href="@($"/statements/{statement.Id}")" target="_blank" rel="noopener" data-testid="tx-details-statement"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> @statement.Name</a></span>
         }
-        @if (Row.Invoice is { } invoice)
-        {
-            <span><b>@L["Invoice"]</b><a href="@invoice.Href" target="_blank" rel="noopener noreferrer" data-testid="tx-details-invoice" title="@L["Invoice_Title", invoice.FileName]"><i class="bi bi-receipt" aria-hidden="true"></i> @invoice.FileName</a></span>
-        }
     </div>
 
     @* The row shows the cleaned purpose; the details add the bank's text only when cleaning changed it. *@
@@ -118,6 +116,10 @@
             <b class="text-body me-1">@L["Order"]</b>
             <span data-testid="tx-details-order-items">@Row.OrderItems</span>
         </div>
+    }
+    @if (Row.Documents.Count > 0)
+    {
+        <TxDocuments Row="Row" OnChanged="() => OnChanged.InvokeAsync()" />
     }
 
     <div class="tx-details-actions">
@@ -169,6 +171,12 @@
         {
             <button type="button" class="ob-btn" data-testid="tx-details-edit-booking" @onclick="() => OnEditBooking.InvokeAsync()">@L["Action_EditBooking"]</button>
         }
+        @if (Row.CanEdit && canAttach && Row.AccountId != null)
+        {
+            <button type="button" class="ob-btn" data-testid="tx-details-attach" @onclick="() => attaching = true">
+                <i class="bi bi-paperclip" aria-hidden="true"></i> @L["Action_Attach"]
+            </button>
+        }
         <button type="button" class="ob-btn" data-testid="tx-details-similar" disabled="@string.IsNullOrWhiteSpace(Row.Name)"
                 @onclick="() => OnShowSimilar.InvokeAsync()">@L["Action_Similar"]</button>
     </div>
@@ -211,6 +219,11 @@
     @if (error != null)
     {
         <div class="text-danger small mt-1">@error</div>
+    }
+
+    @if (canAttach && Row.CanEdit)
+    {
+        <DocumentPicker Show="attaching" TransactionId="Row.Id" OnClose="() => attaching = false" OnLinked="DocumentLinkedAsync" />
     }
 
     @if (!Row.CanEdit)
@@ -339,7 +352,7 @@
     protected override void OnParametersSet()
     {
         // A different row (or the same row after a reload turned it into a part) starts without an open panel.
-        if (shownRowId != Row.Id) panel = Panel.None;
+        if (shownRowId != Row.Id) (panel, attaching) = (Panel.None, false);
         shownRowId = Row.Id;
     }
 
@@ -376,8 +389,24 @@
         }
     }
 
+    /// <summary>Whether the user can pick documents from Seafile (<see cref="OpenBudget.Payments.BookingDocuments.CanPickAsync"/>); looked up once.</summary>
+    private bool canAttach;
+    private bool attachChecked;
+    private bool attaching;
+
+    private async Task DocumentLinkedAsync()
+    {
+        attaching = false;
+        await OnChanged.InvokeAsync();
+    }
+
     protected override async Task OnParametersSetAsync()
     {
+        if (!attachChecked && Row.CanEdit)
+        {
+            attachChecked = true;
+            canAttach = Documents.IsEnabled && (await Access.GetAsync()).UserId is { } user && await Documents.CanPickAsync(user);
+        }
         if (_transferFor != (Row.Id, Row.TransferPeerId))
         {
             _transferFor = (Row.Id, Row.TransferPeerId);

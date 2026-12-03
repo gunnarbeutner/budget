@@ -1,0 +1,185 @@
+@using OpenBudget.Connectors.CloudFiles
+@using OpenBudget.Payments
+@using OpenBudget.Services
+@inject CloudFileService Files
+@inject BookingDocuments Documents
+@inject AccessScopeProvider Access
+@inject ClockService Clock
+@inject IStringLocalizer<DocumentPicker> L
+
+@* Picks a document from the signed-in user's Seafile libraries and links it to a booking: browse the libraries and
+   folders, or search by name in the shown folder and below (in all libraries from the top). Only documents
+   (CloudFileService.DocumentExtensions) are offered. *@
+
+<Modal Show="@Show" Title="@L["Title"].Value" SizeClass="modal-lg" OnClose="CloseAsync">
+    <ChildContent>
+        <div data-testid="document-picker">
+            <nav aria-label="@L["Path"]" class="small mb-2" data-testid="document-picker-path">
+                @for (var i = 0; i < trail.Count; i++)
+                {
+                    var depth = i;
+                    @if (i > 0) { <span class="text-body-secondary"> / </span> }
+                    @if (i < trail.Count - 1 || results != null)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0 align-baseline" @onclick="() => GoUpAsync(depth)">@trail[i].Name</button>
+                    }
+                    else
+                    {
+                        <strong>@trail[i].Name</strong>
+                    }
+                }
+            </nav>
+            <form class="d-flex gap-2 mb-2" @onsubmit="SearchAsync" @onsubmit:preventDefault="true">
+                <input type="search" class="form-control form-control-sm" data-testid="document-picker-search" aria-label="@L["Search"]"
+                       placeholder="@(trail.Count > 1 ? L["Search_Placeholder_Folder", trail[^1].Name] : L["Search_Placeholder"])" @bind="query" />
+                <button type="submit" class="btn btn-outline-secondary btn-sm" data-testid="document-picker-search-go">
+                    <i class="bi bi-search" aria-hidden="true"></i><span class="visually-hidden">@L["Search"]</span>
+                </button>
+            </form>
+            @if (error != null)
+            {
+                <div class="alert alert-warning py-2" role="alert" data-testid="document-picker-error">@error</div>
+            }
+            @if (Shown == null)
+            {
+                <div class="d-flex align-items-center gap-2 text-body-secondary"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> @L["Loading"]</div>
+            }
+            else if (Shown.Count == 0)
+            {
+                <p class="text-body-secondary small" data-testid="document-picker-empty">@(results != null ? L["NoResults"] : L["Empty"])</p>
+            }
+            else
+            {
+                <div class="list-group mb-2" style="max-height: 50vh; overflow-y: auto;">
+                    @foreach (var item in Shown)
+                    {
+                        var it = item;
+                        <button type="button" class="list-group-item list-group-item-action d-flex align-items-center gap-2 @(selected == it ? "active" : "")"
+                                data-picker-item="@it.Name" data-kind="@(it.IsFolder ? "folder" : "file")" @onclick="() => ChooseAsync(it)">
+                            <i class="bi @Icon(it)" aria-hidden="true"></i>
+                            <span class="flex-grow-1 text-break">@it.Name@if (results != null) { <span class="d-block small opacity-75">@ParentOf(it.Path)</span> }</span>
+                            @if (it.LastModifiedUtc is { } modified) { <span class="small opacity-75 text-nowrap">@Clock.ToLocal(modified).ToAppDate()</span> }
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    </ChildContent>
+    <Footer>
+        <button type="button" class="btn btn-secondary" @onclick="CloseAsync">@L["Cancel"]</button>
+        <button type="button" class="btn btn-primary" data-testid="document-picker-link" disabled="@(selected == null || linking)" @onclick="LinkAsync">@L["Link"]</button>
+    </Footer>
+</Modal>
+
+@code {
+    [Parameter] public bool Show { get; set; }
+    /// <summary>The booking the chosen document is linked to.</summary>
+    [Parameter] public long TransactionId { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    /// <summary>A document was linked.</summary>
+    [Parameter] public EventCallback OnLinked { get; set; }
+
+    private sealed record Crumb(string Name, CloudFolder Folder);
+
+    private bool shown;
+    private string? userId;
+    private List<Crumb> trail = [];
+    private IReadOnlyList<CloudItem>? items;
+    private IReadOnlyList<CloudItem>? results;
+    private CloudItem? selected;
+    private string? query;
+    private string? error;
+    private bool linking;
+
+    private IReadOnlyList<CloudItem>? Shown => results ?? items;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Show && !shown)
+        {
+            userId = (await Access.GetAsync()).UserId;
+            trail = [new Crumb(L["Libraries"].Value, CloudFolder.Root)];
+            query = null;
+            await ListAsync();
+        }
+        shown = Show;
+    }
+
+    private static string Icon(CloudItem item) => item.IsFolder ? (item.Path == "/" ? "bi-collection" : "bi-folder") : TxDocuments.Icon(item.Name);
+
+    private static string ParentOf(string path) => path.LastIndexOf('/') is var i and > 0 ? path[..i] : "/";
+
+    private async Task GoUpAsync(int depth)
+    {
+        trail = trail.Take(depth + 1).ToList();
+        await ListAsync();
+    }
+
+    private async Task ChooseAsync(CloudItem item)
+    {
+        if (!item.IsFolder)
+        {
+            selected = item;
+            return;
+        }
+        trail.Add(new Crumb(item.Name, new CloudFolder(item.RepoId, item.Path)));
+        await ListAsync();
+    }
+
+    private async Task ListAsync()
+    {
+        (items, results, selected, error) = (null, null, null, null);
+        if (userId == null) return;
+        try
+        {
+            items = await Files.ListAsync(userId, trail[^1].Folder, CloudFileService.IsDocumentFile);
+        }
+        catch (Exception ex) when (ex is CloudException or ArgumentException)
+        {
+            items = [];
+            error = ex.Message;
+        }
+    }
+
+    private async Task SearchAsync()
+    {
+        if (userId == null || string.IsNullOrWhiteSpace(query)) return;
+        (results, selected, error) = (null, null, null);
+        items = null;
+        try
+        {
+            results = await Files.SearchAsync(userId, trail[^1].Folder, query, CloudFileService.IsDocumentFile);
+        }
+        catch (Exception ex) when (ex is CloudException or ArgumentException)
+        {
+            results = [];
+            error = ex.Message;
+        }
+    }
+
+    private async Task LinkAsync()
+    {
+        if (selected == null || userId == null) return;
+        linking = true;
+        error = null;
+        try
+        {
+            await Documents.LinkAsync(userId, [TransactionId], selected.RepoId, selected.Path);
+            await OnLinked.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is CloudException or ArgumentException)
+        {
+            error = ex.Message;
+        }
+        catch (AccessDeniedException)
+        {
+            error = L["NoPermission"];
+        }
+        finally
+        {
+            linking = false;
+        }
+    }
+
+    private Task CloseAsync() => OnClose.InvokeAsync();
+}

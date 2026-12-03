@@ -90,7 +90,7 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
     }
 
     /// <summary>The bookings' links, as <paramref name="userId"/> sees them.</summary>
-    private async Task<Dictionary<long, InvoiceLink>> LinksAsync(string userId, params long[] bookings)
+    private async Task<Dictionary<long, IReadOnlyList<InvoiceLink>>> LinksAsync(string userId, params long[] bookings)
     {
         using var scope = _rig.Host.Services.CreateScope();
         scope.ServiceProvider.GetRequiredService<ActingUser>().Set(userId);
@@ -98,7 +98,7 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         return await _rig.Host.Services.GetRequiredService<InvoiceLinks>().ForAsync(db, bookings, default);
     }
 
-    private async Task<string?> LinkAsync(long booking) => (await LinksAsync(_rig.Alice, booking)).GetValueOrDefault(booking)?.Href;
+    private async Task<string?> LinkAsync(long booking) => (await LinksAsync(_rig.Alice, booking)).GetValueOrDefault(booking)?.Single().Href;
 
     private async Task PaidAsync(string fingerprint, string by, DateOnly date)
     {
@@ -114,7 +114,7 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         var fingerprint = await AddAsync();
         var row = await RowAsync(fingerprint);
         Assert.Equal((InvoiceState.Paid, "transaction", booking), (row.State, row.PaidBy, row.TransactionId));
-        var link = (await LinksAsync(_rig.Alice, booking))[booking];
+        var link = (await LinksAsync(_rig.Alice, booking))[booking].Single();
         Assert.Equal(("x.pdf", Link), (link.FileName, link.Href));
 
         // the file is stored encrypted, with the account's owner
@@ -278,6 +278,46 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_link_moved_or_removed_by_hand_stays_so()
+    {
+        var booking = await BookAsync(Today.AddDays(-2));
+        var fingerprint = await AddAsync();
+        var right = await BookAsync(Today.AddDays(-1));
+        var documents = _rig.Host.Services.GetRequiredService<BookingDocuments>();
+        var id = (await LinksAsync(_rig.Alice, booking))[booking].Single().Id;
+        Assert.True(await documents.MoveAsync(_rig.Alice, id, right));
+        await Store.MatchOpenAsync(default);
+        Assert.Equal(right, (await RowAsync(fingerprint)).TransactionId);
+        Assert.Equal((null, Link), (await LinkAsync(booking), await LinkAsync(right)));
+
+        Assert.True(await documents.UnlinkAsync(_rig.Alice, id));
+        await Store.MatchOpenAsync(default);
+        Assert.Equal((null, null), (await LinkAsync(booking), await LinkAsync(right)));
+    }
+
+    [Fact]
+    public async Task A_booking_with_the_pdf_linked_by_hand_keeps_one_link()
+    {
+        var booking = await BookAsync(Today.AddDays(-1));
+        await using (var db = await _rig.Host.System.CreateDbContextAsync())
+        {
+            db.TransactionDocuments.Add(new TransactionDocument
+            {
+                TransactionId = booking,
+                AccountId = AccessWorld.AccountWp,
+                OwnerUserId = _rig.Alice,
+                Fingerprint = Fingerprint("a.pdf"),
+                EncryptedFile = _rig.Host.Services.GetRequiredService<InvoiceLinks>().Encrypt(Fingerprint("a.pdf"), new InvoiceFile("lib-1", "/Rechnungen/x.pdf")),
+                CreatedAt = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+        var fingerprint = await AddAsync();
+        Assert.Equal(booking, (await RowAsync(fingerprint)).TransactionId);
+        Assert.Equal(Link, await LinkAsync(booking));
+    }
+
+    [Fact]
     public async Task Invoices_paid_by_a_booking_before_links_existed_are_linked_by_the_sync()
     {
         var booking = await BookAsync(Today.AddDays(-5));
@@ -299,7 +339,7 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
     {
         var booking = await BookAsync(Today.AddDays(-1));
         await AddAsync();
-        Assert.Equal(Link, (await LinksAsync(_rig.Bob, booking))[booking].Href); // an Editor of the project
+        Assert.Equal(Link, (await LinksAsync(_rig.Bob, booking))[booking].Single().Href); // an Editor of the project
 
         await using (var db = await _rig.Host.System.CreateDbContextAsync())
             await db.ProjectShares.Where(m => m.UserId == _rig.Bob).ExecuteDeleteAsync();
@@ -377,8 +417,8 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
             Take = 500,
         });
         var row = page.Rows.Single(r => r.Id == booking);
-        Assert.Equal(("x.pdf", Link), (row.Invoice?.FileName, row.Invoice?.Href));
-        Assert.All(page.Rows.Where(r => r.Id != booking), r => Assert.Null(r.Invoice));
+        Assert.Equal(("x.pdf", Link), (row.Documents.Single().FileName, row.Documents.Single().Href));
+        Assert.All(page.Rows.Where(r => r.Id != booking), r => Assert.Empty(r.Documents));
 
         var culture = CultureInfo.CurrentUICulture;
         CultureInfo.CurrentUICulture = new CultureInfo("en");
@@ -387,10 +427,10 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
             await using var renderer = new HtmlRenderer(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<ILoggerFactory>());
             var html = await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<TxDetails>(
                 ParameterView.FromDictionary(new Dictionary<string, object?>(StringComparer.Ordinal) { [nameof(TxDetails.Row)] = row }))).ToHtmlString());
-            Assert.Contains("data-testid=\"tx-details-invoice\"", html, StringComparison.Ordinal);
+            Assert.Contains("data-testid=\"tx-details-documents\"", html, StringComparison.Ordinal);
             Assert.Contains($"href=\"{Link}\"", html, StringComparison.Ordinal);
             Assert.Contains("target=\"_blank\"", html, StringComparison.Ordinal);
-            Assert.Contains("title=\"Invoice: x.pdf\"", html, StringComparison.Ordinal);
+            Assert.Contains("title=\"Open x.pdf\"", html, StringComparison.Ordinal);
         }
         finally
         {

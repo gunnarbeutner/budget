@@ -1374,6 +1374,8 @@ button.cat-pill:hover { filter: brightness(0.96); }
 .tx-details-facts { display: flex; flex-wrap: wrap; column-gap: 20px; row-gap: 4px; }
 .tx-details-facts b { color: var(--bs-body-color); font-weight: 600; margin-right: 4px; }
 .tx-details-purpose { margin-top: 6px; word-break: break-word; }
+.tx-documents { list-style: none; margin: 2px 0 0; padding: 0; }
+.tx-documents > li + li { margin-top: 2px; }
 .tx-details-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .tx-details-offset { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .tx-details-actions .form-control { max-width: 420px; flex: 1 1 14rem; font-size: 13px; border-color: var(--ob-input-border); }
