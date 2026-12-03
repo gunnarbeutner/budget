@@ -36,6 +36,7 @@ public class InvoicePlanTests
     [InlineData("/H/Belege 2021/x.pdf", 2021)]
     [InlineData("/H/Wasserschaden 2019/Sub/x.pdf", 2019)]
     [InlineData("/H/x.pdf", null)]
+    [InlineData("/H/Belege 2021/2008-8147-Maler.pdf", 2008)]
     public void YearOf_reads_the_deepest_year_folder(string path, int? year) => Assert.Equal(year, InvoicePlanCli.YearOf(path));
 
     [Fact]

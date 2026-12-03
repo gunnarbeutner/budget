@@ -172,9 +172,9 @@ public static class InvoicePlanCli
 
     private static readonly char[] Separators = [' ', '\n', '-', '_', '.', ',', ':', ';', '/', '(', ')'];
 
-    /// <summary>A four-digit year (1990…2100) in a folder name of the path, the deepest first.</summary>
+    /// <summary>A four-digit year (1990…2100) at the start of the file name, else in a folder name of the path, the deepest first.</summary>
     internal static int? YearOf(string path) =>
-        path.Split('/').Reverse().Skip(1)
+        new[] { Path.GetFileName(path).Split([' ', '-', '_'], 2)[0] }.Concat(path.Split('/').Reverse().Skip(1))
             .SelectMany(s => s.Split([' ', '-', '_'], StringSplitOptions.RemoveEmptyEntries))
             .Select(w => int.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var y) && y is >= 1990 and <= 2100 ? y : (int?)null)
             .FirstOrDefault(y => y != null);
