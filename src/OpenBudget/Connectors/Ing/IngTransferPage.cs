@@ -89,6 +89,12 @@ public enum TransferPage
     /// (never clicked). Nothing was submitted yet.
     /// </summary>
     NameWarning,
+
+    /// <summary>
+    /// ING's payee check after Next when the name only nearly matches: it asks which name to use, the one it has for the
+    /// IBAN or the one entered, as two radio options (never chosen by the app). Nothing was submitted yet.
+    /// </summary>
+    NameChoice,
 }
 
 /// <summary>A reading of the page after the form was submitted.</summary>
@@ -100,6 +106,9 @@ public enum TransferPage
 public sealed record TransferResult(TransferPage Page, TransferMatch Summary, bool PurposeShown, bool NameMatches, string? Text = null)
 {
     public static readonly TransferResult None = new(TransferPage.Other, TransferMatch.Unclear, false, false);
+
+    /// <summary>On <see cref="TransferPage.NameChoice"/>: the two options' texts as ING shows them. Never logged.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
 
     public override string ToString() => $"{Page} {Summary} {PurposeShown} {NameMatches}";
 }
@@ -299,6 +308,64 @@ internal sealed class IngTransferPage
           });
         }
         """;
+
+    /// <summary>
+    /// ING's choice of the recipient's name (see <see cref="TransferPage.NameChoice"/>), on either site and through open
+    /// shadow roots, by its structure only: no text field or text area, and exactly two visible radio controls
+    /// (<c>input[type=radio]</c> or <c>role="radio"</c>, a native one counted once with its custom element). Each option's
+    /// text is that of its largest container that holds no other radio. The argument isn't used.
+    /// </summary>
+    internal const string NameChoiceScript = """
+        () => {
+          const kids = n => [...(n.shadowRoot ? n.shadowRoot.children : []), ...(n.children || [])];
+          const deep = (root, sel, out = []) => { for (const e of kids(root)) { if (e.matches(sel)) out.push(e); deep(e, sel, out); } return out; };
+          const up = e => e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
+          const shown = e => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          const text = n => n.nodeType === 3 ? n.data
+            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON)$/.test(n.tagName) ? ''
+            : ' ' + (n.shadowRoot ? Array.from(n.shadowRoot.childNodes).map(text).join('') : '') + Array.from(n.childNodes).map(text).join('') + ' ';
+          const top = document.documentElement;
+          const found = deep(top, 'input[type="radio"], [role="radio"]');
+          const holds = (e, r) => { for (let x = r; x; x = up(x)) if (x === e) return true; return false; };
+          // a custom radio that wraps a native one is one option; a native one may be hidden behind its shown label
+          const radios = found.filter(r => !(r.matches('input') && found.some(o => o !== r && o.matches('[role="radio"]') && holds(o, r))))
+            .filter(r => shown(r) || (up(r) && shown(up(r))));
+          const option = r => {
+            let best = r;
+            for (let e = up(r); e && e !== top && e !== document.body; e = up(e)) {
+              if (radios.some(o => o !== r && holds(e, o))) break;
+              best = e;
+            }
+            return text(best).replace(/\s+/g, ' ').trim();
+          };
+          return JSON.stringify({
+            origin: location.origin,
+            textFields: deep(top, 'input[type="text"], input:not([type]), textarea').filter(shown).length,
+            choices: radios.length === 2 ? radios.map(option) : [],
+            radios: radios.length,
+          });
+        }
+        """;
+
+    private sealed record ChoiceState(string Origin, int TextFields, string[] Choices, int Radios)
+    {
+        public override string ToString() => nameof(ChoiceState);
+    }
+
+    /// <summary>The two options' texts, if the page is ING's choice of the name; spaces made single, IBANs left out, cut short.</summary>
+    private async Task<string[]?> NameChoiceAsync(CancellationToken ct)
+    {
+        var site = IngSites.Origin(_browser.Url) == IngSites.Origin(_sites.Apps) ? _sites.Apps : _sites.Banking;
+        if (await ReadAsync<ChoiceState>(NameChoiceScript, site, ct) is not { TextFields: 0, Radios: 2, Choices: [{ Length: > 0 } a, { Length: > 0 } b] } r
+            || r.Origin != IngSites.Origin(site)) return null;
+        return [Option(a), Option(b)];
+
+        static string Option(string text)
+        {
+            var s = Regex.Replace(text, @"\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}\b", "…", RegexOptions.None, TimeSpan.FromSeconds(1));
+            return s.Length <= MessageLength / 2 ? s : string.Concat(s.AsSpan(0, (MessageLength / 2) - 1).TrimEnd(), "…");
+        }
+    }
 
     private readonly IBrowserSession _browser;
     private readonly IngSites _sites;
@@ -599,6 +666,7 @@ internal sealed class IngTransferPage
     /// <summary>Reads the page after the form was submitted, without touching it.</summary>
     public async Task<TransferResult> ResultAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct)
     {
+        if (await NameChoiceAsync(ct) is { } options) return TransferResult.None with { Page = TransferPage.NameChoice, Options = options };
         if (IngSites.Origin(_browser.Url) == IngSites.Origin(_sites.Banking)) return await BankingResultAsync(d, date, reference, ct);
         var r = await ReadAsync<ResultState>(ResultScript, _sites.Apps, ct);
         if (r == null || r.Origin != IngSites.Origin(_sites.Apps) || r.Path.TrimEnd('/') != "/zahlungsverkehr") return TransferResult.None;

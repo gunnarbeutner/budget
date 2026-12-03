@@ -63,6 +63,19 @@ else
             {
                 <p class="mb-2" data-testid="payment-reason">@L["Reason_" + reason]</p>
             }
+            @if (NameChoice(payment) && message is { } choice)
+            {
+                <div class="alert alert-warning mb-2" data-testid="payment-name-choice">
+                    <p class="mb-1">@L["NameChoice_Intro"]</p>
+                    <ul class="mb-1">
+                        @foreach (var option in choice.Split('\n'))
+                        {
+                            <li>@option</li>
+                        }
+                    </ul>
+                    <p class="mb-0">@L["NameChoice_Hint"]</p>
+                </div>
+            }
             @if (PaymentText.Approve(payment) is { } approve && Open(payment))
             {
                 <p class="mb-2 fw-semibold @(approve == "no" ? "text-danger" : "")" data-testid="payment-approve" data-approve="@approve">@L["Approve_" + approve]</p>
@@ -127,6 +140,7 @@ else
     private PaymentDetails? details;
     private string account = "";
     private string? screen;
+    private string? message;
     private bool failed;
 
     protected override async Task OnParametersSetAsync()
@@ -147,6 +161,7 @@ else
         {
             payment = await Store.GetAsync(userId, id);
             details = payment == null ? null : Store.Details(payment);
+            message = payment == null ? null : Store.Message(payment);
             await using (var db = await DbFactory.CreateDbContextAsync())
             {
                 var accountId = payment?.AccountId;
@@ -159,6 +174,9 @@ else
     }
 
     private static bool Open(Payment p) => p.State < PaymentState.Unknown;
+
+    /// <summary>ING asks which name to use, and its owner chooses on the page.</summary>
+    private static bool NameChoice(Payment p) => p is { State: PaymentState.NeedsUser, NameCheck: PaymentNameCheck.Near, Reason: PaymentReason.NameCheck or PaymentReason.UserTookOver };
 
     private static bool CanCancel(Payment p) => !p.MayBeSubmitted && (p.State < PaymentState.Submitting || p.State == PaymentState.NeedsUser);
 

@@ -28,6 +28,9 @@ internal enum FakePage
 
     /// <summary>The banking summary after the approval was declined in the app: only its prompt's text changed.</summary>
     BankDeclined,
+
+    /// <summary>ING's payee check after Next: which name to use, the one it has for the IBAN or the one entered.</summary>
+    NameChoice,
     Other,
 }
 
@@ -118,6 +121,9 @@ internal sealed class FakeTransferBank : IBrowserHost
 
     public string Heading { get; set; } = "Vielen Dank, Ihr Auftrag ist eingegangen";
 
+    /// <summary>The two options on <see cref="FakePage.NameChoice"/>.</summary>
+    public List<string> NameOptions { get; } = ["Muster Verrechnungsstelle GmbH - Hinterlegter Empfängername", "Muster - Ihre Eingabe"];
+
     public string AppsOrigin { get; set; } = "https://apps.ing.de";
 
     /// <summary>
@@ -168,7 +174,7 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         FakePage.Overview => "https://banking.ing.de/app/obligo/obligo?x=" + FakeTransferBank.Session,
         FakePage.Account => "https://banking.ing.de/app/obligo/umsatzanzeige?x=" + FakeTransferBank.Session,
         FakePage.List => "https://banking.ing.de/app/zahlungsverkehr/terminueberweisungen?x=" + FakeTransferBank.Session,
-        FakePage.Form or FakePage.BankSummary or FakePage.BankConfirmation or FakePage.NameWarning or FakePage.BankDeclined => "https://banking.ing.de/app/zahlungsverkehr/ueberweisung_giro?x=" + FakeTransferBank.Session,
+        FakePage.Form or FakePage.BankSummary or FakePage.BankConfirmation or FakePage.NameWarning or FakePage.BankDeclined or FakePage.NameChoice => "https://banking.ing.de/app/zahlungsverkehr/ueberweisung_giro?x=" + FakeTransferBank.Session,
         FakePage.Approval or FakePage.Confirmation => bank.AppsOrigin + "/zahlungsverkehr?iban=" + FakeTransferBank.PayingIban + "&x=" + FakeTransferBank.Session,
         _ => "https://apps.ing.de/fehler?iban=" + FakeTransferBank.PayingIban,
     });
@@ -253,6 +259,19 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         {
             await bank.Before("text", this);
             return IsConnected ? JsonSerializer.Serialize(new { origin = Url.GetLeftPart(UriPartial.Authority), text = bank.MainText }) : null;
+        }
+        if (function == IngTransferPage.NameChoiceScript)
+        {
+            await bank.Before("choice", this);
+            if (!IsConnected) return null;
+            var choice = Page == FakePage.NameChoice;
+            return JsonSerializer.Serialize(new
+            {
+                origin = Url.GetLeftPart(UriPartial.Authority),
+                textFields = Page == FakePage.Form ? 6 : 0,
+                choices = choice && bank.NameOptions.Count == 2 ? bank.NameOptions : [],
+                radios = choice ? bank.NameOptions.Count : 0,
+            });
         }
         if (function == IngTransferPage.LinkScript)
         {

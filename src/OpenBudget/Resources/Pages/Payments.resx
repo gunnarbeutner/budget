@@ -202,4 +202,10 @@
   <data name="Unknown_Hint" xml:space="preserve">
     <value>It isn't certain whether the transfer was sent. If it was, it will appear under Scheduled after the next sync.</value>
   </data>
+  <data name="NameChoice_Intro" xml:space="preserve">
+    <value>ING asks which recipient name to use. The name entered only nearly matches the one it has for the IBAN:</value>
+  </data>
+  <data name="NameChoice_Hint" xml:space="preserve">
+    <value>Take over the page and choose a name there. Then approve in the ING app as usual.</value>
+  </data>
 </root>

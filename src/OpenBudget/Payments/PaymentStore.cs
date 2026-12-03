@@ -171,9 +171,14 @@ public sealed class PaymentStore
             s => s.SetProperty(p => p.State, PaymentState.Submitting).SetProperty(p => p.MayBeSubmitted, true));
 
     /// <summary>The app stopped and the page stays open for its owner, who doesn't control it yet.</summary>
-    internal Task<bool> NeedUserAsync(Guid id, PaymentReason reason) =>
-        UpdateAsync(id, p => p.State < PaymentState.Unknown, s => s.SetProperty(p => p.State, PaymentState.NeedsUser)
-            .SetProperty(p => p.Reason, reason).SetProperty(p => p.Approval, PaymentApproval.Wait).SetProperty(p => p.SignInApproval, false));
+    /// <param name="name">ING's name check, when the page already shows its result (else unchanged).</param>
+    internal Task<bool> NeedUserAsync(Guid id, PaymentReason reason, PaymentNameCheck? name = null) =>
+        UpdateAsync(id, p => p.State < PaymentState.Unknown, s =>
+        {
+            s.SetProperty(p => p.State, PaymentState.NeedsUser).SetProperty(p => p.Reason, reason)
+                .SetProperty(p => p.Approval, PaymentApproval.Wait).SetProperty(p => p.SignInApproval, false);
+            if (name != null) s.SetProperty(p => p.NameCheck, name);
+        });
 
     /// <summary>
     /// Before its owner gets control of the page, where they could submit the transfer themselves: only once the app

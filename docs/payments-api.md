@@ -167,6 +167,12 @@ again, and then deleted.
   OpenBudget never clicks anything there. Read twice, it's `failed` with reason `nameCheck` and the warning's text as
   `message`: like a refused form, ING accepted nothing and asked for no approval. Any page with a visible Next button
   after Next is never treated as waiting for the approval.
+- **ING's choice of the name.** If the name only nearly matches, ING asks which one to use: the name it has for the
+  IBAN, or the one entered ("Empfängername überprüfen"). It's recognised on either host by its structure: no text
+  field and exactly two visible radio options (native or `role="radio"`, also in open shadow roots). Read twice, the
+  payment stays open as `needsUser` with reason `nameCheck`, `nameCheck` is `near`, and `message` holds both options'
+  texts, one per line. OpenBudget never chooses: the owner takes the page over and picks a name, and the summary and
+  approval follow as usual.
 - **A refused form is the one exception to `unknown`.** If, right after Next, the form is still there (the same
   address, with all six fields) and ING marked fields invalid, the transfer wasn't submitted, so the payment is
   `failed` with reason `refused`. That's certain because: the form had no marked field just before the click (it

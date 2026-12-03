@@ -259,6 +259,45 @@ public sealed class PaymentRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INGs_choice_of_the_name_waits_for_its_owner_and_shows_both_names()
+    {
+        (Bank.AfterNext, Bank.AfterApproval) = (FakePage.NameChoice, FakePage.BankConfirmation);
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Assert.Equal((PaymentState.NeedsUser, PaymentReason.NameCheck), StateOf(p));
+        Assert.Equal(PaymentNameCheck.Near, p.NameCheck);
+        Assert.Equal(PaymentApproval.Wait, p.Approval);
+        Assert.Equal(string.Join('\n', Bank.NameOptions), _rig.Store.Message(p));
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal(("needsUser", "nameCheck", "near"), (json.GetProperty("state").GetString(), json.GetProperty("reason").GetString(), json.GetProperty("nameCheck").GetString()));
+
+        // the app chooses nothing: only Next was clicked
+        await Task.Delay(_rig.Options.PollInterval * 4);
+        Assert.Equal(1, Bank.NextClicks);
+        Assert.Equal(2, Bank.Browser.Clicks.Count);
+        Assert.Equal(FakePage.NameChoice, Bank.Browser.Page);
+
+        // the owner takes over and chooses; ING's summary and confirmation follow as usual
+        Assert.True(await UntilAsync(() => _rig.Service.TakeOverAsync(_rig.Alice, id)));
+        Bank.Browser.GoTo(FakePage.BankSummary);
+        Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
+    }
+
+    [Fact]
+    public async Task A_page_with_one_radio_or_three_isnt_INGs_choice_of_the_name()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(3);
+        Bank.AfterNext = FakePage.NameChoice;
+        Bank.NameOptions.Add("Noch einer");
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        var p = await _rig.DoneAsync(id);
+        Assert.NotEqual(PaymentNameCheck.Near, p.NameCheck);
+        Assert.NotEqual(PaymentReason.NameCheck, p.Reason);
+    }
+
+    [Fact]
     public async Task INGs_summary_stays_pending_while_its_prompt_stays_the_same()
     {
         (Bank.AfterNext, Bank.ApproveAfter) = (FakePage.BankSummary, 0);

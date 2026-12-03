@@ -202,4 +202,10 @@
   <data name="Unknown_Hint" xml:space="preserve">
     <value>Es ist nicht sicher, ob die Überweisung gesendet wurde. Falls ja, erscheint sie nach der nächsten Synchronisierung unter „Geplant“.</value>
   </data>
+  <data name="NameChoice_Intro" xml:space="preserve">
+    <value>ING fragt, welchen Empfängernamen sie verwenden soll. Der eingegebene Name stimmt nur nahezu mit dem für die IBAN hinterlegten überein:</value>
+  </data>
+  <data name="NameChoice_Hint" xml:space="preserve">
+    <value>Übernimm die Seite und wähle dort einen Namen. Danach geht es wie gewohnt mit der Freigabe in der ING-App weiter.</value>
+  </data>
 </root>

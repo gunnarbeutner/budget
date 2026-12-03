@@ -430,6 +430,48 @@ public sealed class RealBrowserTransferTests
         Assert.That(_submits, Is.EqualTo(1));
     });
 
+    /// <summary>ING's payee check when the name only nearly matches: which name to use, as ING's newer pages show it.</summary>
+    private static string NameChoice(bool shadow) => Html("ING Internetbanking", shadow
+        ? """
+          <main><h1>Empfängername überprüfen</h1><p>Der eingegebene Empfängername stimmt nur nahezu mit dem für diese IBAN hinterlegten Namen überein.</p>
+          <ing-choice data-name="Muster Verrechnungsstelle GmbH" data-hint="- Hinterlegter Empfängername" data-checked="true"></ing-choice>
+          <ing-choice data-name="Muster" data-hint="- Ihre Eingabe (DE89 3704 0044 0532 0130 00)"></ing-choice>
+          <button>Abbrechen</button><button>Mit diesem Namen weiter</button></main>
+          <script>customElements.define('ing-choice', class extends HTMLElement { connectedCallback() {
+            const r = this.attachShadow({ mode: 'open' });
+            r.innerHTML = '<div role="radio" aria-checked="' + (this.dataset.checked || 'false') + '" tabindex="0"><strong></strong> <span></span><input type="radio" name="n" style="opacity:0;position:absolute"></div>';
+            r.querySelector('strong').textContent = this.dataset.name; r.querySelector('span').textContent = this.dataset.hint; } });</script>
+          """
+        : """
+          <main><form method="post"><fieldset><legend>Welchen Empfängernamen wollen Sie verwenden?</legend>
+          <div class="option"><label for="a"><b>Muster Verrechnungsstelle GmbH</b> - Hinterlegter Empfängername</label><input id="a" type="radio" name="n" checked style="position:absolute;width:1px;height:1px;opacity:0"></div>
+          <div class="option"><label for="b"><b>Muster</b> - Ihre Eingabe</label><input id="b" type="radio" name="n" style="position:absolute;width:1px;height:1px;opacity:0"></div>
+          </fieldset><button type="button">Abbrechen</button><button type="submit">Weiter</button></form></main>
+          """);
+
+    [Test]
+    public Task INGs_choice_of_the_name_is_read_with_both_names_and_nothing_is_clicked() => WithPageAsync(async (page, browser) =>
+    {
+        _form = WithInstant();
+        await FillAndCheckAsync(page);
+        Assert.That((await ResultAsync(page)).Page, Is.Not.EqualTo(TransferPage.NameChoice)); // the form isn't it
+        await page.ClickNextAsync(CancellationToken.None);
+        for (var i = 0; i < 100 && Volatile.Read(ref _submits) == 0; i++) await Task.Delay(50);
+        await Task.Delay(500); // the summary loads
+        foreach (var shadow in new[] { false, true })
+        {
+            await browser.ReadAsync("(h) => { document.open(); document.write(h); document.close(); return ''; }", NameChoice(shadow));
+            var r = await ResultAsync(page);
+            Assert.That(r.Page, Is.EqualTo(TransferPage.NameChoice), shadow ? "shadow" : "plain");
+            Assert.That(r.Options, Is.EqualTo(new[] { "Muster Verrechnungsstelle GmbH - Hinterlegter Empfängername", shadow ? "Muster - Ihre Eingabe (…)" : "Muster - Ihre Eingabe" }));
+        }
+        // a third option: not it
+        await browser.ReadAsync("(h) => { document.open(); document.write(h); document.close(); return ''; }",
+            NameChoice(false).Replace("</fieldset>", "<div><label for=\"c\">Andere</label><input id=\"c\" type=\"radio\" name=\"n\"></div></fieldset>", StringComparison.Ordinal));
+        Assert.That((await ResultAsync(page)).Page, Is.Not.EqualTo(TransferPage.NameChoice));
+        Assert.That(_submits, Is.EqualTo(1));
+    });
+
     [Test]
     public async Task Two_checkboxes_or_one_ticked_again_stop_before_Next()
     {

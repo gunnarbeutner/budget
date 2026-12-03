@@ -713,6 +713,25 @@ public sealed class PaymentService : IHostedService, IDisposable
                     : (PaymentApproval.Wait, null);
                 await SaveAsync((approval, name, why));
             }
+            else if (r.Page == TransferPage.NameChoice)
+            {
+                // ING asks which name to use (the one it has for the IBAN, or the one entered): only its owner chooses, on
+                // the page. Nothing was submitted yet. Read twice; never after the owner took over.
+                if (saved is { } before) await SaveAsync((PaymentApproval.Wait, before.Item2, null));
+                if (!job.TookOver && last == r.Page && now - knownSince >= _options.StableFor && r.Options is { Count: 2 } options
+                    && string.Join('\n', options) is var choice && choice != message)
+                {
+                    if (await _store.MessageAsync(job.Id, choice)) message = choice;
+                    if (!asked || reason != PaymentReason.NameCheck)
+                    {
+                        asked = true;
+                        reason = PaymentReason.NameCheck;
+                        _log.LogInformation("Payment {Id}: ING asks which name to use.", job.Id);
+                        await NextAsync(_store.NeedUserAsync(job.Id, PaymentReason.NameCheck, PaymentNameCheck.Near), job);
+                        saved = null;
+                    }
+                }
+            }
             else if (r.Page == TransferPage.NameWarning && last == r.Page && r.Text != null && !job.TookOver
                 && now - knownSince >= _options.StableFor && await _store.RefusedAsync(job.Id, r.Text, null, PaymentReason.NameCheck))
             {
