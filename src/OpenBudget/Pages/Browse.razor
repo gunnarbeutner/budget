@@ -1389,6 +1389,9 @@
     {
         if (project == null || tree == null)
             return new(Array.Empty<TxListItem>(), 0);
+        // A hidden or sleeping tab reports no visible space and asks for no rows; the list keeps its length.
+        if (request.Count <= 0)
+            return new(Array.Empty<TxListItem>(), txTotals?.Count ?? 0);
         // One row before the window (when there is one) tells whether the first row starts a new day.
         var lead = request.StartIndex > 0 ? 1 : 0;
         var q = await BuildTransactionQueryAsync(request.StartIndex - lead, request.Count + lead);
