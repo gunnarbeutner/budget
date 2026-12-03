@@ -36,7 +36,14 @@
                     var stale = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime).DayNumber - asOf.DayNumber > StaleDays;
                     <span class="d-inline-flex align-items-center gap-2 @(stale ? "text-warning-emphasis" : "text-body-secondary")" data-testid="holdings-prices-as-of">
                         @if (stale) { <i class="bi bi-exclamation-triangle" aria-hidden="true"></i> }
-                        <span>@L["Holdings_PricesAsOf", asOf.ToString("d MMM yyyy", CultureInfo.CurrentCulture)]</span>
+                        @if (h.PricesNewest is { } newest && newest != asOf)
+                        {
+                            <span title="@L["Holdings_OlderPrices", asOf.ToString("d MMM", CultureInfo.CurrentCulture), string.Join(", ", h.OlderPrices)]">@L["Holdings_PricesRange", PriceRange(asOf, newest)]</span>
+                        }
+                        else
+                        {
+                            <span>@L["Holdings_PricesAsOf", asOf.ToString("d MMM yyyy", CultureInfo.CurrentCulture)]</span>
+                        }
                         @if (h.QuoteOwnerId != null)
                         {
                             <button type="button" class="btn btn-link btn-sm p-0 small" data-testid="holdings-refresh-quotes"
@@ -172,6 +179,15 @@
 </div>
 
 @code {
+    // "2–3 Dec 2026", "30 Nov – 3 Dec 2026" or "30 Dec 2025 – 2 Jan 2026".
+    private static string PriceRange(DateOnly from, DateOnly to)
+    {
+        var c = CultureInfo.CurrentCulture;
+        if (from.Year != to.Year) return $"{from.ToString("d MMM yyyy", c)} – {to.ToString("d MMM yyyy", c)}";
+        if (from.Month != to.Month) return $"{from.ToString("d MMM", c)} – {to.ToString("d MMM yyyy", c)}";
+        return $"{from.Day}–{to.ToString("d MMM yyyy", c)}";
+    }
+
     [Parameter, EditorRequired] public AccountHoldings Holdings { get; set; } = default!;
 
     // The row's classification in the look-through taxonomy shown, so it agrees with the bar; positions that taxonomy

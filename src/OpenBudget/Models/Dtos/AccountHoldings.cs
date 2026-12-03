@@ -25,6 +25,12 @@ public class AccountHoldings
     /// </summary>
     public DateOnly? PricesAsOf { get; init; }
 
+    /// <summary>The newest price day among the holdings; differs from <see cref="PricesAsOf"/> when markets close at different times.</summary>
+    public DateOnly? PricesNewest { get; init; }
+
+    /// <summary>The holdings whose price is older than <see cref="PricesNewest"/>, by name.</summary>
+    public IReadOnlyList<string> OlderPrices { get; init; } = [];
+
     /// <summary>The owner whose quotes can be refreshed (<see cref="Services.Quotes.QuoteRefreshService"/>); null when no holding is quoted from a market feed.</summary>
     public string? QuoteOwnerId { get; init; }
 }

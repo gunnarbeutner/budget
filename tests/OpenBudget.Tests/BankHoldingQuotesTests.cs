@@ -99,6 +99,8 @@ public class BankHoldingQuotesTests
         Assert.Equal(330m + 300m, view.TotalValue);
         Assert.Equal(110m, view.Rows.Single(r => r.Isin == "IE00B5BMR087").Price);
         Assert.Equal(DateOnly.FromDayNumber((int)(Day8 - 3) + 719162), view.PricesAsOf);
+        Assert.Equal(DateOnly.FromDayNumber((int)Day10 + 719162), view.PricesNewest);
+        Assert.Single(view.OlderPrices);
         Assert.Equal(TestDb.DefaultOwner, view.QuoteOwnerId);
     }
 }

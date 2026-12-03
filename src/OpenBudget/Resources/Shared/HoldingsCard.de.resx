@@ -97,4 +97,10 @@
   <data name="Holdings_RefreshFailed" xml:space="preserve">
     <value>Keine Kurse für {0}</value>
   </data>
+  <data name="Holdings_PricesRange" xml:space="preserve">
+    <value>Kurse vom {0}</value>
+  </data>
+  <data name="Holdings_OlderPrices" xml:space="preserve">
+    <value>Kurs vom {0}: {1}</value>
+  </data>
 </root>

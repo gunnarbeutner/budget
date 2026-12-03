@@ -362,6 +362,9 @@ public class PortfolioService
             .ToList();
 
         var taxonomies = await BuildLookThroughAsync(db, ownerId, holdings, total, TaxKey, ct);
+        var priceDays = holdings.Where(h => h.PriceTime != null)
+            .Select(h => (Name: h.Name ?? h.Isin ?? h.Symbol ?? "—", Day: DateOnly.FromDateTime(DateTime.UnixEpoch.AddSeconds(h.PriceTime!.Value))))
+            .ToList();
 
         return new AccountHoldings
         {
@@ -371,7 +374,11 @@ public class PortfolioService
             Rows = rows,
             Allocation = allocation,
             Taxonomies = taxonomies,
-            PricesAsOf = holdings.Where(h => h.PriceTime != null).Select(h => (DateOnly?)DateOnly.FromDateTime(DateTime.UnixEpoch.AddSeconds(h.PriceTime!.Value))).Min(),
+            PricesAsOf = priceDays.Count > 0 ? priceDays.Min(p => p.Day) : null,
+            PricesNewest = priceDays.Count > 0 ? priceDays.Max(p => p.Day) : null,
+            OlderPrices = priceDays.Count > 0
+                ? priceDays.Where(p => p.Day < priceDays.Max(q => q.Day)).Select(p => p.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.CurrentCulture).ToList()
+                : [],
             QuoteOwnerId = holdings.Any(h => quotable.Contains(h) || (!Quotes.BankHoldingQuotes.IsBankHolding(h) && h.PriceTime != null)) ? ownerId : null,
         };
     }
