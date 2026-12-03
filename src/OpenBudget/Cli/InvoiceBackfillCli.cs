@@ -304,7 +304,13 @@ public static class InvoiceBackfillCli
             .Select(a => new { a.AccountId, a.ProjectId, a.Project.SortOrder }).ToListAsync(ct);
         var byAccount = accountProjects.GroupBy(a => a.AccountId)
             .ToDictionary(g => g.Key, g => g.OrderBy(a => a.SortOrder).ThenBy(a => a.ProjectId).Select(a => a.ProjectId).ToList());
-        var categories = await ReceiptProjects.CategoriesAsync(db, userId, accountProjects.Select(a => a.ProjectId).Distinct().ToList(), ct);
+        var projectIds = accountProjects.Select(a => a.ProjectId).Distinct().ToList();
+        var assigned = await db.ProjectCategoryAssignments.AsNoTracking().Where(a => projectIds.Contains(a.ProjectId))
+            .Select(a => new { a.ProjectId, a.CategoryId }).ToListAsync(ct);
+        var parents = await db.CategoryGroups.AsNoTracking().Where(g => g.OwnerUserId == userId)
+            .Select(g => new { g.Id, g.ParentGroupId }).ToDictionaryAsync(g => g.Id, g => g.ParentGroupId, ct);
+        var groupOf = await db.Categories.AsNoTracking().Where(c => c.OwnerUserId == userId)
+            .Select(c => new { c.Id, c.GroupId }).ToDictionaryAsync(c => c.Id, c => c.GroupId, ct);
         var accounts = byAccount.Where(kv => kv.Value.Any(projects.Contains)).Select(kv => kv.Key).ToList();
         var withDocument = db.TransactionDocuments.Select(d => d.TransactionId);
         var rows = await db.Transactions.AsNoTracking()
@@ -315,9 +321,17 @@ public static class InvoiceBackfillCli
         var result = new List<ProjectBooking>();
         foreach (var t in rows)
         {
-            // as ReceiptProjects.ResolveAsync: the first project of the account whose categories hold the booking's, else the first
+            // Project assignments hold category groups. The booking's project: of its account's projects, the one assigned
+            // the nearest group above the booking's category (a property's group before the owner's whole tree), else the first.
             var ordered = byAccount[t.AccountId];
-            var project = t.CategoryId is { } c ? ordered.FirstOrDefault(p => categories.TryGetValue(p, out var s) && s.Contains(c), ordered[0]) : ordered[0];
+            var project = ordered[0];
+            var group = t.CategoryId is { } c ? groupOf.GetValueOrDefault(c) : null;
+            var seen = new HashSet<long>();
+            while (group is { } g && seen.Add(g))
+            {
+                if (ordered.FirstOrDefault(p => assigned.Any(a => a.ProjectId == p && a.CategoryId == g)) is var hit and > 0) { project = hit; break; }
+                group = parents.GetValueOrDefault(g);
+            }
             if (!projects.Contains(project)) continue;
             result.Add(new ProjectBooking(new InvoiceBooking(t.Id, DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(t.Timestamp).UtcDateTime),
                 -t.Amount, t.Name, t.Purpose, t.CounterpartyIban), project, t.AccountId));
