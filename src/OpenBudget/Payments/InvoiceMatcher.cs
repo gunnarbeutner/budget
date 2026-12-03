@@ -157,11 +157,12 @@ public static class InvoiceMatcher
         return string.Join(' ', parts.Where(p => p.Length > 0)) + ".pdf";
     }
 
-    /// <summary>The payee as a short vendor name: its first two identifying words in their original spelling, or "Rechnung".</summary>
+    /// <summary>The payee as a short vendor name: its first two identifying words (without digits, the part before a hyphen) in their original spelling, or "Rechnung".</summary>
     public static string VendorName(string? payee)
     {
         var words = (payee ?? "").Split([' ', ',', '/', '*'], StringSplitOptions.RemoveEmptyEntries)
-            .Where(w => w.Count(char.IsLetter) >= 2 && !NameStopWords.Contains(w.Trim('.', ',')))
+            .Select(w => w.Split('-')[0])
+            .Where(w => w.Count(char.IsLetter) >= 2 && !w.Any(char.IsAsciiDigit) && !NameStopWords.Contains(w.Trim('.', ',')))
             .Take(2).ToList();
         return words.Count == 0 ? "Rechnung" : string.Join(' ', words);
     }

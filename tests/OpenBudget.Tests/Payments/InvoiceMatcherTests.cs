@@ -131,4 +131,10 @@ public class InvoiceMatcherTests
 
         Assert.Equal(InvoiceMatchKind.Confident, result[0].Kind);
     }
+
+    [Theory]
+    [InlineData("Microsoft-G106967854", "Microsoft")]
+    [InlineData("VISA MSFT * E0200WT4XN", "MSFT")]
+    [InlineData("Hetzner Online GmbH", "Hetzner")]
+    public void VendorName_KeepsIdentifyingWords(string payee, string vendor) => Assert.Equal(vendor, InvoiceMatcher.VendorName(payee));
 }

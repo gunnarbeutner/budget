@@ -21,7 +21,7 @@ namespace OpenBudget.Cli;
 ///     --scan PROJECTS=LIBRARY:/folder ...            (PDFs in Seafile, matched with the bookings of those projects)
 ///     [--mail YEARS --upload PROJECT=LIBRARY:/folder ...]   (invoice PDFs from mails of the last YEARS years)
 ///     [--upload-existing PROJECT=LIBRARY:/folder/{yyyy}]    (only when that year's folder exists)
-///     [--apply]
+///     [--exclude FILE] [--apply]
 /// </code>
 /// It reads the PDFs' text (<see cref="InvoiceText"/>) and matches them with outgoing bookings of the given projects that
 /// have no document yet (<see cref="InvoiceMatcher"/>); copies with the same content count once. Mails are only read:
@@ -29,6 +29,7 @@ namespace OpenBudget.Cli;
 /// "YYYY/YYYY-MM-DD Vendor InvoiceNo.pdf" under the upload folder of the booking's project. Without <c>--apply</c> it only
 /// writes the report (report.json with the details, summary.txt with counts only); with it the confident matches are
 /// linked through <see cref="BookingDocuments"/> (and mail invoices uploaded first). Existing files are never changed.
+/// <c>--exclude</c> names documents (report keys, one per line) that stay for review even when they match confidently.
 /// </summary>
 public static class InvoiceBackfillCli
 {
@@ -41,7 +42,7 @@ public static class InvoiceBackfillCli
     private sealed record Place(string LibraryId, string Path);
 
     private sealed record RunOptions(string User, string Out, bool Apply, int MailYears,
-        List<(HashSet<int> Projects, Place Root)> Scans, Dictionary<int, Place> Uploads, Dictionary<int, Place> UploadsIfExisting);
+        HashSet<string> Excluded, List<(HashSet<int> Projects, Place Root)> Scans, Dictionary<int, Place> Uploads, Dictionary<int, Place> UploadsIfExisting);
 
     /// <summary>An indexed PDF: where it is (or which mail), its content, facts and the projects whose bookings it may belong to.</summary>
     private sealed class Doc
@@ -63,7 +64,7 @@ public static class InvoiceBackfillCli
     {
         if (Parse(args) is not { } options)
         {
-            await Console.Error.WriteLineAsync($"Usage: {Command} --user NAME --out DIR --scan P[,P]=LIBRARY:/folder ... [--mail YEARS --upload P=LIBRARY:/folder ... --upload-existing P=LIBRARY:/folder/{{yyyy}} ...] [--apply]");
+            await Console.Error.WriteLineAsync($"Usage: {Command} --user NAME --out DIR --scan P[,P]=LIBRARY:/folder ... [--mail YEARS --upload P=LIBRARY:/folder ... --upload-existing P=LIBRARY:/folder/{{yyyy}} ...] [--exclude FILE] [--apply]");
             return 2;
         }
         var builder = Host.CreateApplicationBuilder();
@@ -96,6 +97,7 @@ public static class InvoiceBackfillCli
         var scans = new List<(HashSet<int>, Place)>();
         var uploads = new Dictionary<int, Place>();
         var existing = new Dictionary<int, Place>();
+        var excluded = new HashSet<string>(StringComparer.Ordinal);
         var queue = new Queue<string>(args);
         while (queue.Count > 0)
         {
@@ -107,6 +109,9 @@ public static class InvoiceBackfillCli
                     case "--user": user = Next(); break;
                     case "--out": outDir = Next(); break;
                     case "--apply": apply = true; break;
+                    case "--exclude":
+                        excluded.UnionWith(File.ReadAllLines(Next()).Select(l => l.Trim()).Where(l => l.Length > 0));
+                        break;
                     case "--mail": years = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--scan":
                         var (ps, place) = Spec(Next());
@@ -129,7 +134,7 @@ public static class InvoiceBackfillCli
             }
         }
         return user == null || outDir == null || scans.Count == 0 && years == 0 ? null
-            : new RunOptions(user, outDir, apply, years, scans, uploads, existing);
+            : new RunOptions(user, outDir, apply, years, excluded, scans, uploads, existing);
     }
 
     /// <summary>"1,2=LIBRARY:/folder" → projects and place.</summary>
@@ -267,8 +272,10 @@ public static class InvoiceBackfillCli
             MatchAll(mailDocs, open);
         }
 
-        // a booking claimed confidently by two documents is for review
+        // a booking claimed confidently by two documents is for review, as are the documents the operator excluded
         var all = seafileDocs.Concat(mailDocs).ToList();
+        foreach (var d in all.Where(d => d.Match?.Kind == InvoiceMatchKind.Confident && o.Excluded.Contains(d.Key)))
+            d.Match = d.Match! with { Kind = InvoiceMatchKind.Ambiguous, Reason = "excluded by the operator" };
         foreach (var g in all.Where(d => d.Match?.Kind == InvoiceMatchKind.Confident).GroupBy(d => d.Match!.Hits[0].Booking.Id).Where(g => g.Count() > 1))
             foreach (var d in g) d.Match = d.Match! with { Kind = InvoiceMatchKind.Ambiguous, Reason = "another invoice fits the booking as well" };
 
