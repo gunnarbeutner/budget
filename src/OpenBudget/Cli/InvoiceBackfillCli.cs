@@ -22,6 +22,7 @@ namespace OpenBudget.Cli;
 ///     [--mail YEARS --upload PROJECT=LIBRARY:/folder ...]   (invoice PDFs from mails of the last YEARS years)
 ///     [--upload-existing PROJECT=LIBRARY:/folder/{yyyy}]    (only when that year's folder exists)
 ///     [--exclude FILE] [--apply]
+/// docker exec openbudget dotnet OpenBudget.dll invoice-backfill --user NAME --out DIR --relink FILE [--apply]
 /// </code>
 /// It reads the PDFs' text (<see cref="InvoiceText"/>) and matches them with outgoing bookings of the given projects that
 /// have no document yet (<see cref="InvoiceMatcher"/>); copies with the same content count once. Mails are only read:
@@ -39,10 +40,19 @@ public static class InvoiceBackfillCli
     private const int MaxMails = 5000;
     private const long MaxPdfBytes = 20L * 1024 * 1024;
 
-    private sealed record Place(string LibraryId, string Path);
+    private sealed record Place(string LibraryId, string Path)
+    {
+        /// <summary>"LIBRARY:/path".</summary>
+        public static Place FromText(string text)
+        {
+            var colon = text.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0) throw new FormatException("Expected LIBRARY:/path.");
+            return new Place(text[..colon], CloudFileService.NormalizePath(text[(colon + 1)..]));
+        }
+    }
 
     private sealed record RunOptions(string User, string Out, bool Apply, int MailYears,
-        HashSet<string> Excluded, List<(HashSet<int> Projects, Place Root)> Scans, Dictionary<int, Place> Uploads, Dictionary<int, Place> UploadsIfExisting);
+        HashSet<string> Excluded, List<(string From, string To)> Relink, List<(HashSet<int> Projects, Place Root)> Scans, Dictionary<int, Place> Uploads, Dictionary<int, Place> UploadsIfExisting);
 
     /// <summary>An indexed PDF: where it is (or which mail), its content, facts and the projects whose bookings it may belong to.</summary>
     private sealed class Doc
@@ -98,6 +108,7 @@ public static class InvoiceBackfillCli
         var uploads = new Dictionary<int, Place>();
         var existing = new Dictionary<int, Place>();
         var excluded = new HashSet<string>(StringComparer.Ordinal);
+        var relink = new List<(string, string)>();
         var queue = new Queue<string>(args);
         while (queue.Count > 0)
         {
@@ -109,6 +120,10 @@ public static class InvoiceBackfillCli
                     case "--user": user = Next(); break;
                     case "--out": outDir = Next(); break;
                     case "--apply": apply = true; break;
+                    case "--relink":
+                        foreach (var line in File.ReadAllLines(Next()).Where(l => l.Contains('\t', StringComparison.Ordinal)))
+                            relink.Add((line.Split('\t')[0].Trim(), line.Split('\t')[1].Trim()));
+                        break;
                     case "--exclude":
                         excluded.UnionWith(File.ReadAllLines(Next()).Select(l => l.Trim()).Where(l => l.Length > 0));
                         break;
@@ -133,8 +148,8 @@ public static class InvoiceBackfillCli
                 return null;
             }
         }
-        return user == null || outDir == null || scans.Count == 0 && years == 0 ? null
-            : new RunOptions(user, outDir, apply, years, excluded, scans, uploads, existing);
+        return user == null || outDir == null || scans.Count == 0 && years == 0 && relink.Count == 0 ? null
+            : new RunOptions(user, outDir, apply, years, excluded, relink, scans, uploads, existing);
     }
 
     /// <summary>"1,2=LIBRARY:/folder" → projects and place.</summary>
@@ -167,6 +182,14 @@ public static class InvoiceBackfillCli
                 ?? throw new InvalidOperationException("Unknown user.");
         if (!await documents.CanPickAsync(userId, ct)) throw new InvalidOperationException("Seafile is not set up for the user.");
         Log($"{DateTime.UtcNow:O} {(o.Apply ? "apply" : "dry run")}");
+        foreach (var (_, root) in o.Scans.Concat(o.Uploads.Select(u => (new HashSet<int>(), u.Value))))
+            if (!await files.FolderExistsAsync(userId, root.LibraryId, root.Path, ct))
+                throw new InvalidOperationException($"The folder {root.Path} does not exist in library {root.LibraryId}; paths are inside the library, without its name.");
+        if (o.Relink.Count > 0)
+        {
+            await RelinkAsync(o, userId, services, Log, ct);
+            return 0;
+        }
 
         var allProjects = o.Scans.SelectMany(s => s.Projects).Concat(o.Uploads.Keys).Concat(o.UploadsIfExisting.Keys).ToHashSet();
         var bookings = await BookingsAsync(system, userId, allProjects, ct);
@@ -286,6 +309,33 @@ public static class InvoiceBackfillCli
         return 0;
     }
 
+    /// <summary>
+    /// Points the user's booking documents at a file's new place after it was moved in Seafile: each link to "LIBRARY:/old"
+    /// is removed and the same bookings get "LIBRARY:/new" (only with --apply; otherwise it lists what it would change).
+    /// </summary>
+    private static async Task RelinkAsync(RunOptions o, string userId, IServiceProvider services, Action<string> log, CancellationToken ct)
+    {
+        var links = services.GetRequiredService<InvoiceLinks>();
+        var documents = services.GetRequiredService<BookingDocuments>();
+        await using var db = await services.GetRequiredService<SystemDbContextFactory>().CreateDbContextAsync(ct);
+        var rows = await db.TransactionDocuments.AsNoTracking().Where(d => d.OwnerUserId == userId)
+            .Select(d => new { d.Id, d.TransactionId, d.Fingerprint, d.EncryptedFile }).ToListAsync(ct);
+        foreach (var (from, to) in o.Relink)
+        {
+            var source = Place.FromText(from);
+            var target = Place.FromText(to);
+            var hits = rows.Where(r => links.Decrypt(r.Fingerprint, r.EncryptedFile) is { } f
+                && f.LibraryId == source.LibraryId && f.Path == source.Path).ToList();
+            log($"relink {from} -> {to}: {hits.Count} link(s){(o.Apply ? "" : " (dry run)")}");
+            if (!o.Apply) continue;
+            foreach (var hit in hits)
+            {
+                await documents.UnlinkAsync(userId, hit.Id, ct);
+                await documents.LinkAsync(userId, [hit.TransactionId], target.LibraryId, target.Path, ct);
+            }
+        }
+    }
+
     private static InvoiceFacts Facts(byte[] pdf, IEnumerable<string> extraLines)
     {
         List<string> lines;
@@ -307,17 +357,9 @@ public static class InvoiceBackfillCli
     private static async Task<List<ProjectBooking>> BookingsAsync(SystemDbContextFactory system, string userId, HashSet<int> projects, CancellationToken ct)
     {
         await using var db = await system.CreateDbContextAsync(ct);
-        var accountProjects = await db.ProjectAccountAssignments.AsNoTracking().Where(a => a.Project.OwnerUserId == userId)
-            .Select(a => new { a.AccountId, a.ProjectId, a.Project.SortOrder }).ToListAsync(ct);
-        var byAccount = accountProjects.GroupBy(a => a.AccountId)
-            .ToDictionary(g => g.Key, g => g.OrderBy(a => a.SortOrder).ThenBy(a => a.ProjectId).Select(a => a.ProjectId).ToList());
-        var projectIds = accountProjects.Select(a => a.ProjectId).Distinct().ToList();
-        var assigned = await db.ProjectCategoryAssignments.AsNoTracking().Where(a => projectIds.Contains(a.ProjectId))
-            .Select(a => new { a.ProjectId, a.CategoryId }).ToListAsync(ct);
-        var parents = await db.CategoryGroups.AsNoTracking().Where(g => g.OwnerUserId == userId)
-            .Select(g => new { g.Id, g.ParentGroupId }).ToDictionaryAsync(g => g.Id, g => g.ParentGroupId, ct);
-        var groupOf = await db.Categories.AsNoTracking().Where(c => c.OwnerUserId == userId)
-            .Select(c => new { c.Id, c.GroupId }).ToDictionaryAsync(c => c.Id, c => c.GroupId, ct);
+        var resolver = await BookingProjects.LoadAsync(db, userId, ct);
+        var byAccount = await db.ProjectAccountAssignments.AsNoTracking().Where(a => a.Project.OwnerUserId == userId)
+            .Select(a => a.AccountId).Distinct().ToDictionaryAsync(a => a, a => resolver.ProjectsOf(a), ct);
         var accounts = byAccount.Where(kv => kv.Value.Any(projects.Contains)).Select(kv => kv.Key).ToList();
         var withDocument = db.TransactionDocuments.Select(d => d.TransactionId);
         var rows = await db.Transactions.AsNoTracking()
@@ -328,18 +370,7 @@ public static class InvoiceBackfillCli
         var result = new List<ProjectBooking>();
         foreach (var t in rows)
         {
-            // Project assignments hold category groups. The booking's project: of its account's projects, the one assigned
-            // the nearest group above the booking's category (a property's group before the owner's whole tree), else the first.
-            var ordered = byAccount[t.AccountId];
-            var project = ordered[0];
-            var group = t.CategoryId is { } c ? groupOf.GetValueOrDefault(c) : null;
-            var seen = new HashSet<long>();
-            while (group is { } g && seen.Add(g))
-            {
-                if (ordered.FirstOrDefault(p => assigned.Any(a => a.ProjectId == p && a.CategoryId == g)) is var hit and > 0) { project = hit; break; }
-                group = parents.GetValueOrDefault(g);
-            }
-            if (!projects.Contains(project)) continue;
+            if (resolver.Resolve(t.AccountId, t.CategoryId) is not { } project || !projects.Contains(project)) continue;
             result.Add(new ProjectBooking(new InvoiceBooking(t.Id, DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(t.Timestamp).UtcDateTime),
                 -t.Amount, t.Name, t.Purpose, t.CounterpartyIban), project, t.AccountId));
         }
@@ -411,6 +442,7 @@ public static class InvoiceBackfillCli
         var year = date.Year.ToString(CultureInfo.InvariantCulture);
         if (o.Uploads.TryGetValue(project, out var root))
             return new Place(root.LibraryId, CloudFileService.NormalizePath(root.Path + "/" + year));
+        // an existing year folder: its parent is the root, the year folder the subfolder
         if (!o.UploadsIfExisting.TryGetValue(project, out var template)) return null;
         var path = CloudFileService.NormalizePath(template.Path.Replace("{yyyy}", year, StringComparison.Ordinal));
         var parent = CloudFileService.NormalizePath(Path.GetDirectoryName(path)?.Replace('\\', '/'));
@@ -425,7 +457,8 @@ public static class InvoiceBackfillCli
         for (var i = 1; i <= 9; i++)
         {
             var candidate = i == 1 ? name : Path.GetFileNameWithoutExtension(name) + $" ({i}).pdf";
-            if (await files.UploadNewFileAsync(userId, folder.LibraryId, folder.Path, candidate, content, ct))
+            var parent = CloudFileService.NormalizePath(Path.GetDirectoryName(folder.Path)?.Replace('\\', '/'));
+            if (await files.UploadNewFileAsync(userId, folder.LibraryId, parent, Path.GetFileName(folder.Path), candidate, content, ct))
                 return new Place(folder.LibraryId, folder.Path + "/" + candidate);
         }
         return null;

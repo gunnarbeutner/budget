@@ -149,6 +149,44 @@ public sealed class CloudFileTests
     private const string Alice = CloudFileWorld.Alice;
     private const string Bob = CloudFileWorld.Bob;
 
+    // ---- Uploads ----
+
+    [Fact]
+    public async Task Upload_creates_only_the_subfolder_below_an_existing_root()
+    {
+        await using var w = await CloudFileWorld.CreateAsync();
+        w.SeedLibraries();
+
+        Assert.True(await w.Service.UploadNewFileAsync(Alice, "repo-a", "/PP", "2026", "a.pdf", [1, 2]));
+
+        Assert.Equal([("a.pdf", true)], (await w.Service.ListAsync(Alice, new CloudFolder("repo-a", "/PP/2026"), CloudFileService.IsPdfFile)).Select(i => (i.Name, i.Path == "/PP/2026/a.pdf")));
+    }
+
+    [Fact]
+    public async Task Upload_to_a_missing_root_creates_nothing()
+    {
+        await using var w = await CloudFileWorld.CreateAsync();
+        w.SeedLibraries();
+
+        // a root named with the library's own name in front ("/Finanzen/PP") does not exist inside the library
+        await Assert.ThrowsAsync<CloudException>(() => w.Service.UploadNewFileAsync(Alice, "repo-a", "/Finanzen/PP", "2026", "a.pdf", [1]));
+
+        Assert.False(await w.Service.FolderExistsAsync(Alice, "repo-a", "/Finanzen"));
+        Assert.DoesNotContain(w.Fake.Requests, r => r.StartsWith("POST", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Upload_never_replaces_an_existing_file()
+    {
+        await using var w = await CloudFileWorld.CreateAsync();
+        w.SeedLibraries();
+        w.Fake.AddFile("repo-a", "/PP/2026/a.pdf", [9]);
+
+        Assert.False(await w.Service.UploadNewFileAsync(Alice, "repo-a", "/PP", "2026", "a.pdf", [1]));
+
+        Assert.Equal([9], await w.Service.ReadFileAsync(Alice, "repo-a", "/PP/2026/a.pdf"));
+    }
+
     // ---- Picker ----
 
     [Fact]

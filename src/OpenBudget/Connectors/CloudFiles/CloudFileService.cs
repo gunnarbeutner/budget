@@ -208,23 +208,42 @@ public sealed class CloudFileService : ICloudFileReader
         }
     }
 
+    /// <summary>Whether the folder exists in one of the user's libraries.</summary>
+    public async Task<bool> FolderExistsAsync(string userId, string repoId, string path, CancellationToken ct = default)
+    {
+        await RequireRepoAsync(userId, repoId, ct);
+        try
+        {
+            await _api.ListDirAsync(repoId, NormalizePath(path), ct);
+            return true;
+        }
+        catch (SeafileNotFoundException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
-    /// Stores a new file in a folder of one of the user's libraries, creating the folder when needed. Returns false and
-    /// stores nothing when a file of that name exists there: existing files are never replaced.
+    /// Stores a new file in <paramref name="subfolder"/> (one folder name, created when missing) of the existing folder
+    /// <paramref name="root"/> in one of the user's libraries; throws <see cref="CloudException"/> when the root does not
+    /// exist, so a mistyped root never turns into new folders. Returns false and stores nothing when a file of that name
+    /// exists there: existing files are never replaced.
     /// </summary>
-    public async Task<bool> UploadNewFileAsync(string userId, string repoId, string folder, string name, byte[] content, CancellationToken ct = default)
+    public async Task<bool> UploadNewFileAsync(string userId, string repoId, string root, string subfolder, string name, byte[] content, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(content);
-        if (string.IsNullOrWhiteSpace(name) || name.Contains('/', StringComparison.Ordinal) || name.Contains('\\', StringComparison.Ordinal))
-            throw new ArgumentException("Invalid file name.", nameof(name));
-        await RequireRepoAsync(userId, repoId, ct);
-        var dir = NormalizePath(folder);
-        if (dir == "/") throw new ArgumentException("A folder is required.", nameof(folder));
+        if (!IsPlainName(name)) throw new ArgumentException("Invalid file name.", nameof(name));
+        if (!IsPlainName(subfolder)) throw new ArgumentException("Invalid folder name.", nameof(subfolder));
+        if (!await FolderExistsAsync(userId, repoId, root, ct)) throw new CloudException("The folder to upload to does not exist.");
+        var dir = Combine(NormalizePath(root), subfolder);
         await _api.CreateDirAsync(repoId, dir, ct);
         if ((await _api.ListDirAsync(repoId, dir, ct)).Any(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))) return false;
         await _api.UploadAsync(repoId, dir, name, content, ct);
         return true;
     }
+
+    private static bool IsPlainName(string name) =>
+        !string.IsNullOrWhiteSpace(name) && name is not ("." or "..") && !name.Contains('/', StringComparison.Ordinal) && !name.Contains('\\', StringComparison.Ordinal);
 
     public static string NormalizePath(string? path)
     {

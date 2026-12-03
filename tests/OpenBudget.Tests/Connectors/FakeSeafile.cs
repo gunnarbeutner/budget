@@ -60,6 +60,9 @@ public sealed class FakeSeafile : HttpMessageHandler
         Requests.Enqueue($"{request.Method} {uri.AbsolutePath}{uri.Query}");
         if (!uri.AbsoluteUri.StartsWith(BaseUrl + "/", StringComparison.Ordinal)) return Status(HttpStatusCode.BadGateway);
 
+        if (uri.AbsolutePath.StartsWith("/seafhttp/upload/", StringComparison.Ordinal) && request.Method == HttpMethod.Post)
+            return UploadAsync(uri.AbsolutePath["/seafhttp/upload/".Length..], (MultipartFormDataContent)request.Content!);
+
         if (uri.AbsolutePath.StartsWith("/seafhttp/", StringComparison.Ordinal))
         {
             var parts = uri.AbsolutePath["/seafhttp/".Length..].Split('/', 2);
@@ -83,6 +86,13 @@ public sealed class FakeSeafile : HttpMessageHandler
                 // Like Seafile 14 for a library shared with the requesting account: the detail names no real
                 // owner ("share") and has no owner_contact_email; only the list (/api2/repos/) does.
                 return Json(new { type = "repo", id = repo.Id, name = repo.Name, owner = "share", permission = "r" });
+            case "dir" when request.Method == HttpMethod.Post:
+                var parentDir = path[..Math.Max(1, path.LastIndexOf('/'))];
+                if (!repo.Folders.Contains(parentDir)) return Status(HttpStatusCode.NotFound);
+                repo.Folders.Add(path);
+                return Json("success");
+            case "upload-link":
+                return Json($"{BaseUrl}/seafhttp/upload/{repo.Id}");
             case "dir":
                 if (!repo.Folders.Contains(path)) return Status(HttpStatusCode.NotFound);
                 var prefix = path == "/" ? "/" : path + "/";
@@ -101,6 +111,25 @@ public sealed class FakeSeafile : HttpMessageHandler
             default:
                 return Status(HttpStatusCode.NotFound);
         }
+    }
+
+    /// <summary>Like Seafile with replace=0: a taken name gets " (1)" appended instead of overwriting.</summary>
+    private async Task<HttpResponseMessage> UploadAsync(string repoId, MultipartFormDataContent form)
+    {
+        if (!_repos.TryGetValue(repoId, out var repo)) return new HttpResponseMessage(HttpStatusCode.NotFound);
+        string? dir = null, name = null;
+        byte[]? content = null;
+        foreach (var part in form)
+            switch (part.Headers.ContentDisposition?.Name?.Trim('"'))
+            {
+                case "parent_dir": dir = await part.ReadAsStringAsync(); break;
+                case "file": name = part.Headers.ContentDisposition!.FileName?.Trim('"'); content = await part.ReadAsByteArrayAsync(); break;
+            }
+        if (dir == null || name == null || content == null || !repo.Folders.Contains(dir)) return new HttpResponseMessage(HttpStatusCode.BadRequest);
+        var path = (dir == "/" ? "" : dir) + "/" + name;
+        if (repo.Files.ContainsKey(path)) path = path[..^4] + " (1).pdf";
+        repo.Files[path] = (content, 1);
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") };
     }
 
     private static string ContentId(Library repo, string path, int version) => $"{repo.Id}:{path}:v{version}";
