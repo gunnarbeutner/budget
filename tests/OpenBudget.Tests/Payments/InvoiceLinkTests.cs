@@ -69,8 +69,14 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         await using var db = await _rig.Host.System.CreateDbContextAsync();
         db.Transactions.Add(new Transaction
         {
-            Id = id, OwnerUserId = _rig.Alice, AccountId = AccessWorld.AccountWp, Amount = -13013, Currency = "EUR",
-            CounterpartyIban = PaymentRig.PayeeIban, Purpose = "Rechnung 2026-17", Name = PaymentRig.Recipient,
+            Id = id,
+            OwnerUserId = _rig.Alice,
+            AccountId = AccessWorld.AccountWp,
+            Amount = -13013,
+            Currency = "EUR",
+            CounterpartyIban = PaymentRig.PayeeIban,
+            Purpose = "Rechnung 2026-17",
+            Name = PaymentRig.Recipient,
             Timestamp = new DateTimeOffset(date.ToDateTime(new TimeOnly(12, 0)), TimeSpan.Zero).ToUnixTimeSeconds(),
         });
         await db.SaveChangesAsync();
@@ -156,8 +162,14 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         {
             db.ScheduledPayments.Add(new ScheduledPayment
             {
-                OwnerUserId = _rig.Alice, AccountId = AccessWorld.AccountWp, Kind = ScheduledPaymentKind.Scheduled, NextDate = Today.AddDays(3),
-                Amount = -13013, CounterpartyIban = PaymentRig.PayeeIban, CounterpartyName = PaymentRig.Recipient, FetchedAt = DateTime.UtcNow,
+                OwnerUserId = _rig.Alice,
+                AccountId = AccessWorld.AccountWp,
+                Kind = ScheduledPaymentKind.Scheduled,
+                NextDate = Today.AddDays(3),
+                Amount = -13013,
+                CounterpartyIban = PaymentRig.PayeeIban,
+                CounterpartyName = PaymentRig.Recipient,
+                FetchedAt = DateTime.UtcNow,
             });
             await db.SaveChangesAsync();
         }
@@ -187,8 +199,14 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         {
             db.ScheduledPayments.Add(new ScheduledPayment
             {
-                OwnerUserId = _rig.Alice, AccountId = AccessWorld.AccountWp, Kind = ScheduledPaymentKind.Scheduled, NextDate = Today.AddDays(3),
-                Amount = -13013, CounterpartyIban = PaymentRig.PayeeIban, CounterpartyName = PaymentRig.Recipient, FetchedAt = DateTime.UtcNow,
+                OwnerUserId = _rig.Alice,
+                AccountId = AccessWorld.AccountWp,
+                Kind = ScheduledPaymentKind.Scheduled,
+                NextDate = Today.AddDays(3),
+                Amount = -13013,
+                CounterpartyIban = PaymentRig.PayeeIban,
+                CounterpartyName = PaymentRig.Recipient,
+                FetchedAt = DateTime.UtcNow,
             });
             await db.SaveChangesAsync();
             await db.OpenInvoices.ExecuteUpdateAsync(x => x.SetProperty(i => i.ClosedAt, DateTime.UtcNow.AddHours(-1)));
@@ -205,8 +223,14 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         {
             db.ScheduledPayments.Add(new ScheduledPayment
             {
-                OwnerUserId = _rig.Alice, AccountId = AccessWorld.AccountWp, Kind = ScheduledPaymentKind.Scheduled, NextDate = Today.AddDays(3),
-                Amount = -13013, CounterpartyIban = PaymentRig.PayeeIban, CounterpartyName = PaymentRig.Recipient, FetchedAt = DateTime.UtcNow,
+                OwnerUserId = _rig.Alice,
+                AccountId = AccessWorld.AccountWp,
+                Kind = ScheduledPaymentKind.Scheduled,
+                NextDate = Today.AddDays(3),
+                Amount = -13013,
+                CounterpartyIban = PaymentRig.PayeeIban,
+                CounterpartyName = PaymentRig.Recipient,
+                FetchedAt = DateTime.UtcNow,
             });
             await db.SaveChangesAsync();
         }
@@ -317,8 +341,15 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         await rig.SeedAsync();
         var booking = new Transaction
         {
-            Id = 920000, OwnerUserId = rig.Alice, AccountId = AccessWorld.AccountWp, Amount = -13013, Currency = "EUR", CounterpartyIban = PaymentRig.PayeeIban,
-            Purpose = Purpose, Name = PaymentRig.Recipient, Timestamp = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds(),
+            Id = 920000,
+            OwnerUserId = rig.Alice,
+            AccountId = AccessWorld.AccountWp,
+            Amount = -13013,
+            Currency = "EUR",
+            CounterpartyIban = PaymentRig.PayeeIban,
+            Purpose = Purpose,
+            Name = PaymentRig.Recipient,
+            Timestamp = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds(),
         };
         await using (var db = await rig.Host.System.CreateDbContextAsync())
         {
@@ -341,7 +372,9 @@ public sealed class InvoiceLinkTests : IAsyncLifetime
         scope.ServiceProvider.GetRequiredService<ActingUser>().Set(_rig.Alice);
         var page = await scope.ServiceProvider.GetRequiredService<TransactionQueryService>().QueryAsync(new TransactionQuery
         {
-            OwnerUserId = _rig.Alice, AccountIds = [AccessWorld.AccountWp], Take = 500,
+            OwnerUserId = _rig.Alice,
+            AccountIds = [AccessWorld.AccountWp],
+            Take = 500,
         });
         var row = page.Rows.Single(r => r.Id == booking);
         Assert.Equal(("x.pdf", Link), (row.Invoice?.FileName, row.Invoice?.Href));

@@ -110,7 +110,12 @@ public sealed class InvoiceTests : IAsyncLifetime
         (account.Provider, account.Type, account.Iban) = ("ing", (long)AccountType.Giro, OtherIban);
         db.BankLoginAccounts.Add(new BankLoginAccount
         {
-            BankLoginId = _rig.LoginId, RemoteId = OtherIban, Name = "Privat", Type = RemoteAccountType.Giro, Iban = OtherIban, Currency = "EUR",
+            BankLoginId = _rig.LoginId,
+            RemoteId = OtherIban,
+            Name = "Privat",
+            Type = RemoteAccountType.Giro,
+            Iban = OtherIban,
+            Currency = "EUR",
             LinkedAccountId = account.Id,
         });
         await db.SaveChangesAsync();
@@ -345,8 +350,14 @@ public sealed class InvoiceTests : IAsyncLifetime
         // a scheduled transfer to the same IBAN with the same amount arrives with a sync
         await AddRowsAsync(new ScheduledPayment
         {
-            OwnerUserId = _rig.Alice, AccountId = AccessWorld.AccountWp, Kind = ScheduledPaymentKind.Scheduled, NextDate = Today.AddDays(3),
-            Amount = -13013, CounterpartyIban = PaymentRig.PayeeIban, CounterpartyName = PaymentRig.Recipient, FetchedAt = DateTime.UtcNow,
+            OwnerUserId = _rig.Alice,
+            AccountId = AccessWorld.AccountWp,
+            Kind = ScheduledPaymentKind.Scheduled,
+            NextDate = Today.AddDays(3),
+            Amount = -13013,
+            CounterpartyIban = PaymentRig.PayeeIban,
+            CounterpartyName = PaymentRig.Recipient,
+            FetchedAt = DateTime.UtcNow,
         });
         await Store.MatchOpenAsync(default);
         var row = await RowAsync(fingerprint);
