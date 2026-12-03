@@ -37,4 +37,21 @@ public class InvoicePlanTests
     [InlineData("/H/Wasserschaden 2019/Sub/x.pdf", 2019)]
     [InlineData("/H/x.pdf", null)]
     public void YearOf_reads_the_deepest_year_folder(string path, int? year) => Assert.Equal(year, InvoicePlanCli.YearOf(path));
+
+    [Fact]
+    public void Plan_tells_invoices_by_whole_words_folders_and_operator_words()
+    {
+        var csv = InvoicePlanCli.Plan(
+        [
+            ("/H/Belegungsplan August.pdf", "a", Facts("Belegungsplan"), [], null),
+            ("/H/Abrechnung Info.pdf", "b", Facts("Ihre Abrechnung"), [], null),
+            ("/H/Investitionen/Rechnungen/Scan.pdf", "c", Facts(), [], null),
+            ("/H/Angebot Maler.pdf", "d", Facts("Rechnung folgt"), [], null),
+        ], "/H/Rechnungen", ["Angebot"]);
+
+        Assert.Contains("skip-not-invoice;/H/Belegungsplan August.pdf;", csv, StringComparison.Ordinal);
+        Assert.Contains("skip-not-invoice;/H/Abrechnung Info.pdf;", csv, StringComparison.Ordinal);
+        Assert.Contains("move;/H/Investitionen/Rechnungen/Scan.pdf;", csv, StringComparison.Ordinal);
+        Assert.Contains("skip-not-invoice;/H/Angebot Maler.pdf;", csv, StringComparison.Ordinal);
+    }
 }

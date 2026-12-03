@@ -16,11 +16,12 @@ namespace OpenBudget.Cli;
 /// Operator command that plans gathering a folder's invoice PDFs into one invoice folder, run inside the container:
 /// <code>
 /// docker exec openbudget dotnet OpenBudget.dll invoice-plan --user NAME --out FILE.csv --root LIBRARY:/folder
-///     --target /folder/Rechnungen [--skip NAME ...]
+///     --target /folder/Rechnungen [--skip NAME ...] [--not-invoice WORD ...]
 /// </code>
 /// It only reads: for every PDF below the root (except below the target and in folders named by <c>--skip</c>, any depth,
 /// case-insensitive) it writes one CSV row with the planned target "TARGET/YYYY/YYYY-MM-DD Vendor InvoiceNo.pdf", whether
-/// the file looks like an invoice, which copy survives when the same content is there several times (a linked copy first,
+/// the file looks like an invoice (linked; an invoice word in its text or name; or in a folder named for invoices; never when
+/// its name contains a <c>--not-invoice</c> word such as "Angebot"), which copy survives when the same content is there several times (a linked copy first,
 /// then the shallowest), and the bookings it is linked to. Date, vendor and number come from the PDF text, then the linked
 /// booking's payee, then the file name and year folder; with nothing readable the file keeps its name.
 /// </summary>
@@ -28,7 +29,7 @@ public static class InvoicePlanCli
 {
     public const string Command = "invoice-plan";
 
-    private static readonly string[] InvoiceWords = ["rechnung", "invoice", "quittung", "beleg", "receipt", "gutschrift"];
+    private static readonly string[] InvoiceWords = ["rechnung", "invoice", "quittung", "receipt", "gutschrift", "rechnungsnummer", "rechnungsdatum"];
 
     private sealed record Row(string Path, string Fingerprint, InvoiceFacts Facts, IReadOnlyList<long> Bookings, string? Payee);
 
@@ -36,6 +37,7 @@ public static class InvoicePlanCli
     {
         string? user = null, output = null, root = null, target = null;
         var skip = new List<string>();
+        var notInvoice = new List<string>();
         var queue = new Queue<string>(args);
         while (queue.Count > 0)
         {
@@ -49,6 +51,7 @@ public static class InvoicePlanCli
                 case "--root": root = value; break;
                 case "--target": target = value; break;
                 case "--skip": skip.Add(value); break;
+                case "--not-invoice": notInvoice.Add(value); break;
                 default: return Usage();
             }
         }
@@ -73,7 +76,7 @@ public static class InvoicePlanCli
         var rootPath = CloudFileService.NormalizePath(root[(root.IndexOf(':', StringComparison.Ordinal) + 1)..]);
         var targetPath = CloudFileService.NormalizePath(target);
         var rows = await ReadAsync(host.Services, user, library, rootPath, targetPath, skip, CancellationToken.None);
-        await File.WriteAllTextAsync(output, Plan(rows, targetPath));
+        await File.WriteAllTextAsync(output, Plan(rows.Select(r => (r.Path, r.Fingerprint, r.Facts, r.Bookings, r.Payee)).ToList(), targetPath, notInvoice));
         Console.WriteLine($"{rows.Count} PDFs planned; see {output}");
         return 0;
     }
@@ -131,7 +134,7 @@ public static class InvoicePlanCli
     }
 
     /// <summary>The CSV: one row per PDF with its planned action and target.</summary>
-    internal static string Plan(IReadOnlyList<(string Path, string Fingerprint, InvoiceFacts Facts, IReadOnlyList<long> Bookings, string? Payee)> rows, string target)
+    internal static string Plan(IReadOnlyList<(string Path, string Fingerprint, InvoiceFacts Facts, IReadOnlyList<long> Bookings, string? Payee)> rows, string target, IReadOnlyList<string>? notInvoice = null)
     {
         var survivors = rows.GroupBy(r => r.Fingerprint, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.Bookings.Count > 0).ThenBy(r => r.Path.Count(c => c == '/')).ThenBy(r => r.Path, StringComparer.Ordinal).First().Path, StringComparer.Ordinal);
@@ -140,8 +143,12 @@ public static class InvoicePlanCli
         foreach (var r in rows.OrderBy(r => r.Path, StringComparer.Ordinal))
         {
             var name = Path.GetFileNameWithoutExtension(r.Path);
-            var text = InvoiceMatcher.Fold(r.Facts.Text + " " + name);
-            var invoiceLike = r.Bookings.Count > 0 ? "linked" : InvoiceWords.FirstOrDefault(w => text.Contains(w, StringComparison.Ordinal)) ?? (r.Facts.InvoiceNumber != null ? "number" : "");
+            var words = InvoiceMatcher.Fold(r.Facts.Text + " " + name).Split(Separators, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+            var folders = InvoiceMatcher.Fold(Path.GetDirectoryName(r.Path)?.Replace('\\', '/') ?? "");
+            var invoiceLike =
+                r.Bookings.Count > 0 ? "linked"
+                : (notInvoice ?? []).Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase)) ? ""
+                : InvoiceWords.FirstOrDefault(words.Contains) ?? (folders.Contains("rechnung", StringComparison.Ordinal) ? "folder" : "");
             var survivor = survivors[r.Fingerprint];
             var (date, from) = r.Facts.InvoiceDate is { } d ? (d, "text")
                 : InvoiceText.DatesIn(name).Cast<DateOnly?>().FirstOrDefault() is { } n ? (n, "name") : ((DateOnly?)null, "");
@@ -163,8 +170,7 @@ public static class InvoicePlanCli
         return csv.ToString();
     }
 
-    private static string Plan(List<Row> rows, string target) =>
-        Plan(rows.Select(r => (r.Path, r.Fingerprint, r.Facts, r.Bookings, r.Payee)).ToList(), target);
+    private static readonly char[] Separators = [' ', '\n', '-', '_', '.', ',', ':', ';', '/', '(', ')'];
 
     /// <summary>A four-digit year (1990…2100) in a folder name of the path, the deepest first.</summary>
     internal static int? YearOf(string path) =>
