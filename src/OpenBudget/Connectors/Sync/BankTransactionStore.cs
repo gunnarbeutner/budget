@@ -170,7 +170,7 @@ public sealed class BankTransactionStore
         await CategoryRuleEngine.ApplyToNewAsync(db, accountId, added, ct);
 
         var carried = pendingEdits.Count > 0
-            ? CarryOverPendingEdits(db, account, pendingEdits, pendingReceipts, added, () => ++nextId, nowUtc)
+            ? CarryOverPendingEdits(db, account, pendingEdits, pendingReceipts, added, existing, () => ++nextId, nowUtc)
             : [];
         // The suggestions of the replaced pending rows that were not carried over: their ids are handed out again.
         await DropStaleSuggestionsAsync(db, pendingRows.Select(t => t.Id).ToList(), carried, ct);
@@ -202,12 +202,30 @@ public sealed class BankTransactionStore
             if (!keep.Contains(s.TransactionId) && db.Entry(s).State != EntityState.Deleted) db.CategorySuggestions.Remove(s);
     }
 
-    /// <summary>Moves the edits of the replaced pending rows to the new rows; returns the rows a suggestion's reason was moved to.</summary>
+    /// <summary>
+    /// Moves the edits of the replaced pending rows to the new rows; returns the rows a suggestion's reason was moved to.
+    /// An edit that matches no new row may match a booked row that arrived in an earlier sync while the reservation was
+    /// still listed (<paramref name="existing"/>), as long as the user has not touched that row themselves.
+    /// </summary>
     private static HashSet<long> CarryOverPendingEdits(
-        BudgetDbContext db, Account account, List<PendingEdit> edits, List<ReceiptInvoice> receipts, List<Transaction> added, Func<long> nextId, DateTime nowUtc)
+        BudgetDbContext db, Account account, List<PendingEdit> edits, List<ReceiptInvoice> receipts, List<Transaction> added,
+        List<Transaction> existing, Func<long> nextId, DateTime nowUtc)
     {
-        var candidates = added.Select(t => new CarryCandidate(t.Amount, t.Timestamp, t.Name, t.BankReference, t.EndToEndReference)).ToList();
-        var match = PendingCarryOver.Match(edits, candidates);
+        static CarryCandidate Candidate(Transaction t) => new(t.Amount, t.Timestamp, t.Name, t.BankReference, t.EndToEndReference);
+        var match = PendingCarryOver.Match(edits, added.Select(Candidate).ToList());
+        var targets = new Transaction?[edits.Count];
+        for (var i = 0; i < edits.Count; i++) targets[i] = match[i] is { } c ? added[c] : null;
+
+        var open = Enumerable.Range(0, edits.Count).Where(i => targets[i] == null).ToList();
+        if (open.Count > 0)
+        {
+            var earlier = existing.Where(t => t.Splitted == SplitState.Normal && t.CategorySetBy != TransactionCategorySource.Manual
+                && string.IsNullOrEmpty(t.Note) && !t.Checked && !receipts.Any(r => r.TransactionId == t.Id)).ToList();
+            var late = PendingCarryOver.Match(open.Select(i => edits[i]).ToList(), earlier.Select(Candidate).ToList());
+            for (var k = 0; k < open.Count; k++)
+                if (late[k] is { } c) targets[open[k]] = earlier[c];
+        }
+
         // A receipt whose booking has no successor is matched afresh; its old id may be taken by a new row.
         foreach (var receipt in receipts)
         {
@@ -217,9 +235,8 @@ public sealed class BankTransactionStore
         var reasons = new List<(long From, long To)>();
         for (var i = 0; i < edits.Count; i++)
         {
-            if (match[i] is { } c)
+            if (targets[i] is { } target)
             {
-                var target = added[c];
                 var parts = PendingCarryOver.Apply(edits[i], target, nextId);
                 db.Transactions.AddRange(parts);
                 if (edits[i].SuggestedFrom is { } from && target.CategorySetBy == TransactionCategorySource.Suggested) reasons.Add((from, target.Id));

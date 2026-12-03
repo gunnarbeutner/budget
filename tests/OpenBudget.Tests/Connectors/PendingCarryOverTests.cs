@@ -283,4 +283,46 @@ public sealed class PendingCarryOverTests
         await using (var db = await w.T.System.CreateDbContextAsync())
             Assert.Empty(await db.CategorySuggestions.ToListAsync());
     }
+    [Fact]
+    public async Task A_reservation_whose_booking_arrived_a_sync_earlier_moves_to_that_booking()
+    {
+        await using var w = await BankWorld.CreateAsync();
+        var id = await w.AddLoginAsync(BankWorld.Alice);
+        await w.SyncAsync(BankWorld.Alice, id, new SyncRequest(id, false, false));
+        await w.LinkAllAsync(BankWorld.Alice, id);
+        var account = (await w.RemoteAsync(BankWorld.Alice, id, FakeBankConnector.GiroId)).LinkedAccountId!.Value;
+        var store = new BankTransactionStore();
+        var day = new DateOnly(2026, 6, 1);
+        var food = RowIds.Namespace(BankWorld.SourceAlice, 9001);
+        var pending = new RemoteTransaction(-110m, "EUR", day, null, "Example Hotel Town", "Card payment", false);
+        var booked = new RemoteTransaction(-110m, "EUR", day.AddDays(1), null, "VISA EXAMPLE HOTEL", "Card payment", true);
+
+        await using (var db = await w.T.System.CreateDbContextAsync())
+        {
+            var group = RowIds.Namespace(BankWorld.SourceAlice, 9000);
+            db.CategoryGroups.Add(new CategoryGroup { Id = group, OwnerUserId = BankWorld.Alice, Name = "Example Group" });
+            db.Categories.Add(new Category { Id = food, OwnerUserId = BankWorld.Alice, Name = "Example Travel", GroupId = group, Type = 1 });
+            await db.SaveChangesAsync();
+            await store.ApplyAsync(db, account, new AccountRefresh(null, [pending], []), day, DateTime.UtcNow, CancellationToken.None);
+        }
+        await using (var db = await w.T.System.CreateDbContextAsync())
+        {
+            var row = await db.Transactions.SingleAsync(t => t.AccountId == account);
+            row.CategoryId = food;
+            row.CategorySetBy = TransactionCategorySource.Manual;
+            row.Note = "Weekend trip";
+            await db.SaveChangesAsync();
+        }
+
+        // The bank books it while the reservation is still listed, and drops the reservation one sync later.
+        await using (var db = await w.T.System.CreateDbContextAsync())
+            await store.ApplyAsync(db, account, new AccountRefresh(null, [pending, booked], []), day, DateTime.UtcNow, CancellationToken.None);
+        await using (var db = await w.T.System.CreateDbContextAsync())
+            await store.ApplyAsync(db, account, new AccountRefresh(null, [booked], []), day, DateTime.UtcNow, CancellationToken.None);
+
+        var row2 = Assert.Single(await w.TransactionsAsync(account));
+        Assert.Equal((food, TransactionCategorySource.Manual, "Weekend trip"), (row2.CategoryId!.Value, row2.CategorySetBy, row2.Note));
+        await using (var db = await w.T.System.CreateDbContextAsync())
+            Assert.Empty(await db.CancelledReservations.ToListAsync());
+    }
 }
