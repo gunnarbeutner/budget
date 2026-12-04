@@ -97,7 +97,8 @@ public interface IBrowserSession : IAsyncDisposable
     /// Replaces a text field's content with the keyboard, only if <paramref name="selector"/> matches exactly one, and it
     /// is visible and enabled. The caller checks what the field then holds.
     /// </summary>
-    Task<bool> TypeOnlyAsync(string selector, string value) => Task.FromResult(false);
+    /// <param name="whole">Inserts the value at once (one input event) instead of key by key: much faster on a remote browser.</param>
+    Task<bool> TypeOnlyAsync(string selector, string value, bool whole = false) => Task.FromResult(false);
 
     /// <summary>
     /// Calls <paramref name="onPage"/> with every address the browser's page goes to, and with null when another tab or

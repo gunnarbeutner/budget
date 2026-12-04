@@ -489,7 +489,7 @@ internal sealed class PuppeteerBrowserSession : IBrowserSession
         return true;
     }
 
-    public async Task<bool> TypeOnlyAsync(string selector, string value)
+    public async Task<bool> TypeOnlyAsync(string selector, string value, bool whole = false)
     {
         try
         {
@@ -499,7 +499,8 @@ internal sealed class PuppeteerBrowserSession : IBrowserSession
             {
                 if (!await el.EvaluateFunctionAsync<bool>("e => { e.focus(); e.select(); return document.activeElement === e; }")) return false;
                 if (await el.EvaluateFunctionAsync<bool>("e => e.value.length > 0")) await _page.Keyboard.PressAsync("Backspace");
-                await el.TypeAsync(value, new PuppeteerSharp.Input.TypeOptions { Delay = 25 });
+                if (whole) await _page.Keyboard.SendCharacterAsync(value);
+                else await el.TypeAsync(value, new PuppeteerSharp.Input.TypeOptions { Delay = 25 });
                 await el.EvaluateFunctionAsync("e => e.blur()");
             }
             return true;

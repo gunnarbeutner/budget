@@ -208,4 +208,13 @@
   <data name="NameChoice_Hint" xml:space="preserve">
     <value>OpenBudget übernimmt deine Wahl auf der Seite der ING. Danach geht es wie gewohnt mit der Freigabe in der ING-App weiter.</value>
   </data>
+  <data name="NameWarning_Intro" xml:space="preserve">
+    <value>ING sagt, dass der Name nicht zur IBAN passt:</value>
+  </data>
+  <data name="NameWarning_Continue" xml:space="preserve">
+    <value>Trotzdem überweisen</value>
+  </data>
+  <data name="NameWarning_Hint" xml:space="preserve">
+    <value>Du kannst trotzdem weitermachen und danach wie gewohnt in der ING-App freigeben, oder die Zahlung abbrechen.</value>
+  </data>
 </root>

@@ -53,6 +53,9 @@ internal sealed class FakeTransferBank : IBrowserHost
 
     public int NextClicks;
 
+    /// <summary>Clicks on "Trotzdem weiter" on the name warning.</summary>
+    public int AnywayClicks;
+
     public int OpenBrowsers => Browsers.Count(b => !b.Disposed);
 
     /// <summary>Where a new browser starts: the sign-in page needs the user, the overview doesn't.</summary>
@@ -395,6 +398,13 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         await StepAsync("click " + (selector == IngTransferPage.NextSelector ? "next" : "row"));
         Actions++;
         lock (Clicks) Clicks.Add(selector);
+        if (selector == IngTransferPage.NextSelector && Page == FakePage.NameWarning)
+        {
+            // "Trotzdem weiter"
+            Interlocked.Increment(ref bank.AnywayClicks);
+            GoTo(bank.AfterNameChoice);
+            return true;
+        }
         if (selector == IngTransferPage.NextSelector)
         {
             if (Page != FakePage.Form) return false;
@@ -415,7 +425,7 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         return true;
     }
 
-    public async Task<bool> TypeOnlyAsync(string selector, string value)
+    public async Task<bool> TypeOnlyAsync(string selector, string value, bool whole = false)
     {
         await StepAsync("type");
         Actions++;

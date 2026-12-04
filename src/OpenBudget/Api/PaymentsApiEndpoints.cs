@@ -138,6 +138,15 @@ public static class PaymentsApiEndpoints
                 : Error(StatusCodes.Status409Conflict, "no_name_choice", "The payment doesn't wait for a choice of the name.");
         });
 
+        api.MapPost("/payments/{id}/continue", async (string id, HttpContext http, PaymentService payments, PaymentStore store) =>
+        {
+            if (!Guid.TryParseExact(id, "D", out var paymentId) || await store.GetAsync(UserId(http), paymentId) is null) return NotFound();
+            var went = await payments.ContinueAnywayAsync(UserId(http), paymentId);
+            return await store.GetAsync(UserId(http), paymentId) is not { } payment ? NotFound()
+                : went ? Results.Ok(View(store, payment))
+                : Error(StatusCodes.Status409Conflict, "no_name_warning", "The payment doesn't wait at ING's name warning.");
+        });
+
         // ---- invoices to pay ----
 
         api.MapGet("/invoices", async (HttpContext http, InvoiceStore invoices, CancellationToken ct) => Results.Ok(new

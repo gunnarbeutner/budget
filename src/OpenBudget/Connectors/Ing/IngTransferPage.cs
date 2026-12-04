@@ -204,7 +204,8 @@ internal sealed class IngTransferPage
         () => {
           const shown = e => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
           const text = n => n.nodeType === 3 ? n.data
-            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON|NAV|HEADER|FOOTER)$/.test(n.tagName)
+            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON|NAV|HEADER|FOOTER|ING-COLLAPSIBLE-INVOKER)$/.test(n.tagName)
+              || n.getAttribute('slot') === 'invoker'
               || (getComputedStyle(n).display !== 'contents' && !shown(n)) ? ''
             : ' ' + (n.shadowRoot ? Array.from(n.shadowRoot.childNodes).map(text).join('') : '') + Array.from(n.childNodes).map(text).join('') + ' ';
           const main = document.querySelectorAll('main');
@@ -424,6 +425,18 @@ internal sealed class IngTransferPage
         return result == "ok";
     }
 
+    /// <summary>
+    /// Goes on past ING's name warning, for its owner: clicks its one visible <c>buttons:next</c> ("Trotzdem weiter"), only
+    /// while the page is that warning. False when it isn't, or the click didn't happen.
+    /// </summary>
+    public async Task<bool> ContinueAnywayAsync(PaymentDetails d, DateOnly date, string reference, CancellationToken ct)
+    {
+        if (await BankingResultAsync(d, date, reference, ct) is not { Page: TransferPage.NameWarning }) return false;
+        var clicked = await StepAsync(_browser.ClickOnlyAsync(NextSelector), ct);
+        if (!clicked) _log.LogWarning("Payment: the button on the name warning could not be clicked.");
+        return clicked;
+    }
+
     private readonly IBrowserSession _browser;
     private readonly IngSites _sites;
     private readonly PaymentOptions _options;
@@ -477,17 +490,23 @@ internal sealed class IngTransferPage
     private async Task WaitForAsync(string name, Func<PageState, bool> expected, CancellationToken ct)
     {
         var until = DateTime.UtcNow + _options.PageTimeout;
+        var waited = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
             var page = await PageAsync(ct);
-            if (page is { Ready: true } && expected(page)) return;
+            if (page is { Ready: true } && expected(page))
+            {
+                _log.LogInformation("Payment: the page '{Page}' opened after {Ms} ms.", name, waited.ElapsedMilliseconds);
+                return;
+            }
             if (!_browser.IsConnected) throw new BrowserActionException("The browser is gone.");
             if (DateTime.UtcNow >= until)
             {
                 _log.LogWarning("Payment: the page '{Page}' did not open on {Host}; {Structure}", name, _sites.Banking.Host, Structure(page));
                 throw new TransferStoppedException(PaymentReason.PageChanged);
             }
-            await Task.Delay(_options.PollInterval, ct);
+            // a page usually opens within a second: look often
+            await Task.Delay(_options.PagePollInterval, ct);
         }
     }
 
@@ -546,7 +565,7 @@ internal sealed class IngTransferPage
         ];
         foreach (var (field, value) in values)
         {
-            if (!await StepAsync(_browser.TypeOnlyAsync($"[name=\"{field}\"]", value), ct)) throw new TransferStoppedException(PaymentReason.PageChanged);
+            if (!await StepAsync(_browser.TypeOnlyAsync($"[name=\"{field}\"]", value, whole: true), ct)) throw new TransferStoppedException(PaymentReason.PageChanged);
             ct.ThrowIfCancellationRequested();
         }
         // The page may still react to the last value (with its own requests).
@@ -646,17 +665,8 @@ internal sealed class IngTransferPage
             if (page == null && IngSites.Origin(_browser.Url) != IngSites.Origin(_sites.Banking)) return null;
             if (page is { Ready: true } && !IsForm(page))
             {
-                // ING warns that the name doesn't match, and asks whether to go on: never. Read twice, like the marks.
-                if ((await BankingResultAsync(d, date, reference, ct)) is not { Page: TransferPage.NameWarning, Text: { } warning }) return null;
-                var key = "\u0002" + warning;
-                if (seen == key)
-                {
-                    _log.LogInformation("Payment: ING warned that the name doesn't match.");
-                    return new TransferRefusal(warning, null, PaymentReason.NameCheck);
-                }
-                seen = key;
-                await Task.Delay(_options.StableFor, ct);
-                continue;
+                // another page, such as ING's name warning: the usual reading of the result decides
+                return null;
             }
             if (page is { Ready: true } && page.Errors() is { Length: > 0 } errors)
             {
@@ -765,7 +775,8 @@ internal sealed class IngTransferPage
         () => {
           const shown = e => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
           const text = n => n.nodeType === 3 ? n.data
-            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON)$/.test(n.tagName) || !shown(n) ? ''
+            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON|ING-COLLAPSIBLE-INVOKER)$/.test(n.tagName)
+              || n.getAttribute('slot') === 'invoker' || !shown(n) ? ''
             : ' ' + Array.from(n.childNodes).map(text).join('') + ' ';
           const all = s => Array.from(document.querySelectorAll(s));
           const success = all('.feedbackPanelSUCCESS section.notification--success');

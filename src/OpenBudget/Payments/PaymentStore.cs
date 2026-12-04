@@ -202,11 +202,13 @@ public sealed class PaymentStore
 
     /// <summary>The owner chose a name on ING's choice of the name, once: the app goes on with the page.</summary>
     /// <param name="chosen">The details with the name chosen there, when it isn't the requested one: they replace them.</param>
-    internal Task<bool> NameChosenAsync(string userId, Guid id, PaymentDetails? chosen = null)
+    /// <param name="check">What ING's name check found: <see cref="PaymentNameCheck.Near"/> on its choice of the name,
+    /// <see cref="PaymentNameCheck.NoMatch"/> on its warning (going on anyway).</param>
+    internal Task<bool> NameChosenAsync(string userId, Guid id, PaymentDetails? chosen = null, PaymentNameCheck check = PaymentNameCheck.Near)
     {
         var encrypted = chosen == null ? null : _secrets.Encrypt(JsonSerializer.Serialize(chosen), Purpose + id.ToString("D"));
         return UpdateAsync(id, p => p.OwnerUserId == userId && p.State == PaymentState.NeedsUser && p.Reason == PaymentReason.NameCheck
-                && p.NameCheck == PaymentNameCheck.Near && p.EncryptedDetails != null,
+                && p.NameCheck == check && p.EncryptedDetails != null,
             s =>
             {
                 s.SetProperty(p => p.State, PaymentState.Submitting).SetProperty(p => p.Reason, (PaymentReason?)null).SetProperty(p => p.NameCheck, (PaymentNameCheck?)null);
@@ -246,7 +248,8 @@ public sealed class PaymentStore
     internal Task<bool> RefusedAsync(Guid id, string message, DateOnly? suggestedDate, PaymentReason reason = PaymentReason.Refused)
     {
         var encrypted = _secrets.Encrypt(message, MessagePurpose(id));
-        return UpdateAsync(id, p => p.State == PaymentState.Filling || p.State == PaymentState.Checking || p.State == PaymentState.Submitting,
+        return UpdateAsync(id, p => p.State == PaymentState.Filling || p.State == PaymentState.Checking || p.State == PaymentState.Submitting
+                || (p.State == PaymentState.NeedsUser && p.Reason == PaymentReason.NameCheck),
             s => s.SetProperty(p => p.State, PaymentState.Failed).SetProperty(p => p.Reason, reason)
                 .SetProperty(p => p.EncryptedMessage, encrypted).SetProperty(p => p.SuggestedDate, suggestedDate)
                 .SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.Approval, PaymentApproval.Wait));
@@ -298,8 +301,11 @@ public sealed class PaymentStore
 
     /// <summary>Cancels a payment that can't have been submitted; see <see cref="PaymentService.CancelAsync"/>.</summary>
     internal Task<bool> CancelAsync(string userId, Guid id) =>
-        UpdateAsync(id, p => p.OwnerUserId == userId && !p.Deleted && !p.MayBeSubmitted
-                && (p.State < PaymentState.Submitting || p.State == PaymentState.NeedsUser),
+        UpdateAsync(id, p => p.OwnerUserId == userId && !p.Deleted
+                && ((!p.MayBeSubmitted && (p.State < PaymentState.Submitting || p.State == PaymentState.NeedsUser))
+                    // ING's name check waits for its owner's answer: nothing was submitted yet
+                    || (p.State == PaymentState.NeedsUser && p.Reason == PaymentReason.NameCheck
+                        && (p.NameCheck == PaymentNameCheck.Near || p.NameCheck == PaymentNameCheck.NoMatch))),
             s => s.SetProperty(p => p.State, PaymentState.Cancelled).SetProperty(p => p.DuplicateKey, (string?)null).SetProperty(p => p.Reason, (PaymentReason?)null));
 
     // ---- cleaning up ----

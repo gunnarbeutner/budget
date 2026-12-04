@@ -192,7 +192,8 @@ public sealed class RealBrowserTransferTests
     /// <summary>ING's warning that the name doesn't match the IBAN's holder, on the same address.</summary>
     private static string NameWarning() => Html("ING Internetbanking", """
         <main><section class="notification notification--warning"><div class="notification__content"><h2 class="heading--xs">Name und IBAN passen nicht zusammen.</h2>
-        <p>Wenn Sie fortfahren, kann das Geld an die falsche Person gehen.</p></div></section>
+        <p>Wenn Sie fortfahren, kann das Geld an die falsche Person gehen.</p>
+        <ing-collapsible><ing-collapsible-invoker slot="invoker">Warum sehe ich diesen Hinweis?</ing-collapsible-invoker><div slot="content" hidden>Erklärung</div></ing-collapsible></div></section>
         <form method="post"><button class="button orange" name="buttons:previous" type="submit">Empfänger-/in korrigieren</button>
         <button class="button grey" name="buttons:next" type="submit">Trotzdem weiter</button></form></main>
         """);
@@ -423,10 +424,10 @@ public sealed class RealBrowserTransferTests
         _form = WithInstant();
         await FillAndCheckAsync(page);
         await page.ClickNextAsync(CancellationToken.None);
-        var refusal = await page.RefusalAsync(Details, Date, Reference, CancellationToken.None);
-        Assert.That(refusal, Is.EqualTo(new TransferRefusal(
-            "Name und IBAN passen nicht zusammen. Wenn Sie fortfahren, kann das Geld an die falsche Person gehen.", null, PaymentReason.NameCheck)));
-        Assert.That((await ResultAsync(page)).Page, Is.EqualTo(TransferPage.NameWarning));
+        Assert.That(await page.RefusalAsync(Details, Date, Reference, CancellationToken.None), Is.Null); // the result decides
+        var r = await ResultAsync(page);
+        Assert.That((r.Page, r.Text), Is.EqualTo((TransferPage.NameWarning,
+            "Name und IBAN passen nicht zusammen. Wenn Sie fortfahren, kann das Geld an die falsche Person gehen.")));
         Assert.That(_submits, Is.EqualTo(1));
     });
 

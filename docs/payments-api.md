@@ -45,7 +45,8 @@ refused.
 | `POST /matches` | Standing orders, scheduled transfers, transactions (any age if they are clearly for this invoice, otherwise 180 days) and own open or `unknown` payments that may already cover an invoice. It also searches accounts shared through projects, but only stored data. |
 | `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. It's `409 duplicate` only while the user has an open payment with the same IBAN, amount and purpose. `allowDuplicate` is required but does nothing. `instant` (optional, default `false`) sends it as ING's instant transfer. |
 | `GET /payments/{uuid}` | The state, and whether to approve. It still returns the result after the details were deleted. See [What ING said](#what-ing-said). |
-| `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted. |
+| `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted (also while ING's name check waits for an answer). |
+| `POST /payments/{uuid}/continue` | Goes on past ING's name warning (`nameCheck` is `noMatch`). `409 no_name_warning` when it doesn't wait there. |
 | `POST /payments/{uuid}/name` | Chooses one of `nameOptions` (`{"option": 0}` or `1`) when ING asks which recipient name to use. `409 no_name_choice` when it doesn't ask (any more). |
 | `GET /invoices` | The open invoices on every account the user can see. See [Invoices to pay](#invoices-to-pay). |
 | `PUT /invoices/{fingerprint}` | Adds an invoice (`201`), or returns the one with this fingerprint on an account the user sees (`200`, unchanged). |
@@ -165,9 +166,11 @@ again, and then deleted.
   nothing was carried out. Not after the owner took the page over (they could have gone on themselves).
 - **ING's name warning.** If the name doesn't match the IBAN's holder, ING shows a page after Next with no form fields,
   a `section.notification--warning`, and a *visible* `buttons:next` ("Trotzdem weiter") beside `buttons:previous`.
-  OpenBudget never clicks anything there. Read twice, it's `failed` with reason `nameCheck` and the warning's text as
-  `message`: like a refused form, ING accepted nothing and asked for no approval. Any page with a visible Next button
-  after Next is never treated as waiting for the approval.
+  Nothing was submitted. Read twice, the payment stays open as `needsUser` with reason `nameCheck`, `nameCheck` is
+  `noMatch`, and the warning's text is `message` (without ING's "Warum sehe ich diesen Hinweis?" link). The owner
+  decides: `POST /payments/{id}/continue` clicks "Trotzdem weiter" and goes on as usual (the approval in the app
+  follows); `POST /payments/{id}/cancel` cancels it. Left unanswered until the browser closes, it's `failed` with
+  reason `nameCheck`. Any page with a visible Next button after Next is never treated as waiting for the approval.
 - **ING's choice of the name.** If the name only nearly matches, ING asks which one to use: the name it has for the
   IBAN, or the one entered ("Empfängername überprüfen"). It's recognised on either host by its structure: no text
   field and exactly two visible radio options (native or `role="radio"`, also in open shadow roots). Read twice, the

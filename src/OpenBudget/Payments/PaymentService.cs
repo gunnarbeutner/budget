@@ -18,6 +18,9 @@ public sealed class PaymentOptions
 
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>How often the app looks whether ING's next page has opened.</summary>
+    public TimeSpan PagePollInterval { get; set; } = TimeSpan.FromMilliseconds(150);
+
     /// <summary>The longest one step in the browser may take.</summary>
     public TimeSpan StepTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
@@ -323,6 +326,30 @@ public sealed class PaymentService : IHostedService, IDisposable
         return false;
     }
 
+    /// <summary>
+    /// The owner goes on past ING's warning that the name doesn't match: the app clicks "Trotzdem weiter" and goes on as
+    /// before (the approval in ING's app follows). False when the payment doesn't wait for that, or the page changed.
+    /// </summary>
+    public async Task<bool> ContinueAnywayAsync(string userId, Guid id)
+    {
+        if (!_jobs.TryGetValue(id, out var job) || job.Payment.OwnerUserId != userId || job.TookOver || job.Page is not { } page
+            || await _store.GetAsync(userId, id) is not { } payment || _store.Details(payment) is not { } details
+            || !await _store.NameChosenAsync(userId, id, check: PaymentNameCheck.NoMatch)) return false;
+        job.ChoseName = true;
+        Publish(job);
+        try
+        {
+            if (await page.ContinueAnywayAsync(details, payment.ExecutionDate, payment.Reference, job.Token)) return true;
+        }
+        catch (Exception ex) when (ex is BrowserActionException or OperationCanceledException)
+        {
+            _log.LogWarning("Payment {Id}: could not go on past the name warning ({Kind}).", id, ex.GetType().Name);
+        }
+        await _store.NeedUserAsync(id, PaymentReason.PageChanged);
+        Publish(job);
+        return false;
+    }
+
     private void Publish(Job job) => _notifier.Publish(new DataChange(DataArea.Payments, UserId: job.Payment.OwnerUserId));
 
     // ---- running a payment ----
@@ -448,8 +475,10 @@ public sealed class PaymentService : IHostedService, IDisposable
         await NextAsync(_store.StepAsync(job.Id, PaymentState.Queued, PaymentState.SigningIn), job);
         try
         {
+            var started = System.Diagnostics.Stopwatch.StartNew();
             job.Browser = await SignInAsync(job, signIn);
             if (job.Browser == null) return PaymentReason.SignIn;
+            _log.LogInformation("Payment {Id}: signed in after {Ms} ms.", job.Id, started.ElapsedMilliseconds);
             return await TransferAsync(job, details, account.Iban);
         }
         finally
@@ -632,10 +661,15 @@ public sealed class PaymentService : IHostedService, IDisposable
         try
         {
             await NextAsync(_store.StepAsync(job.Id, PaymentState.SigningIn, PaymentState.Filling), job);
+            var step = System.Diagnostics.Stopwatch.StartNew();
             await page.OpenFormAsync(payingIban, job.Token);
+            var opened = step.ElapsedMilliseconds;
             await page.FillAsync(details, date, reference, job.Token, job.Payment.Instant);
+            var filled = step.ElapsedMilliseconds;
             await NextAsync(_store.StepAsync(job.Id, PaymentState.Filling, PaymentState.Checking), job);
             await page.CheckAsync(details, date, reference, payingIban, job.Token, job.Payment.Instant);
+            _log.LogInformation("Payment {Id}: form opened after {Opened} ms, filled in {Filled} ms, checked in {Checked} ms.",
+                job.Id, opened, filled - opened, step.ElapsedMilliseconds - filled);
 
             // From here on, it may have been submitted. This is the only place that clicks, and it can be reached only
             // once per payment, because this update succeeds only once.
@@ -759,14 +793,14 @@ public sealed class PaymentService : IHostedService, IDisposable
                     : (PaymentApproval.Wait, null);
                 await SaveAsync((approval, name, why));
             }
-            else if (r.Page == TransferPage.NameChoice && job.ChoseName)
+            else if (r.Page is TransferPage.NameWarning or TransferPage.NameChoice && job.ChoseName) // (is A or B) && chose
             {
-                // the owner's choice is on its way, and the page moves on by itself; if it stays, the owner is needed
+                // the owner's answer is on its way, and the page moves on by itself; if it stays, the owner is needed
                 if (!asked && now - choseAt >= _options.UnknownPageAfter)
                 {
                     asked = true;
                     reason = PaymentReason.PageChanged;
-                    _log.LogWarning("Payment {Id}: ING's choice of the name stayed after choosing.", job.Id);
+                    _log.LogWarning("Payment {Id}: ING's name check stayed after the answer.", job.Id);
                     await NextAsync(_store.NeedUserAsync(job.Id, PaymentReason.PageChanged), job);
                 }
             }
@@ -789,12 +823,23 @@ public sealed class PaymentService : IHostedService, IDisposable
                     }
                 }
             }
-            else if (r.Page == TransferPage.NameWarning && last == r.Page && r.Text != null && !job.TookOver
-                && now - knownSince >= _options.StableFor && await _store.RefusedAsync(job.Id, r.Text, null, PaymentReason.NameCheck))
+            else if (r.Page == TransferPage.NameWarning)
             {
-                // a name warning that came late: nothing was submitted. Never after the owner took the page over.
-                _log.LogInformation("Payment {Id}: refused by the bank ({Reason}).", job.Id, PaymentReason.NameCheck);
-                return PaymentReason.NameCheck;
+                // ING warns that the name doesn't match the IBAN: nothing was submitted. Only its owner can go on anyway
+                // (or cancel). Read twice; never after the owner took over.
+                if (saved is { } before) await SaveAsync((PaymentApproval.Wait, before.Item2, null));
+                if (!job.TookOver && last == r.Page && now - knownSince >= _options.StableFor && r.Text is { Length: > 0 } warning && warning != message)
+                {
+                    if (await _store.MessageAsync(job.Id, warning)) message = warning;
+                    if (!asked || reason != PaymentReason.NameCheck)
+                    {
+                        asked = true;
+                        reason = PaymentReason.NameCheck;
+                        _log.LogInformation("Payment {Id}: ING warned that the name doesn't match.", job.Id);
+                        await NextAsync(_store.NeedUserAsync(job.Id, PaymentReason.NameCheck, PaymentNameCheck.NoMatch), job);
+                        saved = null;
+                    }
+                }
             }
             else
             {
@@ -816,6 +861,9 @@ public sealed class PaymentService : IHostedService, IDisposable
             }
             await Task.Delay(_options.PollInterval, job.Token);
         }
+        // ING's name check was never answered: nothing was submitted
+        if (last is TransferPage.NameWarning or TransferPage.NameChoice && !job.TookOver && !job.ChoseName && reason == PaymentReason.NameCheck
+            && await _store.RefusedAsync(job.Id, message ?? "", null, PaymentReason.NameCheck)) return PaymentReason.NameCheck;
         return job.TookOver ? PaymentReason.UserTookOver : saved is { Item3: { } shown } ? shown : reason;
 
         async Task SaveAsync((PaymentApproval Approval, PaymentNameCheck? Name, PaymentReason? Reason) next)

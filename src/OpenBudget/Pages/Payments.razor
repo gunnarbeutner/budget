@@ -76,6 +76,18 @@ else
                     <p class="mb-0 small">@L["NameChoice_Hint"]</p>
                 </div>
             }
+            @if (NameWarning(payment))
+            {
+                <div class="alert alert-warning mb-2" data-testid="payment-name-warning">
+                    <p class="mb-1">@L["NameWarning_Intro"]</p>
+                    @if (Store.Message(payment) is { } warning)
+                    {
+                        <p class="mb-2 small">@warning</p>
+                    }
+                    <button type="button" class="btn btn-outline-danger" disabled="@choosing" @onclick="ContinueAnywayAsync" data-testid="payment-continue">@L["NameWarning_Continue"]</button>
+                    <p class="mb-0 mt-2 small">@L["NameWarning_Hint"]</p>
+                </div>
+            }
             @if (PaymentText.Approve(payment) is { } approve && Open(payment))
             {
                 <p class="mb-2 fw-semibold @(approve == "no" ? "text-danger" : "")" data-testid="payment-approve" data-approve="@approve">@L["Approve_" + approve]</p>
@@ -175,7 +187,11 @@ else
     private static bool Open(Payment p) => p.State < PaymentState.Unknown;
 
 
-    private static bool CanCancel(Payment p) => !p.MayBeSubmitted && (p.State < PaymentState.Submitting || p.State == PaymentState.NeedsUser);
+    private static bool CanCancel(Payment p) => (!p.MayBeSubmitted && (p.State < PaymentState.Submitting || p.State == PaymentState.NeedsUser))
+        || (p is { State: PaymentState.NeedsUser, Reason: PaymentReason.NameCheck, NameCheck: PaymentNameCheck.Near or PaymentNameCheck.NoMatch });
+
+    /// <summary>ING warns that the name doesn't match the IBAN, and its owner may go on anyway.</summary>
+    private static bool NameWarning(Payment p) => p is { State: PaymentState.NeedsUser, Reason: PaymentReason.NameCheck, NameCheck: PaymentNameCheck.NoMatch };
 
     private static bool CanTakeOver(Payment p) =>
         (p.State == PaymentState.NeedsUser && p.Reason != PaymentReason.SignIn) || (p.State == PaymentState.AwaitingApproval && p.Approval == PaymentApproval.No);
@@ -186,6 +202,13 @@ else
     {
         choosing = true;
         try { await DoAsync(Service.ChooseNameAsync(userId!, Id!.Value, option)); }
+        finally { choosing = false; }
+    }
+
+    private async Task ContinueAnywayAsync()
+    {
+        choosing = true;
+        try { await DoAsync(Service.ContinueAnywayAsync(userId!, Id!.Value)); }
         finally { choosing = false; }
     }
 

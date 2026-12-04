@@ -208,4 +208,13 @@
   <data name="NameChoice_Hint" xml:space="preserve">
     <value>OpenBudget picks your choice on ING's page. Then approve in the ING app as usual.</value>
   </data>
+  <data name="NameWarning_Intro" xml:space="preserve">
+    <value>ING says the name doesn't match the IBAN:</value>
+  </data>
+  <data name="NameWarning_Continue" xml:space="preserve">
+    <value>Pay anyway</value>
+  </data>
+  <data name="NameWarning_Hint" xml:space="preserve">
+    <value>You can go on anyway and then approve in the ING app as usual, or cancel the payment.</value>
+  </data>
 </root>

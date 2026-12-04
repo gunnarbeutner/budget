@@ -243,20 +243,53 @@ public sealed class PaymentRunTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task INGs_name_warning_after_Next_fails_it_without_going_on()
+    public async Task INGs_name_warning_waits_for_its_owner_and_fails_unanswered_without_going_on()
     {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(2);
         Bank.AfterNext = FakePage.NameWarning;
         Bank.NoticeText = "Der Name stimmt nicht überein: " + PaymentRig.Recipient + ". Weiter auf eigenes Risiko.";
         var id = Guid.NewGuid();
         await _rig.PutAsync(id, PaymentRig.Request());
-        var p = await _rig.DoneAsync(id);
-        Assert.Equal((PaymentState.Failed, PaymentReason.NameCheck), StateOf(p));
-        Assert.Equal(1, Bank.NextClicks); // Übernehmen only, never "Trotzdem weiter"
-        Assert.Equal(2, Bank.Browser.Clicks.Count);
-        Assert.Equal(FakePage.NameWarning, Bank.Browser.Page);
+        var waiting = await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Assert.Equal((PaymentReason.NameCheck, PaymentNameCheck.NoMatch), (waiting.Reason, waiting.NameCheck));
         var json = (await _rig.GetAsync(id)).Json;
-        Assert.Equal(("failed", "nameCheck"), (json.GetProperty("state").GetString(), json.GetProperty("reason").GetString()));
         Assert.Equal("Der Name stimmt nicht überein: …. Weiter auf eigenes Risiko.", json.GetProperty("message").GetString());
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Failed, PaymentReason.NameCheck), StateOf(p)); // nothing was submitted
+        Assert.Equal((1, 0), (Bank.NextClicks, Bank.AnywayClicks));
+        Assert.Equal(FakePage.NameWarning, Bank.Browser.Page);
+    }
+
+    [Fact]
+    public async Task The_owner_goes_on_past_INGs_name_warning_and_the_approval_follows()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(10);
+        (Bank.AfterNext, Bank.AfterApproval) = (FakePage.NameWarning, FakePage.BankConfirmation);
+        Bank.BankNames.Clear();
+        Bank.BankNames.Add("warning");
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Assert.Equal(HttpStatusCode.Conflict, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/name", new { option = 0 })).Status);
+        Assert.False(await _rig.Service.ContinueAnywayAsync(_rig.Bob, id));
+        Assert.Equal(HttpStatusCode.OK, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/continue")).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/continue")).Status);
+        Assert.Equal(1, Bank.AnywayClicks);
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal(PaymentState.Accepted, p.State); // approved in the app
+    }
+
+    [Fact]
+    public async Task A_payment_waiting_at_INGs_name_check_can_be_cancelled()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(10);
+        Bank.AfterNext = FakePage.NameWarning;
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Assert.Equal(HttpStatusCode.OK, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/cancel")).Status);
+        Assert.Equal(PaymentState.Cancelled, (await _rig.DoneAsync(id)).State);
+        Assert.Equal(0, Bank.AnywayClicks);
     }
 
     [Fact]
