@@ -191,10 +191,13 @@ public sealed class PaymentStore
             s => s.SetProperty(p => p.State, PaymentState.NeedsUser).SetProperty(p => p.MayBeSubmitted, true)
                 .SetProperty(p => p.Reason, PaymentReason.UserTookOver));
 
-    /// <summary>What the approval page shows.</summary>
+    /// <summary>
+    /// What the approval page shows. A summary to approve means nobody is needed any more, also after the owner took
+    /// over; otherwise a payment that needs its owner keeps needing them.
+    /// </summary>
     internal Task<bool> ApprovalAsync(Guid id, PaymentApproval approval, PaymentNameCheck? name, PaymentReason? reason) =>
         UpdateAsync(id, p => p.MayBeSubmitted && p.State >= PaymentState.Submitting && p.State < PaymentState.Unknown,
-            s => s.SetProperty(p => p.State, p => p.State == PaymentState.NeedsUser ? PaymentState.NeedsUser : PaymentState.AwaitingApproval)
+            s => s.SetProperty(p => p.State, p => approval == PaymentApproval.Yes || p.State != PaymentState.NeedsUser ? PaymentState.AwaitingApproval : PaymentState.NeedsUser)
                 .SetProperty(p => p.Approval, approval).SetProperty(p => p.NameCheck, name).SetProperty(p => p.Reason, reason));
 
     /// <summary>What ING's page said, or null when there's none or it can't be decrypted. Only for the payment's owner.</summary>

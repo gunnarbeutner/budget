@@ -744,7 +744,8 @@ public sealed class PaymentService : IHostedService, IDisposable
                 // Unknown, or still loading: don't approve anything meanwhile.
                 if (saved is { } before) await SaveAsync((PaymentApproval.Wait, before.Item2, null));
                 otherSince ??= now;
-                if (!asked && now - otherSince >= _options.UnknownPageAfter)
+                // after a takeover the owner moves through ING's pages, so an unknown one needs nobody
+                if (!asked && !job.TookOver && now - otherSince >= _options.UnknownPageAfter)
                 {
                     asked = true;
                     reason = PaymentReason.PageChanged;

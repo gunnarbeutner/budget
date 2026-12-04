@@ -261,6 +261,7 @@ public sealed class PaymentRunTests : IAsyncLifetime
     [Fact]
     public async Task INGs_choice_of_the_name_waits_for_its_owner_and_shows_both_names()
     {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(10);
         (Bank.AfterNext, Bank.AfterApproval) = (FakePage.NameChoice, FakePage.BankConfirmation);
         var id = Guid.NewGuid();
         await _rig.PutAsync(id, PaymentRig.Request());
@@ -278,9 +279,18 @@ public sealed class PaymentRunTests : IAsyncLifetime
         Assert.Equal(2, Bank.Browser.Clicks.Count);
         Assert.Equal(FakePage.NameChoice, Bank.Browser.Page);
 
-        // the owner takes over and chooses; ING's summary and confirmation follow as usual
+        // the owner takes over and chooses; a matching summary needs nobody any more, and an unknown page in between
+        // doesn't ask for help again
         Assert.True(await UntilAsync(() => _rig.Service.TakeOverAsync(_rig.Alice, id)));
+        Bank.ApproveAfter = 0;
         Bank.Browser.GoTo(FakePage.BankSummary);
+        var waiting = await _rig.WaitAsync(id, p => p.State == PaymentState.AwaitingApproval);
+        Assert.Equal((PaymentApproval.Yes, PaymentNameCheck.Match), (waiting.Approval, waiting.NameCheck));
+        Bank.Browser.GoTo(FakePage.Other);
+        await Task.Delay(_rig.Options.UnknownPageAfter * 2 + _rig.Options.PollInterval * 4);
+        var unknown = (await _rig.Store.GetAsync(_rig.Alice, id))!;
+        Assert.Equal((PaymentState.AwaitingApproval, PaymentApproval.Wait), (unknown.State, unknown.Approval));
+        Bank.Browser.GoTo(FakePage.BankConfirmation);
         Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
     }
 
