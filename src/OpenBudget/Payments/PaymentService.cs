@@ -117,6 +117,12 @@ public sealed class PaymentService : IHostedService, IDisposable
 
         public volatile bool TookOver;
 
+        /// <summary>The transfer's page, once the app uses it.</summary>
+        public volatile IngTransferPage? Page;
+
+        /// <summary>The owner chose an option on ING's choice of the name, which the app picks on the page.</summary>
+        public volatile bool ChoseName;
+
         public IBrowserSession? Browser { get; set; }
 
         public Task Task { get; set; } = Task.CompletedTask;
@@ -285,6 +291,30 @@ public sealed class PaymentService : IHostedService, IDisposable
         finally { job.Gate.Release(); }
         Publish(job);
         return true;
+    }
+
+    /// <summary>
+    /// The owner chose option <paramref name="option"/> (0 or 1) on ING's choice of the name: the app picks it on the page
+    /// and goes on as before. False when the payment doesn't wait for that choice, or the page has changed.
+    /// </summary>
+    public async Task<bool> ChooseNameAsync(string userId, Guid id, int option)
+    {
+        if (option is < 0 or > 1 || !_jobs.TryGetValue(id, out var job) || job.Payment.OwnerUserId != userId || job.TookOver
+            || job.Page is not { } page || await _store.GetAsync(userId, id) is not { } payment || _store.NameOptions(payment) is not { } options
+            || !await _store.NameChosenAsync(userId, id)) return false;
+        job.ChoseName = true;
+        Publish(job);
+        try
+        {
+            if (await page.ChooseNameAsync(option, options, job.Token)) return true;
+        }
+        catch (Exception ex) when (ex is BrowserActionException or OperationCanceledException)
+        {
+            _log.LogWarning("Payment {Id}: the name could not be chosen ({Kind}).", id, ex.GetType().Name);
+        }
+        await _store.NeedUserAsync(id, PaymentReason.PageChanged);
+        Publish(job);
+        return false;
     }
 
     private void Publish(Job job) => _notifier.Publish(new DataChange(DataArea.Payments, UserId: job.Payment.OwnerUserId));
@@ -590,6 +620,7 @@ public sealed class PaymentService : IHostedService, IDisposable
     {
         var (date, reference) = (job.Payment.ExecutionDate, job.Payment.Reference);
         var page = new IngTransferPage(job.Browser!, _options.Sites, _options, _log);
+        job.Page = page;
         var formChecked = false;
         PaymentReason? stopped = null;
         try
@@ -656,6 +687,8 @@ public sealed class PaymentService : IHostedService, IDisposable
         var differed = 0;
         var asked = stopped != null;
         var seen = false;
+        var chosen = false;
+        var choseAt = DateTime.MaxValue;
         var reason = stopped ?? PaymentReason.Connection;
         (PaymentApproval, PaymentNameCheck?, PaymentReason?)? saved = null;
         string? message = null;
@@ -674,6 +707,11 @@ public sealed class PaymentService : IHostedService, IDisposable
                 otherSince = null;
                 // a different summary stays different, even if the page changes; but one odd reading isn't enough
                 if (differed < 2) differed = 0;
+            }
+            if (job.ChoseName && !chosen)
+            {
+                // the owner chose a name: what follows may need them again
+                (chosen, choseAt, asked, reason, saved) = (true, now, false, PaymentReason.Connection, null);
             }
             if (r.Page != TransferPage.Other && differed < 2) differed = r.Summary == TransferMatch.Different ? differed + 1 : 0;
             var settled = now - knownSince >= _options.SettleTime;
@@ -712,6 +750,17 @@ public sealed class PaymentService : IHostedService, IDisposable
                     : matches && settled ? (PaymentApproval.No, PaymentReason.NameCheck)
                     : (PaymentApproval.Wait, null);
                 await SaveAsync((approval, name, why));
+            }
+            else if (r.Page == TransferPage.NameChoice && job.ChoseName)
+            {
+                // the owner's choice is on its way, and the page moves on by itself; if it stays, the owner is needed
+                if (!asked && now - choseAt >= _options.UnknownPageAfter)
+                {
+                    asked = true;
+                    reason = PaymentReason.PageChanged;
+                    _log.LogWarning("Payment {Id}: ING's choice of the name stayed after choosing.", job.Id);
+                    await NextAsync(_store.NeedUserAsync(job.Id, PaymentReason.PageChanged), job);
+                }
             }
             else if (r.Page == TransferPage.NameChoice)
             {

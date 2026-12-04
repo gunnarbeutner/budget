@@ -443,10 +443,19 @@ public sealed class RealBrowserTransferTests
             r.querySelector('strong').textContent = this.dataset.name; r.querySelector('span').textContent = this.dataset.hint; } });</script>
           """
         : """
-          <main><form method="post"><fieldset><legend>Welchen Empfängernamen wollen Sie verwenden?</legend>
-          <div class="option"><label for="a"><b>Muster Verrechnungsstelle GmbH</b> - Hinterlegter Empfängername</label><input id="a" type="radio" name="n" checked style="position:absolute;width:1px;height:1px;opacity:0"></div>
-          <div class="option"><label for="b"><b>Muster</b> - Ihre Eingabe</label><input id="b" type="radio" name="n" style="position:absolute;width:1px;height:1px;opacity:0"></div>
-          </fieldset><button type="button">Abbrechen</button><button type="submit">Weiter</button></form></main>
+          <main class="main" role="main"><div class="content-container g2p-no-background"><section class="g2p-content-card">
+          <form method="post" action="./ueberweisung_giro" novalidate="novalidate"><div class="form-container">
+          <h2 class="form-container_legend">Empfängername überprüfen</h2><div class="form-container_content">
+          <p><strong>Welchen Empfängernamen wollen Sie verwenden?</strong></p>
+          <p>Der eingegebene Empfängername stimmt nur nahezu mit dem für diese IBAN hinterlegten Namen überein.</p>
+          <div><div class="form-group__controls gap-top-2">
+          <label class="form-group__controls-radio form-group__controls-radio--right"><span><strong>Muster Verrechnungsstelle GmbH</strong> - Hinterlegter Empfängername</span>
+          <input class="input-field__radio--right" type="radio" name="view:panel:form:radioGroup" checked="checked" value="radio0"></label>
+          <label class="form-group__controls-radio form-group__controls-radio--right"><span><strong>Muster</strong> - Ihre Eingabe</span>
+          <input class="input-field__radio--right" type="radio" name="view:panel:form:radioGroup" value="radio1"></label>
+          </div></div></div></div>
+          <button class="button orange font19" name="buttons:next" type="submit">Auswahl übernehmen</button>
+          <button class="button grey font19" name="buttons:previous" type="submit">Zurück</button></form></section></div></main>
           """);
 
     [Test]
@@ -467,9 +476,28 @@ public sealed class RealBrowserTransferTests
         }
         // a third option: not it
         await browser.ReadAsync("(h) => { document.open(); document.write(h); document.close(); return ''; }",
-            NameChoice(false).Replace("</fieldset>", "<div><label for=\"c\">Andere</label><input id=\"c\" type=\"radio\" name=\"n\"></div></fieldset>", StringComparison.Ordinal));
+            NameChoice(false).Replace("value=\"radio1\"></label>", "value=\"radio1\"></label><label>Andere<input type=\"radio\" name=\"view:panel:form:radioGroup\" value=\"radio2\"></label>", StringComparison.Ordinal));
         Assert.That((await ResultAsync(page)).Page, Is.Not.EqualTo(TransferPage.NameChoice));
         Assert.That(_submits, Is.EqualTo(1));
+    });
+
+    [Test]
+    public Task The_owners_choice_of_the_name_is_ticked_and_sent_with_INGs_button() => WithPageAsync(async (page, browser) =>
+    {
+        _form = WithInstant();
+        await FillAndCheckAsync(page);
+        await page.ClickNextAsync(CancellationToken.None);
+        for (var i = 0; i < 100 && Volatile.Read(ref _submits) == 0; i++) await Task.Delay(50);
+        await Task.Delay(500);
+        await browser.ReadAsync("(h) => { document.open(); document.write(h); document.close(); return ''; }", NameChoice(false));
+        var options = (await ResultAsync(page)).Options!;
+        Assert.That(await page.ChooseNameAsync(1, ["Muster", "x"], CancellationToken.None), Is.False); // another page
+        Assert.That(Volatile.Read(ref _submits), Is.EqualTo(1));
+        Assert.That(await page.ChooseNameAsync(1, options, CancellationToken.None), Is.True);
+        for (var i = 0; i < 100 && Volatile.Read(ref _submits) == 1; i++) await Task.Delay(50);
+        Assert.That(_submits, Is.EqualTo(2));
+        var sent = HttpUtility.ParseQueryString(_submitted);
+        Assert.That((sent["view:panel:form:radioGroup"], sent["buttons:next"]), Is.EqualTo(("radio1", "")));
     });
 
     [Test]

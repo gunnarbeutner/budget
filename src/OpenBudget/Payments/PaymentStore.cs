@@ -200,6 +200,20 @@ public sealed class PaymentStore
             s => s.SetProperty(p => p.State, p => approval == PaymentApproval.Yes || p.State != PaymentState.NeedsUser ? PaymentState.AwaitingApproval : PaymentState.NeedsUser)
                 .SetProperty(p => p.Approval, approval).SetProperty(p => p.NameCheck, name).SetProperty(p => p.Reason, reason));
 
+    /// <summary>The owner chose a name on ING's choice of the name, once: the app goes on with the page.</summary>
+    internal Task<bool> NameChosenAsync(string userId, Guid id) =>
+        UpdateAsync(id, p => p.OwnerUserId == userId && p.State == PaymentState.NeedsUser && p.Reason == PaymentReason.NameCheck
+                && p.NameCheck == PaymentNameCheck.Near,
+            s => s.SetProperty(p => p.State, PaymentState.Submitting).SetProperty(p => p.Reason, (PaymentReason?)null).SetProperty(p => p.NameCheck, (PaymentNameCheck?)null));
+
+    /// <summary>The options of ING's choice of the name, while the owner is asked to choose; else null.</summary>
+    public IReadOnlyList<string>? NameOptions(Payment payment)
+    {
+        ArgumentNullException.ThrowIfNull(payment);
+        return payment is { State: PaymentState.NeedsUser, Reason: PaymentReason.NameCheck, NameCheck: PaymentNameCheck.Near }
+            && Message(payment)?.Split('\n') is { Length: 2 } options ? options : null;
+    }
+
     /// <summary>What ING's page said, or null when there's none or it can't be decrypted. Only for the payment's owner.</summary>
     public string? Message(Payment payment)
     {

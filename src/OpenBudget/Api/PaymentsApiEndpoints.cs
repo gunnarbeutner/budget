@@ -128,6 +128,16 @@ public static class PaymentsApiEndpoints
                 : Error(StatusCodes.Status409Conflict, "too_late", "The payment can't be cancelled any more.");
         });
 
+        api.MapPost("/payments/{id}/name", async (string id, NameChoice? body, HttpContext http, PaymentService payments, PaymentStore store) =>
+        {
+            if (!Guid.TryParseExact(id, "D", out var paymentId) || await store.GetAsync(UserId(http), paymentId) is null) return NotFound();
+            if (body?.Option is not (0 or 1)) return Error(StatusCodes.Status400BadRequest, "invalid_option", "option must be 0 or 1.");
+            var chosen = await payments.ChooseNameAsync(UserId(http), paymentId, body.Option.Value);
+            return await store.GetAsync(UserId(http), paymentId) is not { } payment ? NotFound()
+                : chosen ? Results.Ok(View(store, payment))
+                : Error(StatusCodes.Status409Conflict, "no_name_choice", "The payment doesn't wait for a choice of the name.");
+        });
+
         // ---- invoices to pay ----
 
         api.MapGet("/invoices", async (HttpContext http, InvoiceStore invoices, CancellationToken ct) => Results.Ok(new
@@ -232,6 +242,8 @@ public static class PaymentsApiEndpoints
             nameCheck = p.NameCheck is { } name ? PaymentText.Of(name) : null,
             // ING's own words for the owner (never logged): why it refused the form, or what an unknown page said
             message = store.Message(p),
+            // ING's choice of the name: the options' texts while the owner is asked to choose (POST .../name)
+            nameOptions = store.NameOptions(p),
             suggestedDate = p.SuggestedDate,
             transferType = p.TransferType,
             executionDate = p.ExecutionDate,
@@ -347,3 +359,6 @@ public static class PaymentsApiEndpoints
         return http.Response.WriteAsJsonAsync(Body(code, message), JsonSerializerOptions.Web, http.RequestAborted);
     }
 }
+
+/// <summary>The body of POST /payments/{id}/name: the index of ING's option, 0 or 1.</summary>
+internal sealed record NameChoice(int? Option);

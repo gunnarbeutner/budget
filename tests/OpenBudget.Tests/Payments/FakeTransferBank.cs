@@ -124,6 +124,11 @@ internal sealed class FakeTransferBank : IBrowserHost
     /// <summary>The two options on <see cref="FakePage.NameChoice"/>.</summary>
     public List<string> NameOptions { get; } = ["Muster Verrechnungsstelle GmbH - Hinterlegter Empfängername", "Muster - Ihre Eingabe"];
 
+    /// <summary>The option chosen on <see cref="FakePage.NameChoice"/>, and the page after it.</summary>
+    public int? ChosenName;
+
+    public FakePage AfterNameChoice { get; set; } = FakePage.BankSummary;
+
     public string AppsOrigin { get; set; } = "https://apps.ing.de";
 
     /// <summary>
@@ -259,6 +264,15 @@ internal sealed class FakeTransferBrowser(FakeTransferBank bank) : IBrowserSessi
         {
             await bank.Before("text", this);
             return IsConnected ? JsonSerializer.Serialize(new { origin = Url.GetLeftPart(UriPartial.Authority), text = bank.MainText }) : null;
+        }
+        if (function == IngTransferPage.ChooseNameScript)
+        {
+            await StepAsync("choose");
+            Actions++;
+            if (Page != FakePage.NameChoice || bank.NameOptions.Count != 2) return "radios";
+            bank.ChosenName = int.Parse(argument, CultureInfo.InvariantCulture);
+            GoTo(bank.AfterNameChoice);
+            return "ok";
         }
         if (function == IngTransferPage.NameChoiceScript)
         {

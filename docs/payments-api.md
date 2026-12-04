@@ -46,6 +46,7 @@ refused.
 | `PUT /payments/{uuid}` | Creates and starts a payment: `202` if it's new, `200` if the request is the same. The same UUID never starts twice. It's `409 duplicate` only while the user has an open payment with the same IBAN, amount and purpose. `allowDuplicate` is required but does nothing. `instant` (optional, default `false`) sends it as ING's instant transfer. |
 | `GET /payments/{uuid}` | The state, and whether to approve. It still returns the result after the details were deleted. See [What ING said](#what-ing-said). |
 | `POST /payments/{uuid}/cancel` | Cancels it, but only before it's submitted. |
+| `POST /payments/{uuid}/name` | Chooses one of `nameOptions` (`{"option": 0}` or `1`) when ING asks which recipient name to use. `409 no_name_choice` when it doesn't ask (any more). |
 | `GET /invoices` | The open invoices on every account the user can see. See [Invoices to pay](#invoices-to-pay). |
 | `PUT /invoices/{fingerprint}` | Adds an invoice (`201`), or returns the one with this fingerprint on an account the user sees (`200`, unchanged). |
 | `PUT /invoices/{fingerprint}/account` | Moves an open invoice to another account from `GET /accounts`. |
@@ -171,8 +172,11 @@ again, and then deleted.
   IBAN, or the one entered ("Empfängername überprüfen"). It's recognised on either host by its structure: no text
   field and exactly two visible radio options (native or `role="radio"`, also in open shadow roots). Read twice, the
   payment stays open as `needsUser` with reason `nameCheck`, `nameCheck` is `near`, and `message` holds both options'
-  texts, one per line. OpenBudget never chooses: the owner takes the page over and picks a name, and the summary and
-  approval follow as usual.
+  texts, one per line, and as `nameOptions` (ING's order: the name on file first). The owner chooses with
+  `POST /payments/{id}/name` and `{"option": 0}` or `1`: OpenBudget ticks that option and clicks ING's one
+  `buttons:next` ("Auswahl übernehmen"), then goes on as usual (`submitting`, the summary, the approval in the app).
+  Only once, and only while the page still shows the same two options; otherwise `409 no_name_choice`. If the page
+  stays, the payment needs its owner (`pageChanged`). The owner can also take the page over and choose there.
 - **A refused form is the one exception to `unknown`.** If, right after Next, the form is still there (the same
   address, with all six fields) and ING marked fields invalid, the transfer wasn't submitted, so the payment is
   `failed` with reason `refused`. That's certain because: the form had no marked field just before the click (it

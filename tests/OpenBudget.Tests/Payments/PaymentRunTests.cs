@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenBudget.Browser;
@@ -292,6 +293,45 @@ public sealed class PaymentRunTests : IAsyncLifetime
         Assert.Equal((PaymentState.AwaitingApproval, PaymentApproval.Wait), (unknown.State, unknown.Approval));
         Bank.Browser.GoTo(FakePage.BankConfirmation);
         Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
+    }
+
+    [Fact]
+    public async Task The_owner_chooses_the_name_through_the_API_and_the_app_goes_on()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(10);
+        (Bank.AfterNext, Bank.AfterApproval) = (FakePage.NameChoice, FakePage.BankConfirmation);
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        var json = (await _rig.GetAsync(id)).Json;
+        Assert.Equal(Bank.NameOptions, json.GetProperty("nameOptions").EnumerateArray().Select(o => o.GetString()));
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/name", new { option = 2 })).Status);
+        Assert.False(await _rig.Service.ChooseNameAsync(_rig.Bob, id, 0)); // only its owner
+        var (status, chosen) = await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/name", new { option = 0 });
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(JsonValueKind.Null, chosen.GetProperty("nameOptions").ValueKind);
+        Assert.Equal(0, Bank.ChosenName);
+        // once only
+        Assert.Equal(HttpStatusCode.Conflict, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/name", new { option = 1 })).Status);
+
+        var p = await _rig.DoneAsync(id);
+        Assert.Equal((PaymentState.Accepted, PaymentNameCheck.Match), (p.State, p.NameCheck));
+        Assert.Equal(1, Bank.NextClicks);
+    }
+
+    [Fact]
+    public async Task A_choice_of_the_name_that_doesnt_move_on_needs_the_owner()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(10);
+        (Bank.AfterNext, Bank.AfterNameChoice) = (FakePage.NameChoice, FakePage.NameChoice);
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Assert.True(await _rig.Service.ChooseNameAsync(_rig.Alice, id, 1));
+        var p = await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser && p.Reason == PaymentReason.PageChanged);
+        Assert.Null(_rig.Store.NameOptions(p));
+        Assert.True(await UntilAsync(() => _rig.Service.TakeOverAsync(_rig.Alice, id)));
     }
 
     [Fact]

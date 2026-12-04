@@ -347,6 +347,40 @@ internal sealed class IngTransferPage
         }
         """;
 
+    /// <summary>
+    /// Chooses an option on ING's choice of the name, for its owner: ticks the radio with the index in the argument (found
+    /// like <see cref="NameChoiceScript"/>), reads it back and clicks the form's one <c>buttons:next</c> ("Auswahl
+    /// übernehmen"). Returns "ok", or what stopped it (it clicks nothing then).
+    /// </summary>
+    internal const string ChooseNameScript = """
+        (index) => {
+          const kids = n => [...(n.shadowRoot ? n.shadowRoot.children : []), ...(n.children || [])];
+          const deep = (root, sel, out = []) => { for (const e of kids(root)) { if (e.matches(sel)) out.push(e); deep(e, sel, out); } return out; };
+          const up = e => e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
+          const shown = e => e.getClientRects().length > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          const text = n => n.nodeType === 3 ? n.data
+            : n.nodeType !== 1 || /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT|INPUT|TEXTAREA|SELECT|BUTTON)$/.test(n.tagName) ? ''
+            : ' ' + (n.shadowRoot ? Array.from(n.shadowRoot.childNodes).map(text).join('') : '') + Array.from(n.childNodes).map(text).join('') + ' ';
+          const top = document.documentElement;
+          const found = deep(top, 'input[type="radio"], [role="radio"]');
+          const holds = (e, r) => { for (let x = r; x; x = up(x)) if (x === e) return true; return false; };
+          // a custom radio that wraps a native one is one option; a native one may be hidden behind its shown label
+          const radios = found.filter(r => !(r.matches('input') && found.some(o => o !== r && o.matches('[role="radio"]') && holds(o, r))))
+            .filter(r => shown(r) || (up(r) && shown(up(r))));
+          if (radios.length !== 2) return 'radios';
+          const r = radios[Number(index)];
+          if (!r) return 'index';
+          const form = r.form || r.closest('form');
+          const next = form ? Array.from(form.querySelectorAll('button[name="buttons:next"][type="submit"]')) : [];
+          if (next.length !== 1) return 'button';
+          r.click();
+          const checked = r.matches('input') ? r.checked : r.getAttribute('aria-checked') === 'true';
+          if (!checked) return 'unchecked';
+          next[0].click();
+          return 'ok';
+        }
+        """;
+
     private sealed record ChoiceState(string Origin, int TextFields, string[] Choices, int Radios)
     {
         public override string ToString() => nameof(ChoiceState);
@@ -365,6 +399,18 @@ internal sealed class IngTransferPage
             var s = Regex.Replace(text, @"\b[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}\b", "…", RegexOptions.None, TimeSpan.FromSeconds(1));
             return s.Length <= MessageLength / 2 ? s : string.Concat(s.AsSpan(0, (MessageLength / 2) - 1).TrimEnd(), "…");
         }
+    }
+
+    /// <summary>
+    /// Chooses option <paramref name="index"/> on ING's choice of the name, if the page still shows exactly
+    /// <paramref name="options"/>. False when it doesn't, or the page couldn't be used.
+    /// </summary>
+    public async Task<bool> ChooseNameAsync(int index, IReadOnlyList<string> options, CancellationToken ct)
+    {
+        if (index is < 0 or > 1 || await NameChoiceAsync(ct) is not { } shown || !shown.SequenceEqual(options, StringComparer.Ordinal)) return false;
+        var result = await StepAsync(_browser.ReadAsync(ChooseNameScript, index.ToString(CultureInfo.InvariantCulture)), ct);
+        if (result != "ok") _log.LogWarning("Payment: the name could not be chosen ({Result}).", result is { Length: <= 10 } r ? r : "unreadable");
+        return result == "ok";
     }
 
     private readonly IBrowserSession _browser;
