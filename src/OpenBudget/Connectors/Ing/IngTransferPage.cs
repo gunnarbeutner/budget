@@ -402,6 +402,17 @@ internal sealed class IngTransferPage
     }
 
     /// <summary>
+    /// The name in an option of ING's choice of the name: its text before the last " - " (ING adds what it is after it,
+    /// "Hinterlegter Empfängername" or "Ihre Eingabe"). Null when there's no such part, or a shortened text.
+    /// </summary>
+    internal static string? OptionName(string option)
+    {
+        var at = option.LastIndexOf(" - ", StringComparison.Ordinal);
+        var name = at > 0 ? option[..at].Trim() : "";
+        return name.Length == 0 || name.Contains('…', StringComparison.Ordinal) || option[^1] == '…' ? null : name;
+    }
+
+    /// <summary>
     /// Chooses option <paramref name="index"/> on ING's choice of the name, if the page still shows exactly
     /// <paramref name="options"/>. False when it doesn't, or the page couldn't be used.
     /// </summary>

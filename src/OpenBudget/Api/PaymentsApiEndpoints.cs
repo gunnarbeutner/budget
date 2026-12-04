@@ -244,6 +244,8 @@ public static class PaymentsApiEndpoints
             message = store.Message(p),
             // ING's choice of the name: the options' texts while the owner is asked to choose (POST .../name)
             nameOptions = store.NameOptions(p),
+            // the recipient's name as it's paid now: the requested one, or the one chosen on ING's choice of the name
+            recipient = store.Details(p)?.Recipient,
             suggestedDate = p.SuggestedDate,
             transferType = p.TransferType,
             executionDate = p.ExecutionDate,

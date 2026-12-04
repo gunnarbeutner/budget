@@ -201,10 +201,18 @@ public sealed class PaymentStore
                 .SetProperty(p => p.Approval, approval).SetProperty(p => p.NameCheck, name).SetProperty(p => p.Reason, reason));
 
     /// <summary>The owner chose a name on ING's choice of the name, once: the app goes on with the page.</summary>
-    internal Task<bool> NameChosenAsync(string userId, Guid id) =>
-        UpdateAsync(id, p => p.OwnerUserId == userId && p.State == PaymentState.NeedsUser && p.Reason == PaymentReason.NameCheck
-                && p.NameCheck == PaymentNameCheck.Near,
-            s => s.SetProperty(p => p.State, PaymentState.Submitting).SetProperty(p => p.Reason, (PaymentReason?)null).SetProperty(p => p.NameCheck, (PaymentNameCheck?)null));
+    /// <param name="chosen">The details with the name chosen there, when it isn't the requested one: they replace them.</param>
+    internal Task<bool> NameChosenAsync(string userId, Guid id, PaymentDetails? chosen = null)
+    {
+        var encrypted = chosen == null ? null : _secrets.Encrypt(JsonSerializer.Serialize(chosen), Purpose + id.ToString("D"));
+        return UpdateAsync(id, p => p.OwnerUserId == userId && p.State == PaymentState.NeedsUser && p.Reason == PaymentReason.NameCheck
+                && p.NameCheck == PaymentNameCheck.Near && p.EncryptedDetails != null,
+            s =>
+            {
+                s.SetProperty(p => p.State, PaymentState.Submitting).SetProperty(p => p.Reason, (PaymentReason?)null).SetProperty(p => p.NameCheck, (PaymentNameCheck?)null);
+                if (encrypted != null) s.SetProperty(p => p.EncryptedDetails, encrypted);
+            });
+    }
 
     /// <summary>The options of ING's choice of the name, while the owner is asked to choose; else null.</summary>
     public IReadOnlyList<string>? NameOptions(Payment payment)

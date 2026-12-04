@@ -123,6 +123,9 @@ public sealed class PaymentService : IHostedService, IDisposable
         /// <summary>The owner chose an option on ING's choice of the name, which the app picks on the page.</summary>
         public volatile bool ChoseName;
 
+        /// <summary>The details with the name the owner chose there, when it differs from the requested one.</summary>
+        public volatile PaymentDetails? Chosen;
+
         public IBrowserSession? Browser { get; set; }
 
         public Task Task { get; set; } = Task.CompletedTask;
@@ -301,7 +304,10 @@ public sealed class PaymentService : IHostedService, IDisposable
     {
         if (option is < 0 or > 1 || !_jobs.TryGetValue(id, out var job) || job.Payment.OwnerUserId != userId || job.TookOver
             || job.Page is not { } page || await _store.GetAsync(userId, id) is not { } payment || _store.NameOptions(payment) is not { } options
-            || !await _store.NameChosenAsync(userId, id)) return false;
+            || _store.Details(payment) is not { } details) return false;
+        var chosen = IngTransferPage.OptionName(options[option]) is { } name && name != details.Recipient ? details with { Recipient = name } : null;
+        if (!await _store.NameChosenAsync(userId, id, chosen)) return false;
+        job.Chosen = chosen;
         job.ChoseName = true;
         Publish(job);
         try
@@ -674,7 +680,7 @@ public sealed class PaymentService : IHostedService, IDisposable
     /// the owner can take the page over. <paramref name="formChecked"/>: the app checked the form that was submitted, so
     /// the purpose is right even if the summary doesn't show it. Returns why it ended, for a payment without a result.
     /// </summary>
-    private async Task<PaymentReason> WatchAsync(Job job, IngTransferPage page, PaymentDetails details, bool formChecked, PaymentReason? stopped)
+    private async Task<PaymentReason> WatchAsync(Job job, IngTransferPage page, PaymentDetails requested, bool formChecked, PaymentReason? stopped)
     {
         await job.Gate.WaitAsync(job.Token);
         job.CanShow = true;
@@ -696,6 +702,8 @@ public sealed class PaymentService : IHostedService, IDisposable
         while (DateTime.UtcNow < until)
         {
             if (job.Browser is not { IsConnected: true }) return PaymentReason.Connection;
+            // the recipient's name the owner chose on ING's choice of the name, if they chose another one
+            var details = job.Chosen ?? requested;
             var r = await page.ResultAsync(details, job.Payment.ExecutionDate, job.Payment.Reference, job.Token);
             var now = DateTime.UtcNow;
             if (r.Page != last)

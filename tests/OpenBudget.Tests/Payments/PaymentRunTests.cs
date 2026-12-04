@@ -321,6 +321,34 @@ public sealed class PaymentRunTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_name_on_file_becomes_the_recipient_and_INGs_summary_with_it_matches()
+    {
+        _rig.Options.OpenLimit = TimeSpan.FromSeconds(10);
+        (Bank.AfterNext, Bank.AfterApproval, Bank.ApproveAfter) = (FakePage.NameChoice, FakePage.BankConfirmation, 0);
+        Bank.NameOptions[0] = "Erika Musterfrau GmbH - Hinterlegter Empfängername";
+        var id = Guid.NewGuid();
+        await _rig.PutAsync(id, PaymentRig.Request());
+        await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
+        Bank.BankText = "Überweisungsdaten Empfänger Erika Musterfrau GmbH IBAN DE89 3704 0044 0532 0130 00 Betrag "
+            + $"{Bank.Browser.Values[IngTransferPage.AmountField]} € Ausführung am {Bank.Browser.Values[IngTransferPage.DateField]} Freigabe";
+        Assert.True(await _rig.Service.ChooseNameAsync(_rig.Alice, id, 0));
+        var p = await _rig.WaitAsync(id, p => p.Approval == PaymentApproval.Yes);
+        Assert.Equal((PaymentState.AwaitingApproval, "Erika Musterfrau GmbH"), (p.State, _rig.Store.Details(p)!.Recipient));
+        Assert.Equal("Erika Musterfrau GmbH", (await _rig.GetAsync(id)).Json.GetProperty("recipient").GetString());
+        Bank.Browser.GoTo(FakePage.BankConfirmation);
+        Assert.Equal(PaymentState.Accepted, (await _rig.DoneAsync(id)).State);
+    }
+
+    [Theory]
+    [InlineData("Lisa Hilbert - Hinterlegter Empfängername", "Lisa Hilbert")]
+    [InlineData("Dr. Meindl u. Partner - Ihre Eingabe", "Dr. Meindl u. Partner")]
+    [InlineData("Hans-Peter Muster - Ihre Eingabe", "Hans-Peter Muster")]
+    [InlineData("Nur ein Name", null)]
+    [InlineData("Sehr lange… - Ihre Eingabe", null)]
+    public void The_name_of_an_option_is_its_text_before_INGs_note(string option, string? name) =>
+        Assert.Equal(name, IngTransferPage.OptionName(option));
+
+    [Fact]
     public async Task A_choice_of_the_name_that_doesnt_move_on_needs_the_owner()
     {
         _rig.Options.OpenLimit = TimeSpan.FromSeconds(10);
