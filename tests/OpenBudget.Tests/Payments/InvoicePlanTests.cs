@@ -20,7 +20,7 @@ public class InvoicePlanTests
             ("/H/Energie/Plan.pdf", "y", Facts("Grundriss"), [], null),
         ], "/H/Rechnungen").Split('\n');
 
-        Assert.Contains("move;/H/Käufer/Rechnungen/deep/a.pdf;/H/Rechnungen/2024/2024-03-05 Maler Muster R-2024-7.pdf;;42;linked;text;2024-03-05;Maler Muster;R-2024-7", csv);
+        Assert.Contains("move;/H/Käufer/Rechnungen/deep/a.pdf;/H/Rechnungen/2024/2024-03-05 Maler Muster R-2024-7.pdf;;42;linked;text;2024-03-05;Maler Muster;R-2024-7", csv, StringComparer.Ordinal);
         Assert.Contains(csv, l => l.StartsWith("delete-duplicate;/H/Rechnungen alt/a.pdf;;/H/Käufer/Rechnungen/deep/a.pdf;", StringComparison.Ordinal));
         Assert.Contains(csv, l => l.StartsWith("skip-not-invoice;/H/Energie/Plan.pdf;", StringComparison.Ordinal));
         Assert.Contains(csv, l => l.StartsWith("keep-duplicate;/H/Fotos/Plan.pdf;;/H/Energie/Plan.pdf;", StringComparison.Ordinal));

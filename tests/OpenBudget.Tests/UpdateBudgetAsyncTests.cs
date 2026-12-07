@@ -24,7 +24,7 @@ public class UpdateBudgetAsyncTests
         // monthly entry in memory. A blanket .Update(budget) would persist the 999; we must not.
         var loaded = await t.Entries.GetBudgetAsync(created.Id);
         Assert.NotNull(loaded);
-        loaded!.Name = "Revised";
+        loaded.Name = "Revised";
         loaded.Notes = "note";
         loaded.MonthlyEntries.First().SetMonthAmount(1, 999m);
 

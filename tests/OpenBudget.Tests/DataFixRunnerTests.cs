@@ -83,6 +83,6 @@ public sealed class DataFixRunnerTests
         using var host = new AppTestHost();
         await host.StartAsync();
         await using var db = await host.System.CreateDbContextAsync();
-        Assert.Equal(DataFixList.All.Select(f => f.Name).Order(StringComparer.Ordinal), await db.AppliedDataFixes.Select(f => f.Name).OrderBy(n => n).ToListAsync());
+        Assert.Equal(DataFixList.All.Select(f => f.Name).Order(StringComparer.Ordinal), await db.AppliedDataFixes.Select(f => f.Name).OrderBy(n => n).ToListAsync(), StringComparer.Ordinal);
     }
 }

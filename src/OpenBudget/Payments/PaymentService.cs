@@ -263,7 +263,7 @@ public sealed class PaymentService : IHostedService, IDisposable
         var job = new Job(payment, _shutdown.Token);
 #pragma warning restore CA2000
         if (!_jobs.TryAdd(payment.Id, job)) throw new InvalidOperationException("The payment was already started.");
-        job.Task = Task.Run(() => RunAsync(job));
+        job.Task = Task.Run(() => RunAsync(job), CancellationToken.None);
     }
 
     /// <summary>Cancels the user's payment; false when it's too late.</summary>
@@ -306,7 +306,7 @@ public sealed class PaymentService : IHostedService, IDisposable
     public async Task<bool> ChooseNameAsync(string userId, Guid id, int option)
     {
         if (option is < 0 or > 1 || !_jobs.TryGetValue(id, out var job) || job.Payment.OwnerUserId != userId || job.TookOver
-            || job.Page is not { } page || await _store.GetAsync(userId, id) is not { } payment || _store.NameOptions(payment) is not { } options
+            || job.Page is not { } page || await _store.GetAsync(userId, id, CancellationToken.None) is not { } payment || _store.NameOptions(payment) is not { } options
             || _store.Details(payment) is not { } details) return false;
         var chosen = IngTransferPage.OptionName(options[option]) is { } name && name != details.Recipient ? details with { Recipient = name } : null;
         if (!await _store.NameChosenAsync(userId, id, chosen)) return false;
@@ -333,7 +333,7 @@ public sealed class PaymentService : IHostedService, IDisposable
     public async Task<bool> ContinueAnywayAsync(string userId, Guid id)
     {
         if (!_jobs.TryGetValue(id, out var job) || job.Payment.OwnerUserId != userId || job.TookOver || job.Page is not { } page
-            || await _store.GetAsync(userId, id) is not { } payment || _store.Details(payment) is not { } details
+            || await _store.GetAsync(userId, id, CancellationToken.None) is not { } payment || _store.Details(payment) is not { } details
             || !await _store.NameChosenAsync(userId, id, check: PaymentNameCheck.NoMatch)) return false;
         job.ChoseName = true;
         Publish(job);
@@ -398,7 +398,7 @@ public sealed class PaymentService : IHostedService, IDisposable
         try
         {
             if (_shutdown.IsCancellationRequested
-                || await _store.GetAsync(payment.OwnerUserId, payment.Id) is not { State: PaymentState.Accepted or PaymentState.Unknown }) return;
+                || await _store.GetAsync(payment.OwnerUserId, payment.Id, CancellationToken.None) is not { State: PaymentState.Accepted or PaymentState.Unknown }) return;
             // The sign-in that syncs the account, which isn't the one that paid for an account shared through a project.
             if (await SyncingLoginAsync(payment) is { } syncing)
                 await _background.StartAfterPaymentAsync(syncing.OwnerUserId, syncing.LoginId, payment.AccountId, _shutdown.Token);
@@ -412,11 +412,11 @@ public sealed class PaymentService : IHostedService, IDisposable
     /// <summary>The sign-in linked to the payment's account (the paying one if it is), with its owner; null if there's none.</summary>
     internal async Task<(string OwnerUserId, int LoginId)?> SyncingLoginAsync(Payment payment)
     {
-        await using var db = await _system.CreateDbContextAsync();
+        await using var db = await _system.CreateDbContextAsync(CancellationToken.None);
         var links = await db.BankLoginAccounts.AsNoTracking()
             .Where(l => l.LinkedAccountId == payment.AccountId && !l.Closed)
             .Select(l => new { l.BankLoginId, l.BankLogin.OwnerUserId })
-            .ToListAsync();
+            .ToListAsync(CancellationToken.None);
         var link = links.Find(l => l.BankLoginId == payment.BankLoginId) ?? links.OrderBy(l => l.BankLoginId).FirstOrDefault();
         return link == null ? null : (link.OwnerUserId, link.BankLoginId);
     }
@@ -434,7 +434,7 @@ public sealed class PaymentService : IHostedService, IDisposable
             catch (Exception ex)
             {
                 _log.LogError("Payment {Id}: its end could not be saved ({Kind}).", id, ex.GetType().Name);
-                await Task.Delay(TimeSpan.FromSeconds(attempt));
+                await Task.Delay(TimeSpan.FromSeconds(attempt), CancellationToken.None);
             }
         }
     }
@@ -488,7 +488,7 @@ public sealed class PaymentService : IHostedService, IDisposable
             {
                 try
                 {
-                    signIn.Keep(await browser.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(5)), browser.UserAgent);
+                    signIn.Keep(await browser.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None), browser.UserAgent);
                 }
                 catch (Exception ex) { _log.LogInformation("Payment {Id}: no cookies ({Kind}).", job.Id, ex.GetType().Name); }
                 try { await browser.DisposeAsync(); }
@@ -543,8 +543,8 @@ public sealed class PaymentService : IHostedService, IDisposable
         {
             signIn.Session.Cookies = signIn.Http.ExportCookies().ToList();
             var encrypted = _secrets.Encrypt(JsonSerializer.Serialize(signIn.Session), BankSyncRunner.SessionPurpose);
-            await using var db = await _system.CreateDbContextAsync();
-            await db.BankLogins.Where(l => l.Id == signIn.LoginId).ExecuteUpdateAsync(s => s.SetProperty(l => l.EncryptedSession, encrypted));
+            await using var db = await _system.CreateDbContextAsync(CancellationToken.None);
+            await db.BankLogins.Where(l => l.Id == signIn.LoginId).ExecuteUpdateAsync(s => s.SetProperty(l => l.EncryptedSession, encrypted), CancellationToken.None);
         }
         catch (Exception ex) { _log.LogWarning("Payment: the ING session could not be saved ({Kind}).", ex.GetType().Name); }
     }
@@ -630,8 +630,8 @@ public sealed class PaymentService : IHostedService, IDisposable
     /// <summary>ING rejected the saved sign-in: it isn't tried again (also by syncs) until the owner enters it again.</summary>
     private async Task RejectedAsync(int loginId)
     {
-        await using var db = await _system.CreateDbContextAsync();
-        await db.BankLogins.Where(l => l.Id == loginId).ExecuteUpdateAsync(s => s.SetProperty(l => l.CredentialsInvalid, true));
+        await using var db = await _system.CreateDbContextAsync(CancellationToken.None);
+        await db.BankLogins.Where(l => l.Id == loginId).ExecuteUpdateAsync(s => s.SetProperty(l => l.CredentialsInvalid, true), CancellationToken.None);
     }
 
     /// <summary>Ends the owner's control of the page, if they had it.</summary>

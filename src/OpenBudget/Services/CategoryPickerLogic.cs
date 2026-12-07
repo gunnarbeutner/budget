@@ -166,7 +166,7 @@ public static class CategoryPickerLogic
             var parts = same.Select(o => (o.Id, Parts: o.Path.Split(PathSeparator))).ToList();
             foreach (var (id, mine) in parts)
             {
-                string Suffix(string[] p, int take) => string.Join(PathSeparator, p.Skip(Math.Max(0, p.Length - take)));
+                static string Suffix(string[] p, int take) => string.Join(PathSeparator, p.Skip(Math.Max(0, p.Length - take)));
                 var take = 2;
                 while (take < mine.Length && parts.Any(o => o.Id != id
                            && string.Equals(Suffix(o.Parts, take), Suffix(mine, take), StringComparison.OrdinalIgnoreCase)))

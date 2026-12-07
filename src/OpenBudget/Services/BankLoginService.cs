@@ -337,7 +337,7 @@ public class BankLoginService
         db.BankLogins.Add(login);
         await db.SaveChangesAsync(ct);
         Changed(userId);
-        return ToView(login, []);
+        return ToView(login, [with(StringComparer.Ordinal)]);
     }
 
     /// <summary>

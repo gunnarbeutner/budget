@@ -106,8 +106,8 @@ internal sealed partial class FakeScalable : HttpMessageHandler
     private const string AppHost = "de.scalable.capital";
 
     private readonly Lock _lock = new();
-    private readonly HashSet<string> _signedIn = [];
-    private readonly HashSet<string> _apiExpired = [];
+    private readonly HashSet<string> _signedIn = [with(StringComparer.Ordinal)];
+    private readonly HashSet<string> _apiExpired = [with(StringComparer.Ordinal)];
     private int _sessionCounter;
 
     public List<string> Requests { get; } = [];

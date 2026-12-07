@@ -142,7 +142,7 @@
     private string TargetUrl(Row r)
     {
         var path = Navigation.ToAbsoluteUri(Navigation.Uri).AbsolutePath;
-        var view = System.Text.RegularExpressions.Regex.Match(path, @"^/projects/\d+/(budgets|cashflow|portfolio|documents)(/|$)") is { Success: true } m
+        var view = System.Text.RegularExpressions.Regex.Match(path, @"^/projects/\d+/(budgets|cashflow|portfolio|documents)(/|$)", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)) is { Success: true } m
             ? m.Groups[1].Value : null;
         return view switch
         {

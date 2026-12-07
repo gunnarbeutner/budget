@@ -77,7 +77,7 @@ public sealed class FinTsSilentTests
         var step = await connector.LoginAsync(rig.Credentials, rig.Seed(), null, default);
 
         Assert.Equal(StepStatus.NeedsUser, step.Status);
-        Assert.Equal(["HKIDN", "HKEND"], rig.Server.Requests.Select(r => r.Segments[0].Name));
+        Assert.Equal(["HKIDN", "HKEND"], rig.Server.Requests.Select(r => r.Segments[0].Name), StringComparer.Ordinal);
         Assert.DoesNotContain(rig.Server.Requests, SentTanOrPoll);
         Assert.Equal(0, rig.Bank.PollCount);
         var info = (IBackgroundRunInfo)connector;

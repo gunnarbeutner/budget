@@ -147,7 +147,7 @@ public sealed class AmazonConnector : IBankConnector, IOrderSource
         if (!_session.Values.TryGetValue(InstrumentsKey, out var json)) return [];
         try
         {
-            return (JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? [])
+            return (JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? [with(StringComparer.Ordinal)])
                 .Select(kv => Instrument(kv.Key, kv.Value)).OrderBy(a => a.Name, StringComparer.Ordinal).ToList();
         }
         catch (JsonException)

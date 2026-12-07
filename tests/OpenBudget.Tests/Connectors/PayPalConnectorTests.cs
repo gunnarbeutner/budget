@@ -50,7 +50,7 @@ public sealed class PayPalConnectorTests
         Assert.Equal("Dinner, \"shared\"", rows[2].Subject);
 
         var eur = PayPalCsv.Map(rows, "EUR", null);
-        Assert.Equal(["TX1", "TX2", "TX3", "TX3:fee", "TX7", "TX8"], eur.Select(t => t.BankTransactionId));
+        Assert.Equal(["TX1", "TX2", "TX3", "TX3:fee", "TX7", "TX8"], eur.Select(t => t.BankTransactionId), StringComparer.Ordinal);
         Assert.Equal(-1234.50m, eur[0].Amount);
         Assert.Equal("Example Shop", eur[0].Name);
         Assert.Equal("Garden chair", eur[0].Purpose);
@@ -65,7 +65,7 @@ public sealed class PayPalConnectorTests
         Assert.Equal(44.70m, eur.Sum(t => t.Amount)); // reconciles with the balance
         Assert.Empty(PayPalCsv.Map(rows, "USD", null)); // a payment and its conversion cancel out
         Assert.Equal(44.70m, PayPalCsv.LatestBalance(rows, "EUR"));
-        Assert.Equal(["TX7", "TX8"], PayPalCsv.Map(rows, "EUR", new DateOnly(2026, 10, 7)).Select(t => t.BankTransactionId));
+        Assert.Equal(["TX7", "TX8"], PayPalCsv.Map(rows, "EUR", new DateOnly(2026, 10, 7)).Select(t => t.BankTransactionId), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public sealed class PayPalConnectorTests
         Assert.True(spec.KeepBrowser);
         Assert.Equal(2, spec.Autofill!.Steps.Count); // e-mail, then password
         Assert.Equal("/myaccount/summary", spec.ResumeUrl!.AbsolutePath);
-        Assert.Contains("#bannerDeclineButton", spec.Dismiss);
+        Assert.Contains("#bannerDeclineButton", spec.Dismiss, StringComparer.Ordinal);
 
         var done = await connector.LoginAsync(creds, null, new ChallengeAnswer(ask.Challenge, null) { Browser = browser }, CancellationToken.None);
         Assert.Equal(StepStatus.Done, done.Status);
@@ -209,7 +209,7 @@ public sealed class PayPalConnectorTests
     {
         var list = PayPalActivityPage.Parse(PendingHtml)!;
         Assert.Equal(["1AB23456CD7890123", "98765432EF1234567", "5PQ12345RS6789012"], list.Ids);
-        Assert.Equal(["5PQ12345RS6789012"], list.PendingIds);
+        Assert.Equal(["5PQ12345RS6789012"], list.PendingIds, StringComparer.Ordinal);
         Assert.Empty(PayPalActivityPage.Parse("<html><body>No activity</body></html>")!.Ids);
     }
 
@@ -378,7 +378,7 @@ public sealed class PayPalConnectorTests
             }
             Assert.Equal("download", operation);
             var file = Assert.Single(body.GetProperty("reportNames").EnumerateArray()).GetString();
-            Assert.NotEqual("wrong.csv", file);
+            Assert.NotEqual("wrong.csv", file, StringComparer.Ordinal);
             Downloaded++;
             return await Answer(200, "application/octet-stream", csv);
         }

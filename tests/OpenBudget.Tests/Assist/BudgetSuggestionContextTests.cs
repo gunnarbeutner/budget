@@ -141,7 +141,7 @@ public sealed class BudgetSuggestionContextTests
         Assert.Equal(("OWN_2", "loan", 0m, true), (account["account"]!.GetValue<string>(), account["kind"]!.GetValue<string>(),
             account["balance_now"]!.GetValue<decimal>(), account["zero_now"]!.GetValue<bool>()));
         var ends = account["month_end_balances"]!.AsObject();
-        Assert.Equal(["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"], ends.Select(e => e.Key));
+        Assert.Equal(["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"], ends.Select(e => e.Key), StringComparer.Ordinal);
         Assert.Equal([0m, 0m, 0m, -1500m, -1500m, 0m], ends.Select(e => e.Value!.GetValue<decimal>()));
 
         var ended = Assert.Single(context["ended_monthly_payees"]!.AsArray())!;

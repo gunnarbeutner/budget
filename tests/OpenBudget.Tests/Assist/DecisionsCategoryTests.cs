@@ -54,7 +54,7 @@ public sealed class DecisionsCategoryTests
         var q = Assert.Single(body["questions"]!.AsArray())!;
         Assert.Equal(("choice", "category"), ((string?)q["type"], (string?)q["name"]));
         var choices = q["choices"]!.AsArray();
-        Assert.Equal(["c1", "c2", "c3"], choices.Select(c => (string?)c!["value"]));
+        Assert.Equal(["c1", "c2", "c3"], choices.Select(c => (string?)c!["value"]), StringComparer.Ordinal);
         Assert.Equal("Income › Salary | income", (string?)choices[2]!["description"]);
     }
 

@@ -93,9 +93,9 @@ public sealed class FinTsHttpTransport : IFinTsTransport
             var cause = (ex.InnerException ?? ex).Message;
             throw new ConnectorException($"The bank server could not be reached ({cause.TrimEnd('.')}).", ex);
         }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new ConnectorException("The bank server did not answer in time.");
+            throw new ConnectorException("The bank server did not answer in time.", ex);
         }
         using (response)
         {
@@ -106,9 +106,9 @@ public sealed class FinTsHttpTransport : IFinTsTransport
             {
                 return Encoding.Latin1.GetString(Convert.FromBase64String(string.Concat(text.Where(c => !char.IsWhiteSpace(c)))));
             }
-            catch (FormatException)
+            catch (FormatException ex)
             {
-                throw new FinTsProtocolException("The bank server's answer is not a FinTS message.");
+                throw new FinTsProtocolException("The bank server's answer is not a FinTS message.", ex);
             }
         }
     }

@@ -25,13 +25,13 @@ public class AccountTreeBuilderTests
 
         var tree = AccountTreeBuilder.Build(accounts, groups, "Other accounts");
 
-        Assert.Equal(["Brokers", "Banks"], tree.Select(n => n.Name));
+        Assert.Equal(["Brokers", "Banks"], tree.Select(n => n.Name), StringComparer.Ordinal);
         var banks = tree[1];
         Assert.Equal(170.50m, Assert.Single(banks.Sums).Amount);
-        Assert.Equal(["Cash", "Example Bank"], banks.Children.Select(n => n.Name));
+        Assert.Equal(["Cash", "Example Bank"], banks.Children.Select(n => n.Name), StringComparer.Ordinal);
         var bank = banks.Children[1];
         Assert.Equal(150.50m, Assert.Single(bank.Sums).Amount);
-        Assert.Equal(["Savings", "Giro"], bank.Children.Select(n => n.Name));
+        Assert.Equal(["Savings", "Giro"], bank.Children.Select(n => n.Name), StringComparer.Ordinal);
         Assert.Equal(1000m, Assert.Single(tree[0].Sums).Amount);
     }
 
@@ -43,10 +43,10 @@ public class AccountTreeBuilderTests
 
         var tree = AccountTreeBuilder.Build(accounts, groups, "Other accounts");
 
-        Assert.Equal(["Banks", "Other accounts"], tree.Select(n => n.Name));
+        Assert.Equal(["Banks", "Other accounts"], tree.Select(n => n.Name), StringComparer.Ordinal);
         Assert.Equal(AccountTreeBuilder.OtherKey, tree[1].Key);
         Assert.Equal(6m, Assert.Single(tree[1].Sums).Amount);
-        Assert.Equal(["Loose", "Orphan"], tree[1].Children.Select(n => n.Name));
+        Assert.Equal(["Loose", "Orphan"], tree[1].Children.Select(n => n.Name), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public class AccountTreeBuilderTests
     {
         var tree = AccountTreeBuilder.Build([Acct(1, "B", 1m, null), Acct(2, "A", 2m, null)], [], "Other accounts");
 
-        Assert.Equal(["A", "B"], tree.Select(n => n.Name));
+        Assert.Equal(["A", "B"], tree.Select(n => n.Name), StringComparer.Ordinal);
         Assert.All(tree, n => Assert.False(n.IsGroup));
     }
 
@@ -122,7 +122,7 @@ public class AccountTreeBuilderTests
         var bobTree = AccountTreeBuilder.Build(asBob!.Accounts, asBob.AccountGroups, "Other accounts");
         var bobRoot = Assert.Single(bobTree);
         Assert.Equal("Alice banks", bobRoot.Name);
-        Assert.Equal(["Alice private bank", "Giro Shared"], bobRoot.Children.Select(n => n.Name));
+        Assert.Equal(["Alice private bank", "Giro Shared"], bobRoot.Children.Select(n => n.Name), StringComparer.Ordinal);
         Assert.Equal("Property Account", Assert.Single(bobRoot.Children[0].Children).Name);
         Assert.DoesNotContain(asBob.Accounts, a => a.Id == AccessWorld.AccountPrivate);
         Assert.Equal(200m, Assert.Single(bobRoot.Sums).Amount);

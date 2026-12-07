@@ -321,9 +321,9 @@ public static class RuleExpression
                     {
                         _ = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
                     }
-                    catch (ArgumentException)
+                    catch (ArgumentException ex)
                     {
-                        throw new ParseException("invalid regular expression");
+                        throw new ParseException("invalid regular expression", ex);
                     }
                     i = end + 1;
                     return new TextTerm(field, op, TermKind.Regex, pattern);

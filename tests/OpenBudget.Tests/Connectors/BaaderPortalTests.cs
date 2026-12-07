@@ -95,7 +95,7 @@ public sealed class BaaderPortalTests
         Assert.Equal(1, rig.TanRequests);
         var docs = step.Value!;
         // the date range reaches back to the earliest date the form allows, beyond the longest period
-        Assert.Equal([Id(1), Id(2), Id(3), Id(4), Id(5), Id(6)], docs.Select(d => d.Identifier).Order(StringComparer.Ordinal));
+        Assert.Equal([Id(1), Id(2), Id(3), Id(4), Id(5), Id(6)], docs.Select(d => d.Identifier).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.All(docs, d => Assert.StartsWith("%PDF", System.Text.Encoding.ASCII.GetString(d.Content, 0, 4), StringComparison.Ordinal));
         Assert.Equal("cash-1", docs.Single(d => d.Identifier == Id(1)).AccountRemoteId);
         Assert.Equal(new DateOnly(2026, 10, 31), docs.Single(d => d.Identifier == Id(1)).Date);
@@ -123,8 +123,8 @@ public sealed class BaaderPortalTests
         rig.Portal.RejectDateRange = true;
         var docs = (await rig.FetchAsync()).Value!;
 
-        Assert.Equal([Id(1), Id(2), Id(3), Id(4), Id(5)], docs.Select(d => d.Identifier).Order(StringComparer.Ordinal));
-        Assert.Equal(["fromuntil", "period"], rig.Portal.FilterPosts.Take(2).Select(p => p["timeframe"]));
+        Assert.Equal([Id(1), Id(2), Id(3), Id(4), Id(5)], docs.Select(d => d.Identifier).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        Assert.Equal(["fromuntil", "period"], rig.Portal.FilterPosts.Take(2).Select(p => p["timeframe"]), StringComparer.Ordinal);
         Assert.Equal("720", rig.Portal.FilterPosts[1]["periods"]);
         Assert.Contains(rig.Logs.Entries, e => e.Message.Contains("rejected the date range", StringComparison.Ordinal));
     }
@@ -163,7 +163,7 @@ public sealed class BaaderPortalTests
         Assert.Equal(["/mail/" + FakeBaaderPortal.CustomerId], rig.Portal.FilterPaths); // the general mailbox keeps its recent listing
         Assert.Equal(1, rig.TanRequests);
         Assert.Contains(first.Value!, d => d.Identifier == "baader:0123456789abcdef0123456789abcd11");
-        Assert.Contains(BaaderPortal.HistoryDoneKeyPrefix + FakeBaaderPortal.CustomerId, rig.State.Keys);
+        Assert.Contains(BaaderPortal.HistoryDoneKeyPrefix + FakeBaaderPortal.CustomerId, rig.State.Keys, StringComparer.Ordinal);
 
         rig.Portal.FilterPaths.Clear();
         foreach (var d in first.Value!) known.Add(d.Identifier);
@@ -179,8 +179,8 @@ public sealed class BaaderPortalTests
         var a = new BaaderPortal.PortalDocument("x1", new DateOnly(2026, 1, 1), "A");
         var b = new BaaderPortal.PortalDocument("x2", new DateOnly(2026, 1, 2), "B");
         var merged = BaaderPortal.Merge([("", [a, b]), ("4711", [b with { Title = "B again" }, a, new("x3", new DateOnly(2026, 1, 3), "C")])]).ToList();
-        Assert.Equal(["x1", "x2", "x3"], merged.Select(m => m.Document.Id));
-        Assert.Equal(["", "", "4711"], merged.Select(m => m.Mailbox));
+        Assert.Equal(["x1", "x2", "x3"], merged.Select(m => m.Document.Id), StringComparer.Ordinal);
+        Assert.Equal(["", "", "4711"], merged.Select(m => m.Mailbox), StringComparer.Ordinal);
         Assert.Equal("B", merged[1].Document.Title);
     }
 

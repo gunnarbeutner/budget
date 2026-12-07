@@ -547,7 +547,7 @@ public sealed class RealBrowserTransferTests
         {
             await page.OpenFormAsync(PayingIban, CancellationToken.None);
             await page.FillAsync(Details, Date, Reference, CancellationToken.None);
-            var ex = Assert.ThrowsAsync<TransferStoppedException>(() => page.CheckAsync(Details, Date, Reference, PayingIban, CancellationToken.None));
+            var ex = await Assert.ThrowsAsync<TransferStoppedException>(() => page.CheckAsync(Details, Date, Reference, PayingIban, CancellationToken.None));
             Assert.That(ex!.Refusal, Is.EqualTo(new TransferRefusal("kein Geschäftstag …", null)));
         });
         Assert.That(_submits, Is.Zero);

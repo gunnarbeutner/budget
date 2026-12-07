@@ -95,11 +95,11 @@ public sealed class AmazonReceiptStoreTests
         await SyncAsync(t, login, first with { Orders = [] });
 
         await using (var db = await t.System.CreateDbContextAsync())
-            Assert.Contains(OrderA, await AmazonReceiptStore.UnreadOrdersAsync(db, login.Id, default));
+            Assert.Contains(OrderA, await AmazonReceiptStore.UnreadOrdersAsync(db, login.Id, default), StringComparer.Ordinal);
 
         await SyncAsync(t, login, first);
         await using (var db = await t.System.CreateDbContextAsync())
-            Assert.DoesNotContain(OrderA, await AmazonReceiptStore.UnreadOrdersAsync(db, login.Id, default));
+            Assert.DoesNotContain(OrderA, await AmazonReceiptStore.UnreadOrdersAsync(db, login.Id, default), StringComparer.Ordinal);
     }
 
     [Fact]
@@ -114,7 +114,7 @@ public sealed class AmazonReceiptStoreTests
         Assert.Equal(3, receipts.Count);
         var snacks = receipts.Single(r => r.PaymentCents == 1247);
         Assert.Equal((ReceiptMatchState.Matched, Snacks), (snacks.State, snacks.TransactionId!.Value));
-        Assert.Equal(["Salted snack mix"], snacks.Items.Select(i => i.Name));
+        Assert.Equal(["Salted snack mix"], snacks.Items.Select(i => i.Name), StringComparer.Ordinal);
         var fridge = receipts.Single(r => r.PaymentCents == 64900);
         Assert.Equal(Fridge, fridge.TransactionId); // on the mapped account, though the booking does not name the shop
         Assert.Equal(ReceiptMatchState.Skipped, receipts.Single(r => r.PaymentMethodId == Gift).State);
@@ -124,7 +124,7 @@ public sealed class AmazonReceiptStoreTests
         Assert.Equal([(-60000L, (long?)null), (-4900L, ReceiptWorld.Drugstore)],
             parts.OrderBy(p => p.Amount).Select(p => (p.Amount, p.CategoryId)));
         Assert.Equal("Fridge freezer combination; Zahnpasta Mint", (await db.Transactions.AsNoTracking().SingleAsync(x => x.Id == Fridge)).OrderItems);
-        Assert.Equal([OrderA, OrderB], (await AmazonReceiptStore.KnownOrdersAsync(db, login.Id, default)).Order(StringComparer.Ordinal));
+        Assert.Equal([OrderA, OrderB], (await AmazonReceiptStore.KnownOrdersAsync(db, login.Id, default)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Empty(await AmazonReceiptStore.UnreadOrdersAsync(db, login.Id, default));
     }
 
@@ -140,7 +140,7 @@ public sealed class AmazonReceiptStoreTests
         await using var db = await t.System.CreateDbContextAsync();
         var refund = await db.ReceiptInvoices.Include(r => r.Items).SingleAsync(r => r.PaymentCents == -1247);
         Assert.Equal(Refund, refund.TransactionId);
-        Assert.Equal(["Salted snack mix"], refund.Items.Select(i => i.Name));
+        Assert.Equal(["Salted snack mix"], refund.Items.Select(i => i.Name), StringComparer.Ordinal);
         Assert.Equal(4, await db.ReceiptInvoices.CountAsync(r => r.Shop == ReceiptShops.Amazon));
     }
 
@@ -430,7 +430,7 @@ public sealed class AmazonReceiptStoreTests
         Assert.Equal((6399L, 0L, Together), (receipt.TotalCents, receipt.BonusCents, receipt.TransactionId!.Value));
         Assert.Equal(599, receipt.OrderTotalCents);
         await using var db = await t.System.CreateDbContextAsync();
-        Assert.Equal([OrderE, OrderF], (await AmazonReceiptStore.KnownOrdersAsync(db, login.Id, default)).Order(StringComparer.Ordinal));
+        Assert.Equal([OrderE, OrderF], (await AmazonReceiptStore.KnownOrdersAsync(db, login.Id, default)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Empty(await AmazonReceiptStore.UnreadOrdersAsync(db, login.Id, default));
         Assert.Equal("Mouse mat; Example keyboard; Example cable", (await db.Transactions.AsNoTracking().SingleAsync(x => x.Id == Together)).OrderItems);
     }
@@ -458,7 +458,7 @@ public sealed class AmazonReceiptStoreTests
 
         var receipt = Assert.Single(await AmazonReceiptsAsync(t));
         Assert.Equal((before.Id, Together, OrderF), (receipt.Id, receipt.TransactionId!.Value, receipt.OtherOrderNumbers));
-        Assert.Equal(["Mouse mat", "Example keyboard", "Example cable"], Lines(receipt).Select(l => l.Name));
+        Assert.Equal(["Mouse mat", "Example keyboard", "Example cable"], Lines(receipt).Select(l => l.Name), StringComparer.Ordinal);
         Assert.Equal(ReceiptCategorySource.Manual, receipt.Items.Single(i => i.Name == "Mouse mat").CategorySource);
         await using (var db = await t.System.CreateDbContextAsync())
             Assert.Contains(OrderF, await AmazonReceiptStore.KnownOrdersAsync(db, login.Id, default));
@@ -476,9 +476,9 @@ public sealed class AmazonReceiptStoreTests
 
         var receipts = await AmazonReceiptsAsync(t);
         Assert.Equal(2, receipts.Count);
-        Assert.Equal(["Example keyboard"], Lines(receipts.Single(r => r.PaymentCents == 4900)).Select(l => l.Name));
+        Assert.Equal(["Example keyboard"], Lines(receipts.Single(r => r.PaymentCents == 4900)).Select(l => l.Name), StringComparer.Ordinal);
         var both = receipts.Single(r => r.PaymentCents == 1499);
-        Assert.Equal(["Mouse mat", "Example cable"], Lines(both).Select(l => l.Name));
+        Assert.Equal(["Mouse mat", "Example cable"], Lines(both).Select(l => l.Name), StringComparer.Ordinal);
         Assert.Equal(0, both.BonusCents);
     }
 

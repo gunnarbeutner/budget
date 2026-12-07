@@ -488,7 +488,7 @@ public static class InvoiceBackfillCli
 
     private static async Task WriteReportsAsync(RunOptions o, List<Doc> docs, List<ProjectBooking> bookings, CancellationToken ct)
     {
-        string Euro(long cents) => (cents / 100m).ToString("0.00", CultureInfo.InvariantCulture);
+        static string Euro(long cents) => (cents / 100m).ToString("0.00", CultureInfo.InvariantCulture);
         var rows = docs.Select(d => new
         {
             d.Key,

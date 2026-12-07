@@ -157,7 +157,7 @@ tools/check.sh --unit-only  # skip E2E
 dotnet test tests/OpenBudget.E2E.Tests --filter Category=Screenshots   # regenerate screenshots
 ```
 
-- `src/OpenBudget/` — the app (Blazor Server, .NET 11 preview, EF Core + SQLite, ASP.NET Core Identity)
+- `src/OpenBudget/` — the app (Blazor Server, .NET 11, EF Core + SQLite, ASP.NET Core Identity)
 - `src/OpenBudget/Connectors/` — bank connectors, one folder each; `FinTs/` is the built-in FinTS client
 - `src/OpenBudget/Importers/` — importers
 - `tests/` — unit tests (`OpenBudget.Tests`) and Playwright E2E tests (`OpenBudget.E2E.Tests`)

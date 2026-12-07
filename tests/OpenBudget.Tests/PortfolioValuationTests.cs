@@ -21,7 +21,7 @@ public class PortfolioValuationTests
         var positions = Vault().Positions;
 
         // Sorted by value, descending.
-        Assert.Equal(["Gold", "Example ETF", "Real estate"], positions.Select(p => p.Security.Name));
+        Assert.Equal(["Gold", "Example ETF", "Real estate"], positions.Select(p => p.Security.Name), StringComparer.Ordinal);
 
         // Gold: +10 +5 −3 sold −2 transferred = 10 shares at the latest quote (62, not the last historical close 60).
         var gold = positions[0];
@@ -63,7 +63,7 @@ public class PortfolioValuationTests
     {
         var ledger = Vault().Ledger;
         Assert.Equal(11, ledger.Count);
-        Assert.Equal(ledger.OrderByDescending(e => e.Timestamp).Select(e => e.Key), ledger.Select(e => e.Key));
+        Assert.Equal(ledger.OrderByDescending(e => e.Timestamp).Select(e => e.Key), ledger.Select(e => e.Key), StringComparer.Ordinal);
 
         var buy = ledger.Where(e => e.Key.StartsWith("t-buy1", StringComparison.Ordinal)).ToDictionary(e => e.Key, StringComparer.Ordinal);
         Assert.Equal(("Kauf", -500.0, "Kauf: Gold (10)"), (buy["t-buy1"].Type, buy["t-buy1"].Amount, buy["t-buy1"].Purpose));

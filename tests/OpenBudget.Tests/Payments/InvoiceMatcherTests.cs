@@ -67,8 +67,8 @@ public class InvoiceMatcherTests
         var match = Assert.Single(result);
         Assert.Equal(InvoiceMatchKind.Confident, match.Kind);
         Assert.Equal(1, match.Hits[0].Booking.Id);
-        Assert.Contains("name", match.Hits[0].Evidence);
-        Assert.Contains("iban", match.Hits[0].Evidence);
+        Assert.Contains("name", match.Hits[0].Evidence, StringComparer.Ordinal);
+        Assert.Contains("iban", match.Hits[0].Evidence, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public class InvoiceMatcherTests
             [Booking(1, 20, 25000, "Handwerker Müller", "RE-2026-00042 vielen Dank")]);
 
         Assert.Equal(InvoiceMatchKind.Confident, result[0].Kind);
-        Assert.Contains("reference", result[0].Hits[0].Evidence);
+        Assert.Contains("reference", result[0].Hits[0].Evidence, StringComparer.Ordinal);
     }
 
     [Fact]

@@ -373,12 +373,11 @@ public class MoneyMoneyImportService
         return result != null && result != DBNull.Value;
     }
 
-    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities",
-        Justification = "Table name is a compile-time-constant identifier from our own import code, never user input; PRAGMA cannot be parameterized.")]
     private void WarnIfMissing(SqliteConnection src, string table, string[] expected, string ownerId)
     {
         using var cmd = src.CreateCommand();
-        cmd.CommandText = $"PRAGMA table_info({table})";
+        cmd.CommandText = "SELECT name FROM pragma_table_info($table)";
+        cmd.Parameters.AddWithValue("$table", table);
         using var reader = cmd.ExecuteReader();
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (reader.Read())
@@ -439,13 +438,12 @@ public class MoneyMoneyImportService
         (await ColumnsAsync(src, table, ct)).Contains(column);
 
     /// <summary>The column names of <paramref name="table"/> (case-insensitive set).</summary>
-    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities",
-        Justification = "Table name is a compile-time-constant identifier from our own import code, never user input; PRAGMA cannot be parameterized.")]
     private static async Task<HashSet<string>> ColumnsAsync(SqliteConnection src, string table, CancellationToken ct)
     {
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using var cmd = src.CreateCommand();
-        cmd.CommandText = $"PRAGMA table_info({table})";
+        cmd.CommandText = "SELECT name FROM pragma_table_info($table)";
+        cmd.Parameters.AddWithValue("$table", table);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {

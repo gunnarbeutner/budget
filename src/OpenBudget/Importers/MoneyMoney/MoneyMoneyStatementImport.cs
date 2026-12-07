@@ -121,7 +121,7 @@ public sealed class MoneyMoneyStatementImport
             ? Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                 .GroupBy(f => f.Normalize(NormalizationForm.FormC), StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
-            : [];
+            : [with(StringComparer.Ordinal)];
         foreach (var row in rows)
         {
             var path = Path.GetFullPath(Path.Combine(root, row.Directory, row.Filename));

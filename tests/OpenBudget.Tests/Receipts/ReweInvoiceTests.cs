@@ -26,9 +26,9 @@ public sealed class ReweInvoiceTests
     public void Pdf_text_comes_out_as_lines_with_plain_spaces()
     {
         var lines = ReceiptPdf.Lines(SyntheticInvoice.Pdf(SyntheticInvoice.StandardLines()));
-        Assert.Contains("Beispiel Gouda gerieben 150g 1 B 1,89 € 1,89 €", lines);
-        Assert.Contains("Beispiel Banane ca. 200g 958g B 1,99 €/kg 1,91 €", lines);
-        Assert.Contains("Seite 1 von 2", lines);
+        Assert.Contains("Beispiel Gouda gerieben 150g 1 B 1,89 € 1,89 €", lines, StringComparer.Ordinal);
+        Assert.Contains("Beispiel Banane ca. 200g 958g B 1,99 €/kg 1,91 €", lines, StringComparer.Ordinal);
+        Assert.Contains("Seite 1 von 2", lines, StringComparer.Ordinal);
         Assert.DoesNotContain(lines, l => l.Contains(' ', StringComparison.Ordinal));
     }
 
@@ -151,7 +151,7 @@ public sealed class ReweInvoiceTests
         Assert.Equal(
             ["Beispiel Haferflocken 500g", "Beispiel Beste Wahl Limited Edition Toilettenpapier 8x180 Blatt", "Beispiel Maultaschen traditionell 360g",
              "Beispiel Apfel rot ca. 200g", "Beispiel H-Milch laktosefrei 1,5% 1l", "Pfandtasche", "Pfandtasche", "Liefergebühr"],
-            r.Items.Select(i => i.Name));
+            r.Items.Select(i => i.Name), StringComparer.Ordinal);
         Assert.Equal(199, r.Items[2].TotalCents);   // the discount is the item's
         Assert.True(r.Items[5].NoDiscount);
         Assert.Equal(ReceiptItemKind.Deposit, r.Items[5].Kind);

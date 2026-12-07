@@ -110,7 +110,7 @@ public sealed class ReweEbonTests
             "REWE Markt GmbH",
         ];
         var r = ReweEbon.Parse(lines);
-        Assert.Equal(["REWE GOUDA MA", "SCHWEINEFILET", "EMMENTALER 45%"], r.Items.Select(i => i.Name));
+        Assert.Equal(["REWE GOUDA MA", "SCHWEINEFILET", "EMMENTALER 45%"], r.Items.Select(i => i.Name), StringComparer.Ordinal);
         Assert.Equal(("0.521", 998L), (r.Items[1].Quantity, r.Items[1].UnitCents!.Value));
         Assert.Equal("113g", r.Items[2].Quantity);
         Assert.Equal(new DateOnly(2025, 3, 29), r.OrderDate);

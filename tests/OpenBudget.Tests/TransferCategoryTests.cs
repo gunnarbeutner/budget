@@ -76,7 +76,7 @@ public sealed class TransferCategoryTests
 
         await t.Db.CategoryGroups.Where(g => g.Id == 100).ExecuteUpdateAsync(u => u.SetProperty(g => g.IsTransfer, true));
         var after = await new RecurringPaymentService(t.Factory, t.Hierarchy, t.Projects).GetAsync(1, today);
-        Assert.Equal(["Streamio Media"], after.Select(e => e.Series.Payee));
+        Assert.Equal(["Streamio Media"], after.Select(e => e.Series.Payee), StringComparer.Ordinal);
     }
 
     [Fact]

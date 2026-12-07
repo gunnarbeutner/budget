@@ -94,11 +94,11 @@ public sealed class SharingHttpTests : IDisposable
         // /projects/manage is gone (the switcher has its features); it lands in one of the user's projects like "/".
         using var bob = await _host.LoggedInClientAsync("bob");
         var bobTarget = await RedirectTargetAsync(bob, "/projects/manage");
-        Assert.Contains(bobTarget, new[] { $"/projects/{AccessWorld.Shared}/browse", $"/projects/{AccessWorld.Property}/browse", $"/projects/{AccessWorld.BobProject}/browse" });
+        Assert.Contains(bobTarget, new[] { $"/projects/{AccessWorld.Shared}/browse", $"/projects/{AccessWorld.Property}/browse", $"/projects/{AccessWorld.BobProject}/browse" }, StringComparer.Ordinal);
 
         using var alice = await _host.LoggedInClientAsync("alice");
         var aliceTarget = await RedirectTargetAsync(alice, "/projects/manage?new=1");
-        Assert.Contains(aliceTarget, new[] { $"/projects/{AccessWorld.Shared}/browse", $"/projects/{AccessWorld.Private}/browse", $"/projects/{AccessWorld.Property}/browse" });
+        Assert.Contains(aliceTarget, new[] { $"/projects/{AccessWorld.Shared}/browse", $"/projects/{AccessWorld.Private}/browse", $"/projects/{AccessWorld.Property}/browse" }, StringComparer.Ordinal);
     }
 
     private async Task<string> RedirectTargetAsync(HttpClient client, string path)

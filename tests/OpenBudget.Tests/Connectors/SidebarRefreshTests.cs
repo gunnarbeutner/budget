@@ -77,7 +77,7 @@ public sealed class SidebarRefreshTests
 
         // the full sync does refresh the other account (the fake bank has bookings for it)
         Assert.True((await w.SyncAsync(BankWorld.Alice, id, new SyncRequest(id, true, false))).Succeeded);
-        Assert.NotEmpty(await w.TransactionsAsync(savings.LinkedAccountId!.Value));
+        Assert.NotEmpty(await w.TransactionsAsync(savings.LinkedAccountId.Value));
     }
 
     [Fact]

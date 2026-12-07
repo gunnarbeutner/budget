@@ -124,9 +124,9 @@ public sealed class ReceiptSourceAccountTests
             await db.SaveChangesAsync();
         }
         var shared = await Receipts(t, AccessWorld.Alice).ListProjectAsync(AccessWorld.Shared);
-        Assert.Equal(["Amazon 302-0000000-000071"], shared.Where(r => r.Source == ReceiptSources.Amazon).Select(r => r.Title));
+        Assert.Equal(["Amazon 302-0000000-000071"], shared.Where(r => r.Source == ReceiptSources.Amazon).Select(r => r.Title), StringComparer.Ordinal);
         var bobs = await Receipts(t, AccessWorld.Bob).ListProjectAsync(AccessWorld.BobProject);
-        Assert.Equal(["Amazon 302-0000000-000072"], bobs.Where(r => r.Source == ReceiptSources.Amazon).Select(r => r.Title));
+        Assert.Equal(["Amazon 302-0000000-000072"], bobs.Where(r => r.Source == ReceiptSources.Amazon).Select(r => r.Title), StringComparer.Ordinal);
     }
 
     [Fact]

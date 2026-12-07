@@ -246,7 +246,7 @@ public static class PortfolioValuation
         {
             if (Str(p.Uuid) is not { } uuid) continue;
             var positions = new List<PpPosition>();
-            foreach (var (su, sh) in holdings.GetValueOrDefault(uuid) ?? [])
+            foreach (var (su, sh) in holdings.GetValueOrDefault(uuid) ?? [with(StringComparer.Ordinal)])
             {
                 if (Math.Abs(sh) <= 1e-9 || !securities.TryGetValue(su, out var sec)) continue;
                 var cost = costBasis.GetValueOrDefault((uuid, su));

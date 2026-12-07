@@ -34,10 +34,10 @@ public class SecurityTaxService
 
         var secs = await db.PpSecurities.AsNoTracking()
             .Where(s => s.OwnerUserId == ownerId && lotUuids.Contains(s.Uuid))
-            .ToDictionaryAsync(s => s.Uuid, ct);
+            .ToDictionaryAsync(s => s.Uuid, StringComparer.Ordinal, ct);
         var overrides = await db.SecurityTaxSettings.AsNoTracking()
             .Where(s => s.OwnerUserId == ownerId)
-            .ToDictionaryAsync(s => s.SecurityUuid, ct);
+            .ToDictionaryAsync(s => s.SecurityUuid, StringComparer.Ordinal, ct);
 
         return lotUuids
             .Select(u =>

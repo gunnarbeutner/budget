@@ -279,7 +279,7 @@ public sealed class PendingCarryOverTests
                 [new(-80m, "EUR", day, null, "Unrelated Hardware", "Card payment", false)], []), day, DateTime.UtcNow, CancellationToken.None);
 
         var other = Assert.Single(await w.TransactionsAsync(account));
-        Assert.NotEqual(TransactionCategorySource.Suggested, other.CategorySetBy);
+        Assert.NotEqual(TransactionCategorySource.Suggested, other.CategorySetBy, StringComparer.Ordinal);
         await using (var db = await w.T.System.CreateDbContextAsync())
             Assert.Empty(await db.CategorySuggestions.ToListAsync());
     }

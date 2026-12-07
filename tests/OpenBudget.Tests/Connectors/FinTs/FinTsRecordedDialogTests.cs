@@ -57,7 +57,7 @@ public sealed class FinTsRecordedDialogTests
         Assert.Equal(-9.99m, pending.Amount);
         Assert.Empty(refresh.Scheduled!);
         Assert.Null(refresh.ScheduledError);
-        Assert.Equal(["HKCDB", "HKCSB"], orderRequests.Select(s => s.Name));
+        Assert.Equal(["HKCDB", "HKCSB"], orderRequests.Select(s => s.Name), StringComparer.Ordinal);
         Assert.All(orderRequests, s =>
         {
             Assert.Equal(1, s.Version);

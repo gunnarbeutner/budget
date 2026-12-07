@@ -139,7 +139,7 @@
         switch (s.Source)
         {
             case "knn":
-                var m = Regex.Match(rationale, @"^(\d+) of");
+                var m = Regex.Match(rationale, @"^(\d+) of", RegexOptions.None, TimeSpan.FromSeconds(1));
                 return m.Success ? l["Source_knn_Count", int.Parse(m.Groups[1].Value)] : l["Source_knn"];
             case "rule" when DescribeRule(l, rationale) is { } described:
                 return described;

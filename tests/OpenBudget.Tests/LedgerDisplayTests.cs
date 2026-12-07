@@ -7,11 +7,16 @@ namespace OpenBudget.Tests;
 /// end-of-day balances are shown.</summary>
 public sealed class LedgerDisplayTests
 {
+    public static TheoryData<decimal, string> EuroAmounts => new()
+    {
+        { 0.0m, "0,00 €" },
+        { 1234.56m, "1.234,56 €" },
+        { -1234.56m, "−1.234,56 €" },
+        { -0.5m, "−0,50 €" },
+    };
+
     [Theory]
-    [InlineData(0.0, "0,00 €")]
-    [InlineData(1234.56, "1.234,56 €")]
-    [InlineData(-1234.56, "−1.234,56 €")]
-    [InlineData(-0.5, "−0,50 €")]
+    [MemberData(nameof(EuroAmounts))]
     public void FormatMoneyDe_uses_german_grouping_a_real_minus_and_a_trailing_symbol(decimal value, string expected) =>
         Assert.Equal(expected, Formatting.FormatMoneyDe(value));
 

@@ -53,7 +53,7 @@ public class CombinedHoldingsTests
         var combined = await t.Portfolio.GetProjectHoldingsAsync(1);
 
         Assert.NotNull(combined);
-        Assert.Equal(3500m, combined!.TotalValue);
+        Assert.Equal(3500m, combined.TotalValue);
         Assert.Equal(2, combined.Rows.Count);
 
         var etf = combined.Rows.Single(r => r.Isin == "IE000WORLD0");
@@ -92,7 +92,7 @@ public class CombinedHoldingsTests
         var view = await t.Portfolio.GetAccountHoldingsAsync(1, 20);
 
         Assert.NotNull(view);
-        var regions = view!.Taxonomies.Single(x => x.TaxonomyName == "Regions");
+        var regions = view.Taxonomies.Single(x => x.TaxonomyName == "Regions");
         // The crux: slices sum to the whole account value, not just the classified part.
         Assert.Equal(1000m, regions.Slices.Sum(s => s.Value));
         Assert.Equal(300m, regions.Slices.Single(s => s.Label == "America").Value);
@@ -195,7 +195,7 @@ public class CombinedHoldingsTests
         Assert.Equal("Alternatives", assets.LabelByKey["uuid:pp-token"]);
         Assert.Equal("Real Estate", assets.LabelByKey["uuid:pp-house"]);
         Assert.Equal("Equity", assets.LabelByKey["isin:IE000EQ0"]);
-        Assert.DoesNotContain("uuid:pp-unrelated", assets.LabelByKey.Keys);
+        Assert.DoesNotContain("uuid:pp-unrelated", assets.LabelByKey.Keys, StringComparer.Ordinal);
 
         var weights = await t.Portfolio.GetSecurityTaxonomyWeightsAsync(1, "Asset Classes",
             new[] { "isin:IE000EQ0", "uuid:pp-token", "uuid:pp-house" });

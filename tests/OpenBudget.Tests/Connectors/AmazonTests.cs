@@ -157,7 +157,7 @@ public sealed class AmazonTests
     [Fact]
     public void A_refund_takes_the_returned_items_else_the_items_adding_up_to_it()
     {
-        SplitItem Line(long id, long cents, bool returned = false) => new(id, "Item " + id, 1, cents, 0, returned);
+        static SplitItem Line(long id, long cents, bool returned = false) => new(id, "Item " + id, 1, cents, 0, returned);
         long[] charges = [-6000];
 
         Assert.Equal([2L], AmazonShipments.ItemsForCharge([Line(1, 1000), Line(2, 2000), Line(3, 3000)], 2000, charges, 0, 6000).Items.Select(i => i.Id));
@@ -215,7 +215,7 @@ public sealed class AmazonTests
 
         Assert.Equal([(OrderA, new[] { OrderB }), (OrderC, new[] { OrderA }), (OrderB, Array.Empty<string>())],
             page.Charges.Select(c => (c.OrderId, c.OtherOrderIds.ToArray())));
-        Assert.Equal([OrderA, OrderB], page.Charges[0].OrderIds);
+        Assert.Equal([OrderA, OrderB], page.Charges[0].OrderIds, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -460,7 +460,7 @@ public sealed class AmazonTests
         var second = (await connector.FetchOrdersAsync(since, none, [], null, CancellationToken.None)).Value!;
         Assert.Equal(["page-3"], shop.Keys);
         Assert.Equal((since, (new DateOnly(2025, 9, 2), new DateOnly(2026, 11, 12))), (second.CoveredFrom, second.Skipped));
-        Assert.Equal([OrderA, OrderC], second.Charges.Select(c => c.OrderId));
+        Assert.Equal([OrderA, OrderC], second.Charges.Select(c => c.OrderId), StringComparer.Ordinal);
 
         // That read reached the end: the next one pages through from the start again.
         shop.Keys.Clear();
@@ -504,13 +504,13 @@ public sealed class AmazonTests
         Assert.Equal(StepStatus.Done, step.Status);
         var result = step.Value!;
         Assert.Equal(3, result.Charges.Count); // the 2024 charge is before the start
-        Assert.Equal(["/gp/your-account/order-details"], shop.Requested.Where(r => r.Contains("order-details", StringComparison.Ordinal)).Select(r => r.Split('?')[0]).Distinct(StringComparer.Ordinal));
+        Assert.Equal(["/gp/your-account/order-details"], shop.Requested.Where(r => r.Contains("order-details", StringComparison.Ordinal)).Select(r => r.Split('?')[0]).Distinct(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Contains(shop.Requested, r => r.EndsWith("orderID=" + OrderB, StringComparison.Ordinal));
         Assert.DoesNotContain(shop.Requested, r => r.EndsWith("orderID=" + OrderA, StringComparison.Ordinal)); // known already
         Assert.Contains(shop.Requested, r => r.EndsWith("orderID=" + OrderC, StringComparison.Ordinal)); // stored without details
-        Assert.Equal([OrderB, OrderC], result.Orders.Select(o => o.OrderId));
+        Assert.Equal([OrderB, OrderC], result.Orders.Select(o => o.OrderId), StringComparer.Ordinal);
         Assert.Equal("Fridge freezer combination", result.Orders[0].Items[0].Title);
-        Assert.Equal(["Amazon Visa •••• 1111", "Example Points", "Visa •••• 2222"], result.Instruments.Select(i => i.Name));
+        Assert.Equal(["Amazon Visa •••• 1111", "Example Points", "Visa •••• 2222"], result.Instruments.Select(i => i.Name), StringComparer.Ordinal);
         var body = JsonNode.Parse(shop.PostBody)!;
         Assert.Equal("page-2", (string?)body["exclusiveStartKey"]);
         Assert.Equal("GetTransactions", (string?)body["type"]);

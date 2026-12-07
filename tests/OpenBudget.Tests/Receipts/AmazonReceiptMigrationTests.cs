@@ -87,12 +87,12 @@ public sealed class AmazonReceiptMigrationTests
         Assert.Equal(new AmazonMigrationResult(4, 2, 1, 1, 2), result);
         Assert.Equal(0, await db.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM sqlite_master WHERE name LIKE 'amazon_%'").SingleAsync());
         var receipts = await db.ReceiptInvoices.Include(r => r.Items).OrderBy(r => r.SourceKey).ToListAsync();
-        Assert.Equal(["k1", "k2", "k3", "k4"], receipts.Select(r => r.SourceKey));
+        Assert.Equal(["k1", "k2", "k3", "k4"], receipts.Select(r => r.SourceKey), StringComparer.Ordinal);
         Assert.Equal([50L, 51L, null, null], receipts.Select(r => r.TransactionId));
         Assert.Equal(ReceiptMatchState.Skipped, receipts[3].State);
         Assert.NotNull(receipts[0].SplitSignature);
         Assert.Null(receipts[1].SplitSignature);
-        Assert.Equal(["Snack", "Kettle"], receipts[0].Items.OrderBy(i => i.Position).Select(i => i.Name));
+        Assert.Equal(["Snack", "Kettle"], receipts[0].Items.OrderBy(i => i.Position).Select(i => i.Name), StringComparer.Ordinal);
         Assert.Equal(["kettle", "lamp"], await db.ItemCategoryMemory.OrderBy(m => m.NormalizedName).Select(m => m.NormalizedName).ToListAsync());
 
         // Matching afterwards keeps both splits as they are.

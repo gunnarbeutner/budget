@@ -123,7 +123,7 @@ public sealed class FakeSeafile : HttpMessageHandler
             switch (part.Headers.ContentDisposition?.Name?.Trim('"'))
             {
                 case "parent_dir": dir = await part.ReadAsStringAsync(); break;
-                case "file": name = part.Headers.ContentDisposition!.FileName?.Trim('"'); content = await part.ReadAsByteArrayAsync(); break;
+                case "file": name = part.Headers.ContentDisposition.FileName?.Trim('"'); content = await part.ReadAsByteArrayAsync(); break;
             }
         if (dir == null || name == null || content == null || !repo.Folders.Contains(dir)) return new HttpResponseMessage(HttpStatusCode.BadRequest);
         var path = (dir == "/" ? "" : dir) + "/" + name;

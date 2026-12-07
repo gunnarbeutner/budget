@@ -7,11 +7,16 @@ namespace OpenBudget.Tests;
 /// <summary>Money is shown in German format app-wide ("−1.234,56 €"), whatever the request culture.</summary>
 public class FormattingTests
 {
+    public static TheoryData<decimal, string> EuroAmounts => new()
+    {
+        { 0.0m, "0,00 €" },
+        { 12.34m, "12,34 €" },
+        { -12.34m, "−12,34 €" },
+        { 1000.5m, "1.000,50 €" },
+    };
+
     [Theory]
-    [InlineData(0.0, "0,00 €")]
-    [InlineData(12.34, "12,34 €")]
-    [InlineData(-12.34, "−12,34 €")]
-    [InlineData(1000.5, "1.000,50 €")]
+    [MemberData(nameof(EuroAmounts))]
     public void FormatMoneyDe_ignores_the_current_culture(decimal value, string expected)
     {
         var prior = CultureInfo.CurrentCulture;
@@ -26,10 +31,15 @@ public class FormattingTests
         }
     }
 
+    public static TheoryData<decimal, string, string> CurrencyAmounts => new()
+    {
+        { 50.0m, "USD", "50,00 USD" },
+        { -50.0m, "USD", "−50,00 USD" },
+        { 50.0m, "EUR", "50,00 €" },
+    };
+
     [Theory]
-    [InlineData(50.0, "USD", "50,00 USD")]
-    [InlineData(-50.0, "USD", "−50,00 USD")]
-    [InlineData(50.0, "EUR", "50,00 €")]
+    [MemberData(nameof(CurrencyAmounts))]
     public void FormatMoneyDe_puts_other_currency_codes_after_the_amount(decimal value, string currency, string expected) =>
         Assert.Equal(expected, Formatting.FormatMoneyDe(value, currency));
 

@@ -251,9 +251,9 @@ public sealed class BudgetSuggestionService
                 }
             }
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new AssistException("The AI did not finish in time.");
+            throw new AssistException("The AI did not finish in time.", ex);
         }
     }
 

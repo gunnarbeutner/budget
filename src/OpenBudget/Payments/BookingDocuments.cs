@@ -155,7 +155,7 @@ public sealed class BookingDocuments
         var shared = scope.EditableSharedAccountIds;
         var q = db.Transactions.AsNoTracking()
             .Where(t => t.Id != fromTransactionId && t.AccountId != null && t.Splitted != SplitState.Parent
-                && (t.OwnerUserId == scope.UserId || shared.Contains(t.AccountId!.Value)));
+                && (t.OwnerUserId == scope.UserId || shared.Contains(t.AccountId.Value)));
         var words = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (words.Length == 0)
         {

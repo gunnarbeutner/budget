@@ -105,9 +105,9 @@ public sealed class TotpSecret
         {
             "SHA256" => HMACSHA256.HashData(_key, counter),
             "SHA512" => HMACSHA512.HashData(_key, counter),
-#pragma warning disable CA5350 // RFC 6238 defaults to HMAC-SHA1; sites hand out SHA-1 secrets
+#pragma warning disable CA5350, S4790 // RFC 6238 defaults to HMAC-SHA1; sites hand out SHA-1 secrets
             _ => HMACSHA1.HashData(_key, counter),
-#pragma warning restore CA5350
+#pragma warning restore CA5350, S4790
         };
         var offset = hash[^1] & 0x0f;
         var binary = ((hash[offset] & 0x7f) << 24) | (hash[offset + 1] << 16) | (hash[offset + 2] << 8) | hash[offset + 3];

@@ -206,7 +206,7 @@ public sealed class BankSyncCoordinator : IHostedService, IDisposable
         }
         replaced?.Cancel();
         Publish(userId);
-        job.Task = Task.Run(() => job.RunAsync(_shutdown.Token));
+        job.Task = Task.Run(() => job.RunAsync(_shutdown.Token), CancellationToken.None);
         return StartResult.Started;
     }
 
@@ -439,7 +439,7 @@ public sealed class BankSyncCoordinator : IHostedService, IDisposable
 
         private async Task AwaitApprovalAsync(int episode, string sessionId)
         {
-            try { await Task.Delay(_owner._options.ApprovalHintAfter, _owner._clock); }
+            try { await Task.Delay(_owner._options.ApprovalHintAfter, _owner._clock, CancellationToken.None); }
             catch (Exception) { return; }
             lock (_owner._lock)
             {

@@ -369,7 +369,7 @@
             .ThenBy(a => a.Name)
             .ToList();
 
-        string AccountLabel(Account account)
+        static string AccountLabel(Account account)
         {
             var balance = account.CurrentBalance;
             return $"{account.Name} ({account.KindLabel})"

@@ -61,7 +61,7 @@ public sealed class FinTsParserTests
         Assert.Equal("DE00123456780000000001", t.CounterpartyIban);
         Assert.Equal("EXAMPLEXXXX", t.CounterpartyBic);
         Assert.NotNull(t.Sepa);
-        Assert.Equal("E2E-77", t.Sepa!.EndToEndReference);
+        Assert.Equal("E2E-77", t.Sepa.EndToEndReference);
         Assert.Equal("M-0001", t.Sepa.MandateReference);
         Assert.Equal("DE00ZZZ0000001", t.Sepa.CreditorId);
         Assert.Equal("105", t.Sepa.TransactionCode);
@@ -173,7 +173,7 @@ public sealed class FinTsParserTests
         var data = DataOf("psd");
         Assert.Equal(3, data.Accounts.Count);
         Assert.Equal(42, data.UpdVersion);
-        Assert.Equal(["2026-06-27-03.10.51.000453", "2025-12-03-16.16.10.000743", "2026-01-05-19.52.44.000423"], data.Accounts.Select(a => a.Inventory));
+        Assert.Equal(["2026-06-27-03.10.51.000453", "2025-12-03-16.16.10.000743", "2026-01-05-19.52.44.000423"], data.Accounts.Select(a => a.Inventory), StringComparer.Ordinal);
         Assert.All(data.Accounts, a => Assert.True(a.Allows("HKEKA")));
         Assert.Equal([RemoteAccountType.Savings, RemoteAccountType.Other, RemoteAccountType.Savings], data.Accounts.Select(a => a.Kind));
     }
@@ -184,7 +184,7 @@ public sealed class FinTsParserTests
         var data = DataOf("baader");
         var again = FinTsBankData.Create(FinTsWire.Parse(FinTsWire.Write(data.BpdSegments)), FinTsWire.Parse(FinTsWire.Write(data.UpdSegments)));
         Assert.Equal(data.Methods, again.Methods);
-        Assert.Equal(data.Accounts.Select(a => a.RemoteId), again.Accounts.Select(a => a.RemoteId));
+        Assert.Equal(data.Accounts.Select(a => a.RemoteId), again.Accounts.Select(a => a.RemoteId), StringComparer.Ordinal);
         Assert.Equal(data.BpdVersion, again.BpdVersion);
     }
 

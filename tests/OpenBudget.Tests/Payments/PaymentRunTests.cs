@@ -337,7 +337,7 @@ public sealed class PaymentRunTests : IAsyncLifetime
         await _rig.PutAsync(id, PaymentRig.Request());
         await _rig.WaitAsync(id, p => p.State == PaymentState.NeedsUser);
         var json = (await _rig.GetAsync(id)).Json;
-        Assert.Equal(Bank.NameOptions, json.GetProperty("nameOptions").EnumerateArray().Select(o => o.GetString()));
+        Assert.Equal(Bank.NameOptions, json.GetProperty("nameOptions").EnumerateArray().Select(o => o.GetString()), StringComparer.Ordinal);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await _rig.SendAsync(HttpMethod.Post, $"/payments/{id:D}/name", new { option = 2 })).Status);
         Assert.False(await _rig.Service.ChooseNameAsync(_rig.Bob, id, 0)); // only its owner
@@ -499,7 +499,7 @@ public sealed class PaymentRunTests : IAsyncLifetime
         var id = Guid.NewGuid();
         var request = PaymentRig.Request();
         var date = DateOnly.ParseExact((string)request["executionDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        string D(DateOnly d) => d.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        static string D(DateOnly d) => d.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture);
         Bank.RefuseOnNext[IngTransferPage.DateField] = $"Das gewählte Datum ({D(date)}) ist kein Geschäftstag  für {PaymentRig.Recipient} "
             + $"(DE89 3704 0044 0532 0130 00). Der nächstmögliche Termin ist der {D(date.AddDays(3))}, nicht der {D(date.AddDays(-1))}.";
         await _rig.PutAsync(id, request);
@@ -579,7 +579,7 @@ public sealed class PaymentRunTests : IAsyncLifetime
     {
         Bank.Headers.Clear();
         Assert.Equal((PaymentState.Failed, PaymentReason.AccountMismatch), StateOf(await _rig.PayAsync("a")));
-        Assert.All(Bank.Browser.Values.Values, v => Assert.NotEqual("", v)); // filled in, so the owner could have gone on
+        Assert.All(Bank.Browser.Values.Values, v => Assert.NotEqual("", v, StringComparer.Ordinal)); // filled in, so the owner could have gone on
         Bank.Headers.AddRange([FakeTransferBank.PayingIban, FakeTransferBank.PayingIban]);
         Assert.Equal((PaymentState.Failed, PaymentReason.AccountMismatch), StateOf(await _rig.PayAsync("b")));
         Bank.Headers.Clear();
@@ -604,7 +604,7 @@ public sealed class PaymentRunTests : IAsyncLifetime
     public void The_log_says_how_the_summary_differs_without_its_text()
     {
         var d = new PaymentDetails("Beispiel GmbH", PaymentRig.PayeeIban, "20.00", "EUR", "Rechnung 4711");
-        string?[][] Rows(string recipient, string purpose) =>
+        static string?[][] Rows(string recipient, string purpose) =>
         [
             ["Auftraggeber", "Geheim Name"], ["Zahlungsempfänger", recipient], ["IBAN", PaymentRig.PayeeIban], ["Bank", "Geheim Bank"],
             ["Betrag", "20,00 EUR"], ["Ausführung am", "15.12.2026"], ["Referenz:", "OB1"], ["Verwendungszweck", purpose], ["Geheim Label", "x"],

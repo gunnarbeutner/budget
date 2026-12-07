@@ -204,7 +204,7 @@ public sealed class CloudFileTests
         var pp = await w.Service.ListAsync(Alice, new CloudFolder("repo-a", top[0].Path), CloudFileService.IsPortfolioFile);
         Assert.Equal([("Depot.portfolio", "/PP/Depot.portfolio")], pp.Select(i => (i.Name, i.Path)));
 
-        Assert.Equal(["Bobs Dateien"], (await w.Service.ListAsync(Bob, CloudFolder.Root, CloudFileService.IsPortfolioFile)).Select(i => i.Name));
+        Assert.Equal(["Bobs Dateien"], (await w.Service.ListAsync(Bob, CloudFolder.Root, CloudFileService.IsPortfolioFile)).Select(i => i.Name), StringComparer.Ordinal);
         Assert.Contains(w.Fake.Requests, r => r.StartsWith("GET /api2/repos/repo-a/dir/?p=%2FPP", StringComparison.Ordinal));
     }
 
@@ -215,8 +215,8 @@ public sealed class CloudFileTests
         w.SeedLibraries();
         w.Fake.AddRepo("repo-docs", "Belege", CloudFileWorld.AliceAccount, "Alice");
 
-        Assert.Equal(["Belege", "Finanzen"], (await w.Service.ListLibrariesAsync(Alice)).Select(i => i.Name));
-        Assert.Equal(["Bobs Dateien"], (await w.Service.ListLibrariesAsync(Bob)).Select(i => i.Name));
+        Assert.Equal(["Belege", "Finanzen"], (await w.Service.ListLibrariesAsync(Alice)).Select(i => i.Name), StringComparer.Ordinal);
+        Assert.Equal(["Bobs Dateien"], (await w.Service.ListLibrariesAsync(Bob)).Select(i => i.Name), StringComparer.Ordinal);
         await Assert.ThrowsAsync<CloudException>(() => w.Service.ListLibrariesAsync("u-carol"));
     }
 
@@ -228,7 +228,7 @@ public sealed class CloudFileTests
         w.Fake.AddFile("repo-sso", "/Depot.portfolio", [1]);
         w.Fake.AddRepo("repo-x", "Other", "ffff@auth.local", "X", contactEmail: "x@example.org");
 
-        Assert.Equal(["Depot"], (await w.Service.ListAsync(Alice, CloudFolder.Root, CloudFileService.IsPortfolioFile)).Select(i => i.Name));
+        Assert.Equal(["Depot"], (await w.Service.ListAsync(Alice, CloudFolder.Root, CloudFileService.IsPortfolioFile)).Select(i => i.Name), StringComparer.Ordinal);
         var linkId = await w.Service.LinkFileAsync(Alice, "repo-sso", "/Depot.portfolio", "");
         Assert.Equal([1], (await w.Service.ReadAsync(Alice, linkId, null, default)).Content);
         await Assert.ThrowsAsync<CloudException>(() => w.Service.ListAsync(Alice, new CloudFolder("repo-x"), CloudFileService.IsPortfolioFile));

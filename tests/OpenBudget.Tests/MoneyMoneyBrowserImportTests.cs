@@ -148,14 +148,14 @@ public sealed class MoneyMoneyBrowserImportTests : IAsyncDisposable
         Assert.Equal(1, job.Statements!.Stored);
         await using (var db = await _t.System.CreateDbContextAsync())
         {
-            Assert.Equal(new[] { "Example Checking", "Example Savings" }, await db.Accounts.Where(a => a.OwnerUserId == Owner).OrderBy(a => a.Name).Select(a => a.Name).ToListAsync());
+            Assert.Equal(new[] { "Example Checking", "Example Savings" }, await db.Accounts.Where(a => a.OwnerUserId == Owner).OrderBy(a => a.Name).Select(a => a.Name).ToListAsync(), StringComparer.Ordinal);
             var statement = await db.BankStatements.SingleAsync();
             Assert.Equal("Statement January", statement.Name);
             Assert.Equal(RowIds.Namespace(1, 1), statement.AccountId);
             var looks = await db.Accounts.Where(a => a.OwnerUserId == Owner).OrderBy(a => a.Name).Select(a => a.Icon + " " + a.Color).ToListAsync();
-            Assert.Equal(new[] { "bi-cash-coin #1d4ed8", " #2a7330" }, looks);
+            Assert.Equal(new[] { "bi-cash-coin #1d4ed8", " #2a7330" }, looks, StringComparer.Ordinal);
             var groups = await db.AccountGroups.Where(g => g.OwnerUserId == Owner).OrderBy(g => g.Name).Select(g => g.Icon + " " + g.Color).ToListAsync();
-            Assert.Equal(new[] { "bi-bank #4b5563", " " }, groups);
+            Assert.Equal(new[] { "bi-bank #4b5563", " " }, groups, StringComparer.Ordinal);
         }
         Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
     }
@@ -196,7 +196,7 @@ public sealed class MoneyMoneyBrowserImportTests : IAsyncDisposable
         Assert.Equal(1, job.Result.CategoryRestrictionsUnknown);
 
         await using var db = await _t.System.CreateDbContextAsync();
-        var byName = await db.Categories.Where(c => c.OwnerUserId == Owner && c.Name != "").ToDictionaryAsync(c => c.Name!);
+        var byName = await db.Categories.Where(c => c.OwnerUserId == Owner && c.Name != "").ToDictionaryAsync(c => c.Name!, StringComparer.Ordinal);
         Assert.Equal(RowIds.Namespace(1, 2), byName["Cinema"].RestrictAccountId);
         Assert.Null(byName["Cinema"].RestrictAccountGroupId);
         Assert.Equal(RowIds.Namespace(1, 1), byName["Holiday"].RestrictAccountGroupId);
@@ -293,7 +293,7 @@ public sealed class MoneyMoneyBrowserImportTests : IAsyncDisposable
         Assert.Equal((MoneyMoneyBudgetImport.BudgetName, DateTime.UtcNow.Year, true), (budget.Name, budget.Year, budget.IsActive));
         var names = await db.Categories.ToDictionaryAsync(c => c.Id, c => c.Name);
         var byName = budget.MonthlyEntries.ToDictionary(e => names[e.CategoryId]!, StringComparer.Ordinal);
-        Assert.Equal(["Cinema", "Groceries"], byName.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["Cinema", "Groceries"], byName.Keys.Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.All(Enumerable.Range(1, 12), m => Assert.Equal(180m, byName["Groceries"].GetMonthAmount(m)));
         Assert.Equal(8.33m, byName["Cinema"].GetMonthAmount(1));
         Assert.Equal(100m, Enumerable.Range(1, 12).Sum(m => byName["Cinema"].GetMonthAmount(m)));
@@ -315,7 +315,7 @@ public sealed class MoneyMoneyBrowserImportTests : IAsyncDisposable
         await using (var db = await _t.System.CreateDbContextAsync())
         {
             Assert.Equal(new[] { "Statement January", "Statement March", "Statement Savings" },
-                await db.BankStatements.OrderBy(s => s.Name).Select(s => s.Name).ToListAsync());
+                await db.BankStatements.OrderBy(s => s.Name).Select(s => s.Name).ToListAsync(), StringComparer.Ordinal);
         }
         Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
     }

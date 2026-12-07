@@ -77,7 +77,7 @@ public static class TrackedRowTree
             var sb = SortKey(b);
             // Nulls sort last.
             if (sa.HasValue != sb.HasValue) return sa.HasValue ? -1 : 1;
-            if (sa.HasValue && sa.Value != sb!.Value) return sa.Value.CompareTo(sb!.Value);
+            if (sa.HasValue && sa.Value != sb!.Value) return sa.Value.CompareTo(sb.Value);
             var na = nameLookup?.Invoke(a) ?? "";
             var nb = nameLookup?.Invoke(b) ?? "";
             var cmp = string.Compare(na, nb, StringComparison.OrdinalIgnoreCase);

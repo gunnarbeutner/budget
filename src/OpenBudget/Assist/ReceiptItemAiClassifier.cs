@@ -43,7 +43,7 @@ public sealed class ReceiptItemAiClassifier : IReceiptItemClassifier
         var allowed = choices.Select(c => c.CategoryId).ToHashSet();
         var handles = prompt.ToDictionary(c => c.Handle, StringComparer.Ordinal);
         var names = (await db.Users.AsNoTracking().Select(u => new { u.DisplayName, u.UserName }).ToListAsync(ct))
-            .SelectMany(r => new[] { r.DisplayName, r.UserName }).Where(n => !string.IsNullOrWhiteSpace(n) && n!.Length >= 3).Select(n => n!).ToList();
+            .SelectMany(r => new[] { r.DisplayName, r.UserName }).Where(n => !string.IsNullOrWhiteSpace(n) && n.Length >= 3).Select(n => n!).ToList();
         var system = CategoryPrompt.SystemPrompt(prompt);
 
         try

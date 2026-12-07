@@ -119,6 +119,6 @@ public sealed class LiveOpenAiSmokeTests(ITestOutputHelper output)
             Enumerable.Repeat(80m, 12).ToArray(), "median", [new BudgetOutlier(9, new DateOnly(2025, 3, 2), 1890m, null, "one_off", null, true)], null, false, 36);
         var merged = BudgetSuggestionService.Merge(response, redactor, new Dictionary<string, int>(StringComparer.Ordinal) { ["c1"] = 0 }, [row]);
         Assert.Equal(12, merged[0].Suggested.Length);
-        Assert.Contains(merged[0].Outliers[0].Kind, new[] { "one_off", "recurring", "refund" });
+        Assert.Contains(merged[0].Outliers[0].Kind, new[] { "one_off", "recurring", "refund" }, StringComparer.Ordinal);
     }
 }

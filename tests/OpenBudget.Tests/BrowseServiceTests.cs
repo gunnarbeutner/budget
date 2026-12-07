@@ -36,7 +36,7 @@ public class BrowseServiceTests
         var tree = await t.Browse.GetTreeAsync(1, 2026, 1, 12);
 
         Assert.NotNull(tree);
-        Assert.Equal(3, tree!.Categories.Count);
+        Assert.Equal(3, tree.Categories.Count);
         Assert.Equal(200L, tree.Categories[0].Id); // Onlinedienste, sort=5
         Assert.Equal(100L, tree.Categories[1].Id); // Lebensmittel, sort=10
         Assert.Equal(300L, tree.Categories[2].Id); // Sonstiges, sort=null -> last

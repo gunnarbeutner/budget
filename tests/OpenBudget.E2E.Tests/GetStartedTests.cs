@@ -286,7 +286,7 @@ public sealed class GetStartedTests : EndToEndTestBase
         // The default project gets income and tracking as the data suggests: Salary (positive bookings) is income,
         // the budgeted categories are tracked.
         var project = await db.Projects.SingleAsync(p => p.OwnerUserId == guest.Id && p.IsDefaultForNewAccounts);
-        var ids = await db.Categories.Where(c => c.OwnerUserId == guest.Id).ToDictionaryAsync(c => c.Name!, c => c.Id);
+        var ids = await db.Categories.Where(c => c.OwnerUserId == guest.Id).ToDictionaryAsync(c => c.Name!, c => c.Id, StringComparer.Ordinal);
         Assert.That(await db.CategoryTypeAssignments.AnyAsync(t => t.ProjectId == project.Id && t.CategoryId == ids["Salary"] && t.IsIncome), Is.True);
         Assert.That(await db.CategoryTypeAssignments.AnyAsync(t => t.ProjectId == project.Id && t.CategoryId == ids["Groceries"] && t.IsIncome), Is.False);
         var trackedIds = await db.ProjectTrackingItems.Where(t => t.ProjectId == project.Id && t.CategoryId != null).Select(t => t.CategoryId!.Value).ToListAsync();

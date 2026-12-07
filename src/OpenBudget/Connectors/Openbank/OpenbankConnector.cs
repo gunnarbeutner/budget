@@ -290,10 +290,10 @@ public sealed class OpenbankConnector : IBankConnector
         {
             return await _api.GetAsync(path, ct);
         }
-        catch (OpenbankUnauthorizedException)
+        catch (OpenbankUnauthorizedException expired)
         {
             if (!await TryRefreshAsync(ct))
-                throw new ConnectorException("The Openbank session has ended; the next sync signs in again.");
+                throw new ConnectorException("The Openbank session has ended; the next sync signs in again.", expired);
             try
             {
                 return await _api.GetAsync(path, ct);

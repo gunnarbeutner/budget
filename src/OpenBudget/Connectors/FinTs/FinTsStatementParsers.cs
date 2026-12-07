@@ -286,7 +286,7 @@ internal static partial class Mt940Parser
 
     private static Info86 ParseInfo(string info)
     {
-        if (info.Length == 0) return new(null, null, []);
+        if (info.Length == 0) return new(null, null, [with(StringComparer.Ordinal)]);
         if (!info.Contains('?', StringComparison.Ordinal))
         {
             // Free text: a line shorter than the block's line width ended at a word break ("… Nuernberg" / "Datum …").

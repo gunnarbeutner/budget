@@ -512,7 +512,7 @@ public sealed class DocumentsTests : EndToEndTestBase
             await db.SaveChangesAsync();
             var retired = await db.Accounts.SingleAsync(a => a.Id == retiredId);
             for (var m = 1; m <= 2; m++)
-                await store.StoreAsync(db, first.OwnerUserId!, null, "import", retired,
+                await store.StoreAsync(db, first.OwnerUserId, null, "import", retired,
                     new RemoteStatement($"mm:r{m}", null, new DateOnly(2021, m, 28), $"Retired 2021-{m:D2}", Pdf($"Retired statement 2021-{m:D2}")), CancellationToken.None, "Example Bank");
         }
 

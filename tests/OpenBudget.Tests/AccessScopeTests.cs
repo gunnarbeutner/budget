@@ -174,7 +174,7 @@ public class AccessScopeTests
 
         var admin = t.ForUser(AccessWorld.Alice);   // alice is admin
 
-        Assert.DoesNotContain("Orphan", Names(await admin.Projects.GetProjectsAsync()));
+        Assert.DoesNotContain("Orphan", Names(await admin.Projects.GetProjectsAsync()), StringComparer.Ordinal);
         await using var db = await admin.Factory.CreateDbContextAsync();
         Assert.DoesNotContain(await db.Accounts.ToListAsync(), a => a.Name == "Orphan account");
     }
@@ -322,7 +322,7 @@ public class AccessScopeTests
         await using var t = await AccessWorld.BuildAsync(bobOnWp: null);
         var alice = t.ForUser(AccessWorld.Alice);
         var bob = t.ForUser(AccessWorld.Bob);
-        Assert.DoesNotContain("Shared", Names(await bob.Projects.GetProjectsAsync()));
+        Assert.DoesNotContain("Shared", Names(await bob.Projects.GetProjectsAsync()), StringComparer.Ordinal);
 
         await alice.Sharing.SetShareAsync(AccessWorld.Shared, AccessWorld.Bob, ProjectRole.Viewer);
         Assert.Equal(ProjectRole.Viewer, (await alice.Sharing.GetSharesAsync(AccessWorld.Shared)).Single().Role);
@@ -330,10 +330,10 @@ public class AccessScopeTests
         Assert.Equal(ProjectRole.Editor, (await alice.Sharing.GetSharesAsync(AccessWorld.Shared)).Single().Role);
 
         // Bob's cached scope was dropped by the share notification.
-        Assert.Contains("Shared", Names(await bob.Projects.GetProjectsAsync()));
+        Assert.Contains("Shared", Names(await bob.Projects.GetProjectsAsync()), StringComparer.Ordinal);
 
         await alice.Sharing.RevokeShareAsync(AccessWorld.Shared, AccessWorld.Bob);
-        Assert.DoesNotContain("Shared", Names(await bob.Projects.GetProjectsAsync()));
+        Assert.DoesNotContain("Shared", Names(await bob.Projects.GetProjectsAsync()), StringComparer.Ordinal);
     }
 
     [Fact]

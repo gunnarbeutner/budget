@@ -109,7 +109,7 @@ public sealed class PaymentMatchTests : IAsyncLifetime
             m.GetProperty("amount").GetString(), m.GetProperty("accountName").GetString()));
         Assert.Equal(Today.AddDays(100).ToString("yyyy-MM-dd", null), m.GetProperty("lastDate").GetString());
         Assert.Equal(["accountName", "amount", "currency", "date", "intervalCount", "intervalUnit", "kind", "lastDate", "paymentId", "purpose", "recipient", "state", "strength"],
-            m.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+            m.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal);
 
         await SetAsync(Order(ScheduledPaymentKind.Standing, inDays: -40, lastInDays: -1));
         Assert.Empty(await MatchesAsync());
@@ -268,12 +268,12 @@ public sealed class PaymentMatchTests : IAsyncLifetime
             Tx(account: AccessWorld.AccountBob, owner: _rig.Bob));
         foreach (var id in new[] { AccessWorld.AccountWp, AccessWorld.AccountPrivate, AccessWorld.AccountBob }) await SyncedAsync(id);
         var bob = _rig.Token(FakeIdp.BobSub);
-        Assert.Equal(["Bob Giro", "Giro Shared", "Giro Shared"], (await MatchesAsync(token: bob)).Select(m => m.GetProperty("accountName").GetString()).Order(StringComparer.Ordinal));
+        Assert.Equal(["Bob Giro", "Giro Shared", "Giro Shared"], (await MatchesAsync(token: bob)).Select(m => m.GetProperty("accountName").GetString()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Equal(["Giro Private", "Giro Private", "Giro Shared", "Giro Shared"],
-            (await MatchesAsync()).Select(m => m.GetProperty("accountName").GetString()).Order(StringComparer.Ordinal));
-        Assert.DoesNotContain("Giro Private", (await SourcesAsync(bob)).Keys);
-        Assert.DoesNotContain("Bob Giro", (await SourcesAsync()).Keys);
-        Assert.Contains("Giro Shared", (await SourcesAsync(bob)).Keys);
+            (await MatchesAsync()).Select(m => m.GetProperty("accountName").GetString()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        Assert.DoesNotContain("Giro Private", (await SourcesAsync(bob)).Keys, StringComparer.Ordinal);
+        Assert.DoesNotContain("Bob Giro", (await SourcesAsync()).Keys, StringComparer.Ordinal);
+        Assert.Contains("Giro Shared", (await SourcesAsync(bob)).Keys, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -282,10 +282,10 @@ public sealed class PaymentMatchTests : IAsyncLifetime
         await SetAsync([.. Enumerable.Range(1, 8).Select(i => Tx(daysAgo: i, purpose: "x")), .. Enumerable.Range(20, 5).Select(i => Tx(daysAgo: i))]);
         var found = await MatchesAsync();
         Assert.Equal(10, found.Count);
-        Assert.Equal([.. Enumerable.Repeat("likely", 5), .. Enumerable.Repeat("possible", 5)], found.Select(m => m.GetProperty("strength").GetString()));
+        Assert.Equal([.. Enumerable.Repeat("likely", 5), .. Enumerable.Repeat("possible", 5)], found.Select(m => m.GetProperty("strength").GetString()), StringComparer.Ordinal);
         var dates = found.Select(m => m.GetProperty("date").GetString()).ToList();
-        Assert.Equal(dates[..5].OrderDescending(StringComparer.Ordinal), dates[..5]);
-        Assert.Equal(dates[5..].OrderDescending(StringComparer.Ordinal), dates[5..]);
+        Assert.Equal(dates[..5].OrderDescending(StringComparer.Ordinal), dates[..5], StringComparer.Ordinal);
+        Assert.Equal(dates[5..].OrderDescending(StringComparer.Ordinal), dates[5..], StringComparer.Ordinal);
         Assert.Equal(Today.AddDays(-1).ToString("yyyy-MM-dd", null), dates[5]);
     }
 
@@ -309,7 +309,7 @@ public sealed class PaymentMatchTests : IAsyncLifetime
             a => a.Provider = AccountProviders.Manual })
         {
             await SyncedAsync(AccessWorld.AccountWp, change);
-            Assert.DoesNotContain("Giro Shared", (await SourcesAsync()).Keys);
+            Assert.DoesNotContain("Giro Shared", (await SourcesAsync()).Keys, StringComparer.Ordinal);
         }
         await SyncedAsync(AccessWorld.AccountWp);
         Assert.Equal((Synced, null, null), (await SourcesAsync())["Giro Shared"]);

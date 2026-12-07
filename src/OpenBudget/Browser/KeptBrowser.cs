@@ -128,7 +128,7 @@ public sealed class KeptBrowser : IBrowserFetcher, IAsyncDisposable
         {
             try
             {
-                var cookies = await _browser.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                var cookies = await _browser.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
                 _cookieSink(cookies);
             }
             catch (Exception ex) { _logger.LogWarning(ex, "Could not collect cookies from the kept browser."); }

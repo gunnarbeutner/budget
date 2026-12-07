@@ -28,7 +28,7 @@ public sealed class LidlPlusTests
             {"tickets":[{"id":"T-1","date":"2026-11-03T16:35:12+00:00","totalAmount":4.9},{"id":"T-2","date":"2026-11-01T09:00:00","totalAmount":"12,34"}],"totalCount":7}
             """)!);
         Assert.Equal(7, page.TotalCount);
-        Assert.Equal(["T-1", "T-2"], page.Tickets.Select(t => t.Id));
+        Assert.Equal(["T-1", "T-2"], page.Tickets.Select(t => t.Id), StringComparer.Ordinal);
         Assert.Equal(new DateTime(2026, 11, 3, 17, 35, 12), page.Tickets[0].Date); // UTC → Berlin
         Assert.Equal(12.34m, page.Tickets[1].Total);
 
@@ -38,7 +38,7 @@ public sealed class LidlPlusTests
         Assert.Equal(4.90m, receipt.PaymentAmount);
         Assert.Equal(
             ["Bananen", "Vollmilch 3,5%", "Mineralwasser", "Pfand 0,25", "Pfandrückgabe", "Spülmittel Zitrone"],
-            receipt.Items.Select(i => i.Name));
+            receipt.Items.Select(i => i.Name), StringComparer.Ordinal);
         var bananas = receipt.Items[0];
         Assert.True(bananas.Weighted);
         Assert.Equal(0.812m, bananas.Quantity);
@@ -59,7 +59,7 @@ public sealed class LidlPlusTests
         var parsed = LidlTickets.ParseDetail(FakeLidlPlus.Groceries("T-1", "2026-11-03T16:35:12+00:00", coupon: 0.50m))!.ToParsed();
         Assert.Equal("T-1", parsed.InvoiceNumber);
         Assert.Equal(new DateOnly(2026, 11, 3), parsed.DeliveryDate);
-        Assert.Equal(["812g", "2", "1", "1", "1", "1"], parsed.Items.Select(i => i.Quantity));
+        Assert.Equal(["812g", "2", "1", "1", "1", "1"], parsed.Items.Select(i => i.Quantity), StringComparer.Ordinal);
         Assert.Equal([121L, 200, 49, 25, -25, 120], parsed.Items.Select(i => i.TotalCents));
         Assert.Equal(
             [ReceiptItemKind.Product, ReceiptItemKind.Product, ReceiptItemKind.Product, ReceiptItemKind.Deposit, ReceiptItemKind.Deposit, ReceiptItemKind.Product],
@@ -100,7 +100,7 @@ public sealed class LidlPlusTests
         ticket["itemsLine"] = new JsonArray();
         ticket["htmlPrintedReceipt"] = html;
         var receipt = LidlTickets.ParseDetail(ticket)!;
-        Assert.Equal(["Tomaten", "Spülmittel", "Pfandrückgabe"], receipt.Items.Select(i => i.Name));
+        Assert.Equal(["Tomaten", "Spülmittel", "Pfandrückgabe"], receipt.Items.Select(i => i.Name), StringComparer.Ordinal);
         Assert.True(receipt.Items[0].Weighted);
         Assert.Equal(0.456m, receipt.Items[0].Quantity);
         Assert.Equal((3.49m, 0.50m, "B"), (receipt.Items[1].Total, receipt.Items[1].Discount, receipt.Items[1].VatCode));
@@ -122,7 +122,7 @@ public sealed class LidlPlusTests
         ticket["itemsLine"] = new JsonArray();
         ticket["htmlPrintedReceipt"] = html;
         var receipt = LidlTickets.ParseDetail(ticket)!;
-        Assert.Equal(["Testbrot", "Pfandrückgabe", "Pfandrückgabe"], receipt.Items.Select(i => i.Name));
+        Assert.Equal(["Testbrot", "Pfandrückgabe", "Pfandrückgabe"], receipt.Items.Select(i => i.Name), StringComparer.Ordinal);
         Assert.Equal((4m, -0.25m, -1.00m), (receipt.Items[1].Quantity, receipt.Items[1].UnitPrice!.Value, receipt.Items[1].Total));
         Assert.Equal((16m, -4.00m), (receipt.Items[2].Quantity, receipt.Items[2].Total));
         Assert.Equal(-0.90m, receipt.Items.Sum(i => i.Net));
@@ -255,7 +255,7 @@ public sealed class LidlPlusTests
         Assert.Contains(rig.Lidl.TicketRequests, r => r.StartsWith("/api/v3/DE/tickets/T-098", StringComparison.Ordinal));
 
         var receipts = await ReceiptsAsync(rig);
-        Assert.Equal(["T-098", "T-099", "T-100"], receipts.Select(r => r.InvoiceNumber));
+        Assert.Equal(["T-098", "T-099", "T-100"], receipts.Select(r => r.InvoiceNumber), StringComparer.Ordinal);
         Assert.All(receipts, r => Assert.Equal((ReceiptShops.Lidl, "Lidl Teststraße 1, Musterstadt"), (r.Shop, r.Store)));
         var groceries = receipts.Single(r => r.InvoiceNumber == "T-100");
         Assert.Equal(6, groceries.Items.Count);
@@ -312,7 +312,7 @@ public sealed class LidlPlusTests
         Assert.Single(rig.Browser.Sessions); // no second sign-in
         Assert.Equal(["authorization_code", "refresh_token"], rig.Lidl.Grants);
         var second = await StoredRefreshTokenAsync(rig);
-        Assert.NotEqual(first, second);
+        Assert.NotEqual(first, second, StringComparer.Ordinal);
         Assert.Equal(rig.Lidl.CurrentRefresh, second);
         Assert.Equal(4, (await ReceiptsAsync(rig)).Count);
         // details are read once: only the new receipt's
@@ -334,7 +334,7 @@ public sealed class LidlPlusTests
         Assert.False(status.Succeeded);
         Assert.Equal(["authorization_code", "refresh_token"], rig.Lidl.Grants);
         var stored = await StoredRefreshTokenAsync(rig);
-        Assert.NotEqual(old, stored);
+        Assert.NotEqual(old, stored, StringComparer.Ordinal);
         Assert.Equal(rig.Lidl.CurrentRefresh, stored);
         // stored before the ticket API was asked, not only at the end of the sync
         Assert.Equal(stored, storedWhenFailing);

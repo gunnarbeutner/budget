@@ -43,9 +43,9 @@ internal static class OpenAiTransport
             {
                 // per-attempt timeout: retry
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
             {
-                throw new AssistException("The AI service did not answer in time.");
+                throw new AssistException("The AI service did not answer in time.", ex);
             }
             catch (HttpRequestException ex) when (attempt < options.MaxAttempts)
             {

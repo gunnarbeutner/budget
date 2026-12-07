@@ -390,7 +390,7 @@ public sealed class RealBrowserWebLoginTests
 
         Assert.That(session.ScreenId, Is.Not.Null);
         Assert.That(launcher.PortOf(session.ScreenId!), Is.GreaterThan(0), "the screen id is the launcher's id of that Chrome");
-        Assert.DoesNotThrowAsync(() => session.DispatchKeyAsync("keyDown", "a", "KeyA", "a", 0, null));
+        await Assert.DoesNotThrowAsync(() => session.DispatchKeyAsync("keyDown", "a", "KeyA", "a", 0, null));
     }
 
     [Test]
@@ -401,7 +401,7 @@ public sealed class RealBrowserWebLoginTests
         var spec = new WebLoginSpec(new Uri(_baseUrl + "login"), ["127.0.0.1"], new Uri(_baseUrl + "home"));
 
         Assert.That(service.IsAvailable, Is.False);
-        var ex = Assert.ThrowsAsync<BrowserActionException>(() => service.StartAsync("user-1", spec, [], CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<BrowserActionException>(() => service.StartAsync("user-1", spec, [], CancellationToken.None));
         Assert.That(ex!.Message, Is.EqualTo(BrowserService.NotConfiguredMessage));
     }
 }

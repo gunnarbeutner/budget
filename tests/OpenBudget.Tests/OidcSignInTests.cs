@@ -390,13 +390,13 @@ public sealed class OidcSignInTests : IDisposable
         static List<string> Names(JsonElement json) => json.GetProperty("accounts").EnumerateArray().Select(a => a.GetProperty("name").GetString()!).ToList();
         var alice = Names((await McpAsync(_idp.AccessToken(FakeIdp.AliceSub))).Json);
         var bob = Names((await McpAsync(_idp.AccessToken(FakeIdp.BobSub))).Json);
-        Assert.Contains("Giro Private", alice);
-        Assert.DoesNotContain("Bob Giro", alice);
-        Assert.Contains("Bob Giro", bob);
-        Assert.DoesNotContain("Giro Private", bob);
+        Assert.Contains("Giro Private", alice, StringComparer.Ordinal);
+        Assert.DoesNotContain("Bob Giro", alice, StringComparer.Ordinal);
+        Assert.Contains("Bob Giro", bob, StringComparer.Ordinal);
+        Assert.DoesNotContain("Giro Private", bob, StringComparer.Ordinal);
 
         var bobTx = (await McpAsync(_idp.AccessToken(FakeIdp.BobSub), "/api/mcp/v1/transactions")).Json.GetProperty("transactions");
-        Assert.DoesNotContain("Payee Private", bobTx.EnumerateArray().Select(t => t.GetProperty("payee").GetString()));
+        Assert.DoesNotContain("Payee Private", bobTx.EnumerateArray().Select(t => t.GetProperty("payee").GetString()), StringComparer.Ordinal);
     }
 
     [Fact]

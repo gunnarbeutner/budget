@@ -7,9 +7,9 @@
 #   4. final: runtime-base + the published app, copied last
 
 # ---- the .NET runtime, copied into the Debian image below ----
-# There is no Debian-tagged aspnet image for 11 preview, so the runtime is taken from the Ubuntu one (self-contained
+# There is no Debian-tagged aspnet image for .NET 11, so the runtime is taken from the Ubuntu one (self-contained
 # under /usr/share/dotnet) and run on trixie, which has the libicu/libssl it needs.
-FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS dotnet-runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute AS dotnet-runtime
 
 # ---- runtime base: the .NET runtime, a non-root user ----
 FROM debian:trixie-slim AS runtime-base
@@ -34,7 +34,7 @@ ENV HOME=/home/app \
     DOTNET_RUNNING_IN_CONTAINER=true
 
 # ---- build ----
-FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute AS build
 WORKDIR /src
 # Restore layer: only what decides the package set (project file, repo-wide props with the analyzer packages, SDK pin),
 # so it is cached until a dependency changes. The NuGet folder is a BuildKit cache mount: when a dependency does change,

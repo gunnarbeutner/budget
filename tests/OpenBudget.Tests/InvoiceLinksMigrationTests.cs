@@ -68,7 +68,7 @@ public sealed class InvoiceLinksMigrationTests
         await db.Database.ExecuteSqlRawAsync("INSERT INTO accounts (Id, name, OwnerUserId) VALUES (1, 'Giro', 'u1')");
         await db.Database.ExecuteSqlRawAsync("INSERT INTO transactions (Id, OwnerUserId, local_account_key, amount, timestamp) VALUES (10, 'u1', 1, -100, 0), (11, 'u1', 1, -100, 0)");
         const string Insert = "INSERT INTO transaction_documents (TransactionId, AccountId, OwnerUserId, Fingerprint, EncryptedFile, CreatedAt) VALUES ({0}, 1, 'u1', '{1}', 'x', '2026-12-03')";
-        string Row(int tx, string fingerprint) => string.Format(System.Globalization.CultureInfo.InvariantCulture, Insert, tx, fingerprint);
+        static string Row(int tx, string fingerprint) => string.Format(System.Globalization.CultureInfo.InvariantCulture, Insert, tx, fingerprint);
         await db.Database.ExecuteSqlRawAsync(Row(10, "f1"));
 
         await migrator.MigrateAsync("20261203045911_BookingDocuments");

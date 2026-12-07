@@ -265,9 +265,9 @@ public class PortfolioService
 
         var instrumentLinks = await db.PpSecurityLinks.AsNoTracking()
             .Where(l => l.OwnerUserId == ownerId)
-            .ToDictionaryAsync(l => l.PpSecurityUuid, l => l.MmHoldingKey, ct);
+            .ToDictionaryAsync(l => l.PpSecurityUuid, l => l.MmHoldingKey, StringComparer.Ordinal, ct);
         var settings = await db.SecurityTaxSettings.AsNoTracking()
-            .Where(s => s.OwnerUserId == ownerId).ToDictionaryAsync(s => s.SecurityUuid, ct);
+            .Where(s => s.OwnerUserId == ownerId).ToDictionaryAsync(s => s.SecurityUuid, StringComparer.Ordinal, ct);
 
         // Group lots under the rebalance position they belong to.
         var byKey = new Dictionary<string, List<OpenLot>>(StringComparer.Ordinal);

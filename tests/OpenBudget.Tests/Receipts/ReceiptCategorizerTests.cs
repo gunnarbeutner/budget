@@ -50,10 +50,10 @@ public sealed class ReceiptCategorizerTests
     public void Loads_the_keyword_resource_in_file_order()
     {
         var kinds = ReceiptKind.Load("de");
-        Assert.Equal(["drugstore", "household", "pets", "nonfood", "alcohol", "drinks"], kinds.Select(k => k.Kind));
+        Assert.Equal(["drugstore", "household", "pets", "nonfood", "alcohol", "drinks"], kinds.Select(k => k.Kind), StringComparer.Ordinal);
         Assert.All(kinds, k => Assert.NotEmpty(k.CategoryWords));
         Assert.All(kinds, k => Assert.NotEmpty(k.Keywords));
-        Assert.Contains("zahnpasta", kinds[0].Keywords);
+        Assert.Contains("zahnpasta", kinds[0].Keywords, StringComparer.Ordinal);
         Assert.Same(ReceiptCategorizer.Kinds, ReceiptCategorizer.Kinds);
     }
 
@@ -140,7 +140,7 @@ public sealed class ReceiptCategorizerTests
     public void Signatures_ignore_order()
     {
         Assert.Equal(ReceiptCategorizer.Signature([(-100, 1), (-200, null)]), ReceiptCategorizer.Signature([(-200, null), (-100, 1)]));
-        Assert.NotEqual(ReceiptCategorizer.Signature([(-100, 1)]), ReceiptCategorizer.Signature([(-100, 2)]));
+        Assert.NotEqual(ReceiptCategorizer.Signature([(-100, 1)]), ReceiptCategorizer.Signature([(-100, 2)]), StringComparer.Ordinal);
     }
 
     [Fact]

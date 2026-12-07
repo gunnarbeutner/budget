@@ -1,6 +1,7 @@
 # The browser sidecar of OpenBudget's web logins: selkies streams a shared X display, and the launcher starts one Chrome
-# per web login on it (see docs/browser-sidecar.md). The base is pinned by digest; update it deliberately.
-ARG BROWSER_IMAGE=ghcr.io/selkies-project/selkies/desktop:main-debiantrixie@sha256:8ab8f67ee6eebd23080fda6c4d20e610f3ec19c2bedb368f6cd34e4a0ae42bd6
+# per web login on it (see docs/browser-sidecar.md). The base is a selkies release pinned by digest (main-* digests are
+# rebuilt nightly and pruned); update it deliberately.
+ARG BROWSER_IMAGE=ghcr.io/selkies-project/selkies/desktop:2.3.0-debiantrixie@sha256:12e594d9243443f0ba05ff3d5233facdcbfc2a6a754636a7eb01e7d511043de9
 FROM ${BROWSER_IMAGE}
 USER root
 # socat exposes each Chrome's DevTools port; xdpyinfo (x11-utils) lets the service wait for the display; xdotool hides and

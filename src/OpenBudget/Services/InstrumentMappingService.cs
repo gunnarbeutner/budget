@@ -36,7 +36,7 @@ public class InstrumentMappingService
 
         var names = await db.PpSecurities.AsNoTracking()
             .Where(s => s.OwnerUserId == ownerId && s.Isin == "")
-            .ToDictionaryAsync(s => s.Uuid, s => s.Name, ct);
+            .ToDictionaryAsync(s => s.Uuid, s => s.Name, StringComparer.Ordinal, ct);
 
         var links = await db.PpSecurityLinks.AsNoTracking()
             .Where(l => l.OwnerUserId == ownerId).ToListAsync(ct);

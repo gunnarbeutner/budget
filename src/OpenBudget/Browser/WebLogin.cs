@@ -262,7 +262,7 @@ public sealed class WebLoginSession : IAsyncDisposable
     /// <summary>Completes (never throws) when the login succeeded, failed, timed out or was cancelled; the browser is gone by then.</summary>
     public Task<WebLoginResult> Completion => _result.Task;
 
-    internal void Begin(IReadOnlyList<CookieState> seed) => _run = Task.Run(() => RunAsync(seed));
+    internal void Begin(IReadOnlyList<CookieState> seed) => _run = Task.Run(() => RunAsync(seed), CancellationToken.None);
 
     private async Task RunAsync(IReadOnlyList<CookieState> seed)
     {
@@ -491,7 +491,7 @@ public sealed class WebLoginSession : IAsyncDisposable
         {
             var repair = await _browser.CheckAsync(verify.Repair, value);
             if (!repair.Ok) _logger.LogInformation("Web login: {Step} repair reported: {Reason}.", label, repair.Reason);
-            await Task.Delay(TimeSpan.FromMilliseconds(150)); // let the page re-render
+            await Task.Delay(TimeSpan.FromMilliseconds(150), CancellationToken.None); // let the page re-render
             check = await _browser.CheckAsync(verify.Check, value);
             if (check.Ok)
             {
@@ -796,7 +796,7 @@ public sealed class WebLoginSession : IAsyncDisposable
         {
             try
             {
-                var cookies = await _browser.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                var cookies = await _browser.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
                 result = result with
                 {
                     Cookies = cookies.Where(_spec.Matches).ToList(),

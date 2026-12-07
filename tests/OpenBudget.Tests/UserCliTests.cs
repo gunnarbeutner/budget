@@ -165,7 +165,7 @@ public sealed class UserCliTests : IDisposable
 
         Assert.StartsWith("AQAAAA", user.PasswordHash, StringComparison.Ordinal);   // Identity v3 PBKDF2 format
         Assert.True(user.LockoutEnabled);
-        Assert.NotEqual("Some-Password-3", user.PasswordHash);
+        Assert.NotEqual("Some-Password-3", user.PasswordHash, StringComparer.Ordinal);
     }
 
     [Fact]

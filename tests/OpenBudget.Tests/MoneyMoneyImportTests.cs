@@ -485,7 +485,7 @@ public sealed class MoneyMoneyImportTests : IDisposable
         await ImportAsync(t, path);
         await using var db = await t.Factory.CreateDbContextAsync();
         var closed = await db.Accounts.IgnoreQueryFilters().OrderBy(a => a.Id).Select(a => new { a.Name, a.Closed }).ToListAsync();
-        Assert.Equal(["Open account:False", "Closed account:True", "Offline account:False"], closed.Select(a => $"{a.Name}:{a.Closed}"));
+        Assert.Equal(["Open account:False", "Closed account:True", "Offline account:False"], closed.Select(a => $"{a.Name}:{a.Closed}"), StringComparer.Ordinal);
         // All of them land in the default project, but a closed account never counts for the cashflow.
         var assigned = await db.ProjectAccountAssignments.OrderBy(a => a.AccountId).Select(a => a.InCashflow).ToListAsync();
         Assert.Equal([true, false, true], assigned);

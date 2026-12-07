@@ -22,7 +22,7 @@ internal sealed class FakeIng : HttpMessageHandler
     public const string SessionCookie = "ing_session";
 
     private readonly Lock _lock = new();
-    private readonly HashSet<string> _sessions = [];
+    private readonly HashSet<string> _sessions = [with(StringComparer.Ordinal)];
     private readonly string _base;
     private int _counter;
     private int _polls;

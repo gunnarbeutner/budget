@@ -215,7 +215,7 @@ public sealed class BankDataTests
         var coffee = rows.Where(t => t.Amount == -350).ToList();
         Assert.Equal(2, coffee.Count);
         Assert.All(coffee, t => Assert.Equal("Example Coffee Shop", t.Name));
-        Assert.Equal(new[] { "id:G-2026-10-COFFEE-A", "id:G-2026-10-COFFEE-B" }, coffee.Select(t => t.ExternalId).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "id:G-2026-10-COFFEE-A", "id:G-2026-10-COFFEE-B" }, coffee.Select(t => t.ExternalId).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Single(rows, t => t.Amount == -5210);
         Assert.Single(rows, t => t.Amount == -80000 && t.ExternalId == null);
         // No booking from the bank exists twice.
@@ -417,7 +417,7 @@ public sealed class BankDataTests
         Assert.NotNull(savings.LastSuccessAt);
         Assert.Empty(await w.TransactionsAsync(giro.LinkedAccountId!.Value));
         Assert.Equal(10, (await w.TransactionsAsync(savings.LinkedAccountId!.Value)).Count);
-        Assert.Contains("temporarily", (await w.AccountAsync(giro.LinkedAccountId!.Value)).Error, StringComparison.Ordinal);
+        Assert.Contains("temporarily", (await w.AccountAsync(giro.LinkedAccountId.Value)).Error, StringComparison.Ordinal);
         Assert.Contains("temporarily", (await w.For(BankWorld.Alice).GetLoginAsync(id))!.LastError, StringComparison.Ordinal);
     }
 

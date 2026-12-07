@@ -84,9 +84,9 @@ public sealed partial class ScalableConnector
                 _ => throw new ConnectorException($"Unknown Scalable account {account.RemoteId}."),
             });
         }
-        catch (ScalableSessionExpiredException)
+        catch (ScalableSessionExpiredException ex)
         {
-            throw new ConnectorException("Scalable ended the session during the sync (UNAUTHENTICATED); the next sync logs in again.");
+            throw new ConnectorException("Scalable ended the session during the sync (UNAUTHENTICATED); the next sync logs in again.", ex);
         }
     }
 
@@ -161,9 +161,9 @@ public sealed partial class ScalableConnector
             }
             return ConnectorStep.Done<IReadOnlyList<RemoteStatement>>(result);
         }
-        catch (ScalableSessionExpiredException)
+        catch (ScalableSessionExpiredException ex)
         {
-            throw new ConnectorException("Scalable ended the session while fetching documents (UNAUTHENTICATED); the next sync logs in again.");
+            throw new ConnectorException("Scalable ended the session while fetching documents (UNAUTHENTICATED); the next sync logs in again.", ex);
         }
     }
 

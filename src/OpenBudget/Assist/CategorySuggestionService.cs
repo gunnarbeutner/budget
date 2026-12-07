@@ -236,7 +236,7 @@ public sealed partial class CategorySuggestionService
     /// <summary>Owners whose bookings may be sent: everybody who opted in, but nobody unless the asking user did.</summary>
     private async Task<HashSet<string>> AllowedOwnersAsync(CancellationToken ct)
     {
-        if (!await _settings.GetOptInAsync(ct)) return [];
+        if (!await _settings.GetOptInAsync(ct)) return [with(StringComparer.Ordinal)];
         await using var db = await _system.CreateDbContextAsync(ct);
         return await _settings.OptedInAsync(await db.UserDataStates.AsNoTracking().Select(s => s.UserId).ToListAsync(ct), ct);
     }

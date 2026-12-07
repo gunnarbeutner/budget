@@ -75,7 +75,7 @@ internal sealed partial class FakeBaaderPortal : HttpMessageHandler
     public Dictionary<string, int> Downloads { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Documents whose download serves an HTML page instead of a PDF.</summary>
-    public HashSet<string> BrokenDownloads { get; } = [];
+    public HashSet<string> BrokenDownloads { get; } = [with(StringComparer.Ordinal)];
 
     /// <summary>The client the connector downloads storage links with (no portal session needed there).</summary>
     public BankHttpClient CreateClient() => new(jar => new CookieRedirectHandler(jar, this));

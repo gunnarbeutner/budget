@@ -55,7 +55,7 @@ public sealed class CloudFileSyncCoordinator : IDisposable
             if (_running.TryGetValue(userId, out var running) && !running.IsCompleted) return false;
             if (_lastStarted.TryGetValue(userId, out var last) && Now - last < _options.CheckInterval) return false;
             _lastStarted[userId] = Now;
-            _running[userId] = Task.Run(() => RunAsync(userId, force: false, null, _shutdown.Token));
+            _running[userId] = Task.Run(() => RunAsync(userId, force: false, null, _shutdown.Token), CancellationToken.None);
             return true;
         }
     }

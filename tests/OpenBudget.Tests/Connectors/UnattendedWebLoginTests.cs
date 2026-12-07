@@ -91,7 +91,7 @@ public sealed class UnattendedWebLoginTests
         var (result, page) = await RunAsync(host, Spec(totp: false), WebLoginUnattended.SignIn);
         Assert.True(result.NeedsUser);
         Assert.False(page.Filled.ContainsKey("#code"));
-        Assert.DoesNotContain("#verify", page.Clicked);
+        Assert.DoesNotContain("#verify", page.Clicked, StringComparer.Ordinal);
     }
 
     [Fact]

@@ -59,7 +59,7 @@ public sealed class AssistSettingsService
     {
         await using var db = await _system.CreateDbContextAsync(ct);
         var rows = await db.Users.AsNoTracking().Select(u => new { u.DisplayName, u.UserName }).ToListAsync(ct);
-        return rows.SelectMany(r => new[] { r.DisplayName, r.UserName }).Where(n => !string.IsNullOrWhiteSpace(n) && n!.Length >= 3).Select(n => n!).ToList();
+        return rows.SelectMany(r => new[] { r.DisplayName, r.UserName }).Where(n => !string.IsNullOrWhiteSpace(n) && n.Length >= 3).Select(n => n!).ToList();
     }
 
     /// <summary>The newest booking of the signed-in user exactly as it would be sent, or null without bookings.</summary>

@@ -57,7 +57,7 @@ public sealed partial class OrderEnrichmentService
         var names = await db.Accounts.AsNoTracking().Where(a => mapped.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.Name, ct);
         var counts = await db.ReceiptInvoices.AsNoTracking().Where(c => c.BankLoginId == loginId && c.PaymentMethodId != null)
             .GroupBy(c => c.PaymentMethodId!).Select(g => new { g.Key, All = g.Count(), Matched = g.Count(c => c.TransactionId != null) })
-            .ToDictionaryAsync(g => g.Key, ct);
+            .ToDictionaryAsync(g => g.Key, StringComparer.Ordinal, ct);
         return rows.Select(r => new InstrumentView(r.Id, r.Name, orders?.IsUnbookableInstrument(r.Name) == true, r.EnrichAccountId,
             r.EnrichAccountId is { } a ? names.GetValueOrDefault(a) : null,
             counts.TryGetValue(r.RemoteId, out var c) ? c.All : 0, counts.TryGetValue(r.RemoteId, out var m) ? m.Matched : 0)).ToList();

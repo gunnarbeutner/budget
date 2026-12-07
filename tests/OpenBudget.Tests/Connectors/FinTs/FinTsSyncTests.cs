@@ -149,7 +149,7 @@ public sealed class FinTsSyncTests
     {
         var options = FinTsHarness.Options;
         ConnectorRegistration[] registrations = [IngConnector.Registration(options), BaaderConnector.Registration(options), .. FinTsBanks.Registrations(options)];
-        Assert.Equal(["ing", "baader", "psd-nuernberg"], registrations.Select(r => r.ConnectorType));
+        Assert.Equal(["ing", "baader", "psd-nuernberg"], registrations.Select(r => r.ConnectorType), StringComparer.Ordinal);
         Assert.Equal(("50010517", "https://fints.ing.de/fints/"), (IngConnector.Config.Blz, IngConnector.Config.Url.ToString()));
         Assert.Equal(("70033100", "https://fints.baaderbank.de/"), (BaaderConnector.Config.Blz, BaaderConnector.Config.Url.ToString()));
         Assert.Equal(("76090900", "https://fints2.atruvia.de/cgi-bin/hbciservlet"), (FinTsBanks.PsdNuernberg.Blz, FinTsBanks.PsdNuernberg.Url.ToString()));

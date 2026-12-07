@@ -30,7 +30,7 @@ public class SaveBudgetAsyncTests
 
         var loaded = await t.Entries.GetBudgetAsync(created.Id);
         Assert.NotNull(loaded);
-        Assert.Equal(0, loaded!.Version);
+        Assert.Equal(0, loaded.Version);
 
         loaded.Name = "Revised";
         await t.Entries.SaveBudgetAsync(loaded, new[] { Entry(101, 75m) }, expectedVersion: 0);

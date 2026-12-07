@@ -83,7 +83,7 @@ public sealed class IngConnectorTests
         var status = await rig.SyncAsync(true, false);
         Assert.True(status.Succeeded, status.Error);
         // two devices and none remembered: the page is shown and the user picks one there
-        Assert.Contains("device choice: 2 devices, none remembered", rig.Browser.ShownToUser);
+        Assert.Contains("device choice: 2 devices, none remembered", rig.Browser.ShownToUser, StringComparer.Ordinal);
         Assert.Equal("tablet / Example Tablet", rig.Web.ChosenDevice);
         Assert.Equal(1, rig.Web.Count("POST /app/login/api/authenticate"));
         Assert.Equal(3, rig.Web.Count("/app/login/api/status")); // two "still waiting" polls, then the forward
@@ -193,7 +193,7 @@ public sealed class IngConnectorTests
         var filters = rig.Web.Filters.Count;
         Assert.True((await rig.SyncAsync(true, false)).Succeeded);
         Assert.True(rig.Web.Filters.Count > filters);
-        Assert.NotEqual("15.10.2025", rig.Web.Filters[^1].From);
+        Assert.NotEqual("15.10.2025", rig.Web.Filters[^1].From, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -289,7 +289,7 @@ public sealed class IngConnectorTests
         // Again, with a new document: only the new one (and the broken one, retried) is downloaded; the last year is enough now.
         rig.Web.Documents.Add(new FakeIng.Doc("giro-dec", 1, "Kontoauszug", "Girokonto 1234567 / DE00 0000 0000 0000 0000 11", new DateOnly(2026, 11, 8)));
         Assert.True((await rig.SyncAsync(false, true)).Succeeded);
-        Assert.Equal(["MONATE12", "MONATE12"], rig.Web.Ranges.Skip(firstPass));
+        Assert.Equal(["MONATE12", "MONATE12"], rig.Web.Ranges.Skip(firstPass), StringComparer.Ordinal);
         Assert.Equal(1, rig.Web.Downloads["giro-nov"]);
         Assert.Equal(1, rig.Web.Downloads["giro-dec"]);
         Assert.Equal(5, (await rig.Service.GetLoginStatementsAsync(rig.LoginId)).Count);
@@ -370,7 +370,7 @@ public sealed class IngConnectorTests
         await rig.Service.SetStatementsAsync(vl.Id, true, StatementsInterval.ManualOnly);
         var ranges = rig.Web.Ranges.Count;
         Assert.True((await rig.SyncAsync(false, true)).Succeeded);
-        Assert.Contains("DATUM", rig.Web.Ranges.Skip(ranges));
+        Assert.Contains("DATUM", rig.Web.Ranges.Skip(ranges), StringComparer.Ordinal);
         Assert.Equal(1, rig.Web.Downloads["vl-oct"]);
         Assert.Equal(1, rig.Web.Downloads["vl-2019"]);
         var list = await rig.Service.GetLoginStatementsAsync(rig.LoginId);
@@ -457,7 +457,7 @@ public sealed class IngConnectorTests
         await client.AttachAsync(browser, default);
         Assert.True(client.LoggedIn);
         Assert.Equal(new Uri("https://banking.ing.de/app/obligo"), Assert.Single(browser.Navigated));
-        Assert.Equal([FakeIng.GiroIban, FakeIng.VlIban, FakeIng.CreditIban], client.Accounts.Select(a => a.Iban));
+        Assert.Equal([FakeIng.GiroIban, FakeIng.VlIban, FakeIng.CreditIban], client.Accounts.Select(a => a.Iban), StringComparer.Ordinal);
 
         var ex = await Assert.ThrowsAsync<ConnectorException>(() => client.TransactionsAsync(FakeIng.VlIban, null, default));
         Assert.Contains("ended the web banking session", ex.Message, StringComparison.Ordinal);
@@ -495,7 +495,7 @@ public sealed class IngConnectorTests
         Assert.DoesNotContain("__COOKIE__", spec.WaitingScript, StringComparison.Ordinal);
         Assert.DoesNotContain("__PAUSE__", spec.WaitingScript, StringComparison.Ordinal);
         Assert.DoesNotContain(Pin, spec.Autofill!.ToString(), StringComparison.Ordinal);
-        Assert.Equal(IngWebClient.PasswordSelector, spec.Autofill!.PasswordSelector);
+        Assert.Equal(IngWebClient.PasswordSelector, spec.Autofill.PasswordSelector);
     }
 
     // ---- parsing pieces ----

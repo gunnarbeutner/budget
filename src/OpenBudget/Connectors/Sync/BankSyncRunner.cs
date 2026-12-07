@@ -474,7 +474,7 @@ public sealed class BankSyncRunner
             {
                 // nobody is there to answer: nothing is shown or asked, only a stored session may be reused
                 if (step.Challenge!.Kind != ChallengeKind.WebLogin || context.Unattended == null)
-                    return ConnectorStep.NeedsUser<T>(ConnectorStep.SilentReason(step.Challenge!));
+                    return ConnectorStep.NeedsUser<T>(ConnectorStep.SilentReason(step.Challenge));
                 var (silentAnswer, silentRejected, silentStop) = await RunUnattendedWebLoginAsync(step.Challenge, context, ct);
                 if (silentRejected != null) return ConnectorStep.Fail<T>(silentRejected, credentialsRejected: true);
                 if (silentStop != null) return ConnectorStep.NeedsUser<T>(silentStop);
@@ -726,10 +726,10 @@ public sealed class BankSyncRunner
                 var firstSync = link.LastSuccessAt == null;
                 if (link.SyncFloorUtc == null && firstSync)
                     link.SyncFloorUtc = since is { } s ? s.ToDateTime(TimeOnly.MinValue) : null;
-                await _transactions.ApplyAsync(db, account.Id, step.Value!, since, now, ct, markNew: !firstSync);
-                await DepotHistoryStore.RecordAsync(db, account, step.Value!, DateOnly.FromDateTime(_clock.GetLocalNow().DateTime), ct);
-                await ScheduledPaymentStore.ApplyAsync(db, account, step.Value!, now, ct);
-                link.ScheduledError = step.Value!.ScheduledError is { } scheduledError ? Truncate(scheduledError, 1000) : null;
+                await _transactions.ApplyAsync(db, account.Id, step.Value, since, now, ct, markNew: !firstSync);
+                await DepotHistoryStore.RecordAsync(db, account, step.Value, DateOnly.FromDateTime(_clock.GetLocalNow().DateTime), ct);
+                await ScheduledPaymentStore.ApplyAsync(db, account, step.Value, now, ct);
+                link.ScheduledError = step.Value.ScheduledError is { } scheduledError ? Truncate(scheduledError, 1000) : null;
                 if (link.ScheduledError != null)
                     _logger.LogWarning("Bank login {LoginId}: account link {LinkId}: standing orders not read: {Error}", login.Id, link.Id, link.ScheduledError);
                 link.LastSuccessAt = now;
@@ -914,9 +914,9 @@ public sealed class BankSyncRunner
                 }
                 // each batch is kept before the next one is asked for
                 await db.SaveChangesAsync(ct);
-                if (connector is not IBatchedStatements { MoreStatements: true } batched || step.Value!.Count == 0) break;
+                if (connector is not IBatchedStatements { MoreStatements: true } batched || step.Value.Count == 0) break;
                 sink.Report(new SyncProgress(SyncStage.FetchingDocuments, stored,
-                    batched.StatementsTotal is { } total ? stored + total - step.Value!.Count : null));
+                    batched.StatementsTotal is { } total ? stored + total - step.Value.Count : null));
             }
         }
         catch (ConnectorException ex)

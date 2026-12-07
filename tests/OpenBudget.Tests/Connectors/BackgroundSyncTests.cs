@@ -87,7 +87,7 @@ public sealed class BackgroundSyncTests
         Assert.True(status.Succeeded, status.Error);
         var login = await StoredAsync(w, id);
         Assert.NotNull(login.LastBackgroundSyncAt);
-        Assert.Equal(login.LastBackgroundSyncAt!.Value, login.LastSyncAt!.Value, TimeSpan.FromSeconds(1));
+        Assert.Equal(login.LastBackgroundSyncAt.Value, login.LastSyncAt!.Value, TimeSpan.FromSeconds(1));
         Assert.Equal(SyncRunResult.Done, (await RunsAsync(w, id)).Last().Result);
     }
 

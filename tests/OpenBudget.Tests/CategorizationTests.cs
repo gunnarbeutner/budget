@@ -52,7 +52,7 @@ public sealed class CategorizationTests
 
         Assert.Equal(
             ["Haushalt › Lebensmittel", "Haushalt › Strom", "Freizeit › Café & Bäckerei", "Freizeit › Reisen", "Loose"],
-            data.Options.Select(o => o.Path));
+            data.Options.Select(o => o.Path), StringComparer.Ordinal);
         Assert.DoesNotContain(data.Options, o => o.Name.Length == 0);                 // the unnamed sentinel category
         Assert.Equal("Haushalt › Lebensmittel", data.Options.Single(o => o.Id == Id(101)).Path);
     }
@@ -353,7 +353,7 @@ public sealed class CategorizationTests
     [Fact]
     public void Namesakes_get_the_shortest_path_suffix_that_tells_them_apart()
     {
-        CategoryOption O(long id, string path) => new(id, path.Split(CategoryPickerLogic.PathSeparator)[^1], path, null);
+        static CategoryOption O(long id, string path) => new(id, path.Split(CategoryPickerLogic.PathSeparator)[^1], path, null);
         var labels = CategoryPickerLogic.ShortLabels(
         [
             O(1, "Mine › Online › Shop"),

@@ -22,8 +22,8 @@ internal sealed class FakeOpenbank : HttpMessageHandler
     public const string TokenMarker = "tok-secretvalue";
 
     private readonly Lock _lock = new();
-    private readonly HashSet<string> _accessTokens = [];
-    private readonly HashSet<string> _refreshTokens = [];
+    private readonly HashSet<string> _accessTokens = [with(StringComparer.Ordinal)];
+    private readonly HashSet<string> _refreshTokens = [with(StringComparer.Ordinal)];
     private int _counter;
 
     public const string SiteHost = "kunden.openbankpay.com";

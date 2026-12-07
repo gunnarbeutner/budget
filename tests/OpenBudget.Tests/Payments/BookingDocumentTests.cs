@@ -219,12 +219,12 @@ public sealed class BookingDocumentTests : IAsyncLifetime
     {
         var files = _rig.Host.Services.GetRequiredService<CloudFileService>();
         Assert.True(await Documents.CanPickAsync(_rig.Alice));
-        Assert.Equal(["Belege"], (await files.ListAsync(_rig.Alice, CloudFolder.Root, CloudFileService.IsDocumentFile)).Select(i => i.Name));
-        Assert.Equal(["Kopie", "Rechnungen"], (await files.ListAsync(_rig.Alice, new CloudFolder(AliceLibrary), CloudFileService.IsDocumentFile)).Select(i => i.Name));
+        Assert.Equal(["Belege"], (await files.ListAsync(_rig.Alice, CloudFolder.Root, CloudFileService.IsDocumentFile)).Select(i => i.Name), StringComparer.Ordinal);
+        Assert.Equal(["Kopie", "Rechnungen"], (await files.ListAsync(_rig.Alice, new CloudFolder(AliceLibrary), CloudFileService.IsDocumentFile)).Select(i => i.Name), StringComparer.Ordinal);
         Assert.Equal(["/Kopie/strom-kopie.pdf", "/Rechnungen/2026/strom.pdf"],
-            (await files.SearchAsync(_rig.Alice, CloudFolder.Root, "STROM", CloudFileService.IsDocumentFile)).Select(i => i.Path).Order(StringComparer.Ordinal));
+            (await files.SearchAsync(_rig.Alice, CloudFolder.Root, "STROM", CloudFileService.IsDocumentFile)).Select(i => i.Path).Order(StringComparer.Ordinal), StringComparer.Ordinal);
         Assert.Equal(["/Rechnungen/2026/strom.pdf"],
-            (await files.SearchAsync(_rig.Alice, new CloudFolder(AliceLibrary, "/Rechnungen"), "strom", CloudFileService.IsDocumentFile)).Select(i => i.Path));
+            (await files.SearchAsync(_rig.Alice, new CloudFolder(AliceLibrary, "/Rechnungen"), "strom", CloudFileService.IsDocumentFile)).Select(i => i.Path), StringComparer.Ordinal);
         Assert.Empty(await files.SearchAsync(_rig.Alice, CloudFolder.Root, "Depot", CloudFileService.IsDocumentFile));
         Assert.Empty(await files.SearchAsync(_rig.Alice, CloudFolder.Root, "bob", CloudFileService.IsDocumentFile));
     }

@@ -184,10 +184,10 @@ internal sealed class KrakenApi
             {
                 doc = JsonDocument.Parse(body);
             }
-            catch (JsonException)
+            catch (JsonException ex)
             {
                 if (response.StatusCode == HttpStatusCode.TooManyRequests) return (["EAPI:Rate limit exceeded"], default);
-                throw new ConnectorException($"Kraken answered {method} with HTTP {(int)response.StatusCode} and no JSON.");
+                throw new ConnectorException($"Kraken answered {method} with HTTP {(int)response.StatusCode} and no JSON.", ex);
             }
             using (doc)
             {

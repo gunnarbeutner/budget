@@ -155,7 +155,7 @@ public static class AccountTreeBuilder
 
     private static List<CurrencyAmount> SumOf(IEnumerable<BrowseAccountNode> accounts) =>
         accounts.Where(a => a.Balance.HasValue)
-            .GroupBy(a => string.IsNullOrWhiteSpace(a.Currency) ? "EUR" : a.Currency!, StringComparer.Ordinal)
+            .GroupBy(a => string.IsNullOrWhiteSpace(a.Currency) ? "EUR" : a.Currency, StringComparer.Ordinal)
             .Select(g => new CurrencyAmount(g.Key, g.Sum(a => a.Balance!.Value)))
             .OrderBy(c => c.Currency == "EUR" ? 0 : 1).ThenBy(c => c.Currency, StringComparer.Ordinal)
             .ToList();

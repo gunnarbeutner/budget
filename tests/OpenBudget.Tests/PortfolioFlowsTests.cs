@@ -43,7 +43,7 @@ public class PortfolioFlowsTests
         login.Accounts.Add(new BankLoginAccount { RemoteId = "cash2", Name = "Cash 2", LinkedAccountId = OtherBrokerCash });
         t.Db.BankLogins.Add(login);
 
-        Transaction Booking(long id, long account, DateTime day, long cents, long? peer = null, string? text = null, string? externalId = null) => new()
+        static Transaction Booking(long id, long account, DateTime day, long cents, long? peer = null, string? text = null, string? externalId = null) => new()
         {
             Id = id,
             OwnerUserId = TestDb.DefaultOwner,

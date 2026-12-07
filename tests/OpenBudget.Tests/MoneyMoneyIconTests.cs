@@ -105,7 +105,7 @@ public sealed class MoneyMoneyIconTests : IAsyncDisposable
 
         Assert.Equal(new MoneyMoneyIconBackfillResult(1, 1, 1, 1, 1), result);
         Assert.Contains(report, l => l.Contains("Renamed In MoneyMoney", StringComparison.Ordinal));
-        Assert.Contains("account bi-credit-card #2a7330: 1", report);
+        Assert.Contains("account bi-credit-card #2a7330: 1", report, StringComparer.Ordinal);
         await using var db = await _t.System.CreateDbContextAsync();
         Assert.Null(await db.Accounts.Where(a => a.Id == RowIds.Namespace(space, 1)).Select(a => a.Color).SingleAsync());
     }

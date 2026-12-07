@@ -92,7 +92,7 @@ public sealed class FinTsScenarioTests
         Assert.Empty(challenges);
         Assert.Equal(StepStatus.Done, step.Status);
         Assert.Equal(1, rig.Bank.SyncCount);
-        Assert.Equal(["999", "940", "940", "940"], rig.Server.Requests.Select(r => r.SecurityFunction));
+        Assert.Equal(["999", "940", "940", "940"], rig.Server.Requests.Select(r => r.SecurityFunction), StringComparer.Ordinal);
         Assert.Equal("HKIDNv2 HKVVBv3", SegmentNames(rig.Server.Requests[0]));
         Assert.Contains("HKSYNv3", SegmentNames(rig.Server.Requests[1]), StringComparison.Ordinal);
         Assert.Equal("HKEND", rig.Server.Requests[2].Segments[0].Name);
@@ -295,7 +295,7 @@ public sealed class FinTsScenarioTests
             var tan = p.Segments.Single(s => s.Name == "HKTAN");
             Assert.Equal(7, tan.Version);
             Assert.Equal("ORDER1", tan.Element(4));
-            Assert.Equal(["HKTAN"], p.Segments.Select(s => s.Name));
+            Assert.Equal(["HKTAN"], p.Segments.Select(s => s.Name), StringComparer.Ordinal);
         });
         Assert.NotEmpty(connector.ConnectorType);
         Assert.Single(await connector.ListAccountsAsync(default), a => a.Type == RemoteAccountType.Giro);
@@ -404,7 +404,7 @@ public sealed class FinTsScenarioTests
         var (step, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(account, null, a, default), _ => null);
 
         Assert.Equal(StepStatus.Done, step.Status);
-        Assert.Equal(["P1", "P2"], step.Value!.Transactions.Select(t => t.BankTransactionId));
+        Assert.Equal(["P1", "P2"], step.Value!.Transactions.Select(t => t.BankTransactionId), StringComparer.Ordinal);
         var requests = rig.Server.Requests.Where(r => r.Segments.Any(s => s.Name == "HKCAZ")).ToList();
         Assert.Equal(2, requests.Count);
         var second = requests[1].Segments.Single(s => s.Name == "HKCAZ");
@@ -483,7 +483,7 @@ public sealed class FinTsScenarioTests
         Assert.Equal(new DateOnly(2026, 10, 31), statement.Date);
         Assert.StartsWith("%PDF", System.Text.Encoding.Latin1.GetString(statement.Content), StringComparison.Ordinal);
         var requests = rig.Server.Requests.SelectMany(r => r.Segments).Where(s => s.Name == "HKEKA").ToList();
-        Assert.Equal(["2026", "2025"], requests.Select(r => r.Element(3)));
+        Assert.Equal(["2026", "2025"], requests.Select(r => r.Element(3)), StringComparer.Ordinal);
         Assert.All(requests, r => Assert.Equal("3", r.Element(1)));
         Assert.Equal(5, requests[0].Version);
 
@@ -538,8 +538,8 @@ public sealed class FinTsScenarioTests
         {
             var (connector, login, _) = await rig.LoginAsync(session, _ => null);
             Assert.Equal(StepStatus.Done, login.Status);
-            var account = (await connector.ListAccountsAsync(default)).Single(a => a.Type == RemoteAccountType.Giro);
-            var (step, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(account, since, a, default), _ => null);
+            var giro = (await connector.ListAccountsAsync(default)).Single(a => a.Type == RemoteAccountType.Giro);
+            var (step, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(giro, since, a, default), _ => null);
             return ((await connector.LogoutAsync(default))!, step.Value!);
         }
 
@@ -665,7 +665,7 @@ public sealed class FinTsScenarioTests
         var refresh = step.Value!;
         Assert.Null(refresh.ScheduledError);
         Assert.Equal([ScheduledPaymentKind.Standing, ScheduledPaymentKind.Scheduled], refresh.ScheduledKinds);
-        Assert.Equal(["SO-1", "SO-2", "T-1"], refresh.Scheduled!.Select(o => o.BankOrderId));
+        Assert.Equal(["SO-1", "SO-2", "T-1"], refresh.Scheduled!.Select(o => o.BankOrderId), StringComparer.Ordinal);
         Assert.Equal([ScheduledPaymentKind.Standing, ScheduledPaymentKind.Standing, ScheduledPaymentKind.Scheduled], refresh.Scheduled!.Select(o => o.Kind));
         Assert.Equal(-99.90m, refresh.Scheduled![2].Amount);
         Assert.Equal(2, refresh.Transactions.Count);

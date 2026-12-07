@@ -22,7 +22,7 @@ public sealed class IngPlansTests
 
         Assert.Equal("DE00000000000000000022", IngHtml.HeaderIban(html));
         var rows = IngHtml.PlanTable(html, incoming: false, Reference, Today)!;
-        Assert.Equal(["./auszahlplan_details?x=d0", "./auszahlplan_details?x=d1"], rows.Select(r => r.DetailsHref));
+        Assert.Equal(["./auszahlplan_details?x=d0", "./auszahlplan_details?x=d1"], rows.Select(r => r.DetailsHref), StringComparer.Ordinal);
         var plans = rows.Select(r => r.Plan).ToList();
         Assert.Equal(2, plans.Count);
         var p = plans[0];
@@ -31,7 +31,7 @@ public sealed class IngPlansTests
         Assert.Equal(("Erika Mustermann", "Auszahlung", Reference), (p.CounterpartyName, p.Purpose, p.CounterpartyIban));
         // a date already past moves on by the rhythm
         Assert.Equal((new DateOnly(2027, 1, 15), -250.50m, 3), (plans[1].NextDate, plans[1].Amount, plans[1].IntervalCount!.Value));
-        Assert.NotEqual(plans[0].BankOrderId, plans[1].BankOrderId);
+        Assert.NotEqual(plans[0].BankOrderId, plans[1].BankOrderId, StringComparer.Ordinal);
         Assert.StartsWith("web:", p.BankOrderId, StringComparison.Ordinal);
     }
 

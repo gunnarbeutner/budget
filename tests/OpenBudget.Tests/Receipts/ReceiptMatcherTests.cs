@@ -101,7 +101,7 @@ public sealed class ReceiptMatcherTests
     public void A_shop_is_added_by_registering_its_profile()
     {
         var bun = new ReceiptToMatch(1, 420, Delivered, Delivered, "kornblume");
-        ReceiptBooking Card(long id, int days, string name = "BROTPAY*Filiale 12", long cents = -420) => new(id, Delivered.AddDays(days), cents, name, null);
+        static ReceiptBooking Card(long id, int days, string name = "BROTPAY*Filiale 12", long cents = -420) => new(id, Delivered.AddDays(days), cents, name, null);
 
         Assert.Equal(10, ReceiptMatcher.Match([bun], [Card(10, 3)], profiles: WithBakery).Matches[1]);
         Assert.Equal(10, ReceiptMatcher.Match([bun], [Card(10, -1)], profiles: WithBakery).Matches[1]);

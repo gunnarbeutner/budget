@@ -162,7 +162,7 @@ public sealed class RemoteBrowserTests
         var second = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal("chrome-2", backend.Shown);
         Assert.Equal(second.Token, backend.ValidToken);
-        Assert.NotEqual(first.Token, second.Token);
+        Assert.NotEqual(first.Token, second.Token, StringComparer.Ordinal);
         Assert.True(screen.Authorize("lisa", id => id == "s2", out _));
         Assert.False(screen.Authorize("gunnar", _ => true, out _));
 
@@ -274,7 +274,7 @@ public sealed class RemoteBrowserTests
         // every launcher request carries the token; the DevTools endpoint is Chrome's own and needs none
         Assert.All(handler.Requests.Where(r => r.Path != "/json/version"), r => Assert.Equal("Bearer " + Token, r.Auth));
         Assert.Equal(["/browsers", "/json/version", "/front", "/browsers/" + chrome.Id + "?profile=1", "/browsers/" + chrome.Id, "/browsers/gone?profile=1", "/reset"],
-            handler.Requests.Select(r => r.Path));
+            handler.Requests.Select(r => r.Path), StringComparer.Ordinal);
     }
 
     [Fact]

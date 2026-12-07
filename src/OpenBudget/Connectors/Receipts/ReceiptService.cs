@@ -735,7 +735,7 @@ public sealed class ReceiptService
         var others = invoices.Where(r => r.OwnerUserId != user).Select(r => r.OwnerUserId).Distinct(StringComparer.Ordinal).ToList();
         if (others.Count > 0)
         {
-            var names = await db.Users.AsNoTracking().Where(u => others.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName ?? u.UserName ?? "?", ct);
+            var names = await db.Users.AsNoTracking().Where(u => others.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName ?? u.UserName ?? "?", StringComparer.Ordinal, ct);
             var owners = invoices.ToDictionary(r => r.Id, r => r.OwnerUserId);
             rows = rows.Select(r => r.IsOwn ? r : r with { OwnerName = names.GetValueOrDefault(owners[r.Id]) }).ToList();
         }

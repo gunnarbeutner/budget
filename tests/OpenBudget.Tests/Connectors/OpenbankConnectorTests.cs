@@ -261,7 +261,7 @@ public sealed class OpenbankConnectorTests
         Assert.False(spec.IsSuccess(new Uri("https://kunden.openbankpay.com/amazon/login"), cookies));
         Assert.False(spec.IsSuccess(new Uri("https://login.openbankpay.com/protocol/openid-connect/auth"), cookies));
         Assert.False(spec.IsSuccess(new Uri(Dashboard), bank.SignIn(withTokens: false)));
-        Assert.Contains("login.openbankpay.com", spec.CookieDomains);
+        Assert.Contains("login.openbankpay.com", spec.CookieDomains, StringComparer.Ordinal);
     }
 
     [Fact]

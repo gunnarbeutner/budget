@@ -47,7 +47,7 @@ public sealed class NoUsersMiddleware
         await context.Response.WriteAsync(
             $"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
             $"<title>{title}</title></head><body style=\"font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem\">" +
-            $"<h1>{title}</h1><p>{message}</p><pre><code>{command}</code></pre></body></html>");
+            $"<h1>{title}</h1><p>{message}</p><pre><code>{command}</code></pre></body></html>", context.RequestAborted);
     }
 
     private async Task<bool> HasUsersAsync(CancellationToken ct)

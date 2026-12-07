@@ -21,11 +21,11 @@
     </PackageReference>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.0" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
-    <PackageReference Include="PuppeteerSharp" Version="25.12.0" />
+    <PackageReference Include="PuppeteerSharp" Version="25.19.0" />
     <!-- Native SQLCipher only (no managed provider): MoneyMoneyCipher calls it directly to decrypt MoneyMoney databases. -->
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlcipher" Version="2.1.11" />
-    <PackageReference Include="Google.Protobuf" Version="3.28.3" />
-    <PackageReference Include="Grpc.Tools" Version="2.68.1">
+    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Grpc.Tools" Version="2.86.0">
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
   </ItemGroup>

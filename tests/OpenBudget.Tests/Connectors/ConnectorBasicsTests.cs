@@ -18,7 +18,7 @@ public sealed class ConnectorBasicsTests
         Assert.True(p.IsConfigured);
         var a = p.Encrypt("alice-pin-1234", "purpose");
         var b = p.Encrypt("alice-pin-1234", "purpose");
-        Assert.NotEqual(a, b);
+        Assert.NotEqual(a, b, StringComparer.Ordinal);
         Assert.DoesNotContain("alice-pin", a, StringComparison.Ordinal);
         Assert.True(p.TryDecrypt(a, "purpose", out var plain));
         Assert.Equal("alice-pin-1234", plain);
@@ -52,7 +52,7 @@ public sealed class ConnectorBasicsTests
         Assert.False(string.IsNullOrEmpty(p.ConfigurationProblem));
         Assert.Throws<InvalidOperationException>(() => p.Encrypt("x", "purpose"));
         Assert.False(p.TryDecrypt("v1:AAAA", "purpose", out _));
-        if (!string.IsNullOrEmpty(key)) Assert.DoesNotContain(key, p.ConfigurationProblem!, StringComparison.Ordinal);
+        if (!string.IsNullOrEmpty(key)) Assert.DoesNotContain(key, p.ConfigurationProblem, StringComparison.Ordinal);
     }
 
     [Fact]

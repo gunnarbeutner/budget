@@ -69,7 +69,7 @@ public sealed class McpApiHttpTests : IDisposable
             var row = await db.ApiTokens.SingleAsync();
             Assert.Equal(ApiTokenService.Hash(created.Token), row.TokenHash);
             Assert.Equal(64, row.TokenHash.Length);
-            Assert.NotEqual(created.Token, row.TokenHash);
+            Assert.NotEqual(created.Token, row.TokenHash, StringComparer.Ordinal);
             Assert.Equal(await UserIdAsync("alice"), row.OwnerUserId);
             Assert.Null(row.LastUsedAt);
             Assert.NotNull(row.ExpiresAt);
@@ -82,7 +82,7 @@ public sealed class McpApiHttpTests : IDisposable
 
         // Two tokens never collide.
         var second = await CreateTokenAsync("alice");
-        Assert.NotEqual(created.Token, second.Token);
+        Assert.NotEqual(created.Token, second.Token, StringComparer.Ordinal);
     }
 
     [Fact]
@@ -174,33 +174,33 @@ public sealed class McpApiHttpTests : IDisposable
         using var bob = BearerClient((await CreateTokenAsync("bob")).Token);
 
         var aliceAccounts = Names((await GetJsonAsync(alice, "/api/mcp/v1/accounts")).Json.GetProperty("accounts"));
-        Assert.Contains("Giro Private", aliceAccounts);
-        Assert.DoesNotContain("Bob Giro", aliceAccounts);
+        Assert.Contains("Giro Private", aliceAccounts, StringComparer.Ordinal);
+        Assert.DoesNotContain("Bob Giro", aliceAccounts, StringComparer.Ordinal);
 
         var (_, bobJson) = await GetJsonAsync(bob, "/api/mcp/v1/accounts");
         var bobAccounts = Names(bobJson.GetProperty("accounts"));
-        Assert.Contains("Bob Giro", bobAccounts);
-        Assert.Contains("Giro Shared", bobAccounts);   // shared with bob
-        Assert.DoesNotContain("Giro Private", bobAccounts);
+        Assert.Contains("Bob Giro", bobAccounts, StringComparer.Ordinal);
+        Assert.Contains("Giro Shared", bobAccounts, StringComparer.Ordinal);   // shared with bob
+        Assert.DoesNotContain("Giro Private", bobAccounts, StringComparer.Ordinal);
         var shared = bobJson.GetProperty("accounts").EnumerateArray().Single(a => a.GetProperty("name").GetString() == "Giro Shared");
         Assert.Equal("shared", shared.GetProperty("ownership").GetString());
 
         var bobBalances = Names((await GetJsonAsync(bob, "/api/mcp/v1/balances")).Json.GetProperty("balances"));
-        Assert.DoesNotContain("Giro Private", bobBalances);
+        Assert.DoesNotContain("Giro Private", bobBalances, StringComparer.Ordinal);
 
         var bobTx = (await GetJsonAsync(bob, "/api/mcp/v1/transactions?limit=500")).Json.GetProperty("transactions");
         var bobPayees = Names(bobTx, "payee");
-        Assert.Contains("Payee Shared", bobPayees);
-        Assert.Contains("Payee Bob", bobPayees);
-        Assert.DoesNotContain("Payee Private", bobPayees);
+        Assert.Contains("Payee Shared", bobPayees, StringComparer.Ordinal);
+        Assert.Contains("Payee Bob", bobPayees, StringComparer.Ordinal);
+        Assert.DoesNotContain("Payee Private", bobPayees, StringComparer.Ordinal);
         // Asking for the private account by id finds nothing rather than an error.
         var (status, byId) = await GetJsonAsync(bob, $"/api/mcp/v1/transactions?accountId={AccessWorld.AccountPrivate}");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(0, byId.GetProperty("transactions").GetArrayLength());
 
         var alicePayees = Names((await GetJsonAsync(alice, "/api/mcp/v1/transactions")).Json.GetProperty("transactions"), "payee");
-        Assert.Contains("Payee Private", alicePayees);
-        Assert.DoesNotContain("Payee Bob", alicePayees);
+        Assert.Contains("Payee Private", alicePayees, StringComparer.Ordinal);
+        Assert.DoesNotContain("Payee Bob", alicePayees, StringComparer.Ordinal);
 
         var bobSpending = (await GetJsonAsync(bob, "/api/mcp/v1/spending/summary?from=2026-03-01&to=2026-03-31")).Json;
         var bobExpenses = bobSpending.GetProperty("totals").EnumerateArray().Single().GetProperty("expenses").GetDecimal();
@@ -208,10 +208,10 @@ public sealed class McpApiHttpTests : IDisposable
         Assert.True(bobExpenses < 500m, $"bob's expenses {bobExpenses} include alice's private booking");
 
         var bobBudgets = Names((await GetJsonAsync(bob, "/api/mcp/v1/budgets?year=2026")).Json.GetProperty("projects"), "projectName");
-        Assert.Contains("Shared", bobBudgets);
-        Assert.DoesNotContain("Alice Private", bobBudgets);
+        Assert.Contains("Shared", bobBudgets, StringComparer.Ordinal);
+        Assert.DoesNotContain("Alice Private", bobBudgets, StringComparer.Ordinal);
         var aliceBudgets = Names((await GetJsonAsync(alice, "/api/mcp/v1/budgets?year=2026")).Json.GetProperty("projects"), "projectName");
-        Assert.Contains("Alice Private", aliceBudgets);
+        Assert.Contains("Alice Private", aliceBudgets, StringComparer.Ordinal);
     }
 
     [Fact]

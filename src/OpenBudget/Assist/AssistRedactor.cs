@@ -123,14 +123,14 @@ public sealed partial class AssistRedactor
         var mandate = CategoryMatching.SepaKey(s.MandateReference) ?? CategoryMatching.SepaKey(tags.GetValueOrDefault("MREF"));
         var creditor = CategoryMatching.SepaKey(s.CreditorId) ?? CategoryMatching.SepaKey(tags.GetValueOrDefault("CRED"));
         var secrets = new[] { s.MandateReference, s.CreditorId, s.EndToEndReference, s.BankReference, s.CounterpartyBic, s.CounterpartyIban, mandate, creditor }
-            .Where(v => !string.IsNullOrWhiteSpace(v) && v!.Trim().Length >= 4).Select(v => v!.Trim()).ToList();
+            .Where(v => !string.IsNullOrWhiteSpace(v) && v.Trim().Length >= 4).Select(v => v!.Trim()).ToList();
         // The counterparty gets its token before any IBAN in the texts does.
-        var counterparty = string.IsNullOrWhiteSpace(s.CounterpartyIban) ? null : AccountToken(s.CounterpartyIban!);
+        var counterparty = string.IsNullOrWhiteSpace(s.CounterpartyIban) ? null : AccountToken(s.CounterpartyIban);
         return new AssistBooking(
             IdFor(s.Id),
             s.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             s.AmountCents / 100m,
-            string.IsNullOrWhiteSpace(s.Currency) ? "EUR" : s.Currency!,
+            string.IsNullOrWhiteSpace(s.Currency) ? "EUR" : s.Currency,
             CleanText(s.Name, secrets, 80),
             CleanPurpose(s.Purpose, secrets),
             CleanText(string.Join(" ", new[] { s.BookingText, s.TransactionCode is { Length: > 0 } c ? "GVC " + c : null }.Where(x => !string.IsNullOrWhiteSpace(x))), secrets, 60),

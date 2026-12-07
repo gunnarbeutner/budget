@@ -298,7 +298,7 @@ public sealed class StructureServiceTests
         await alice.MoveToAsync(StructureItemKind.Account, AccessWorld.AccountProperty, StructureItemKind.AccountGroup, Id(11), into: true);
         var accounts = await AccountsAsync(t);
         Assert.Equal((Id(11), 1L), accounts.Where(a => a.Id == AccessWorld.AccountProperty).Select(a => (a.Group!.Value, a.Sort!.Value)).Single());
-        Assert.Equal(["Savings box", "Banks"], (await alice.ListGroupsAsync(false, AccessWorld.Alice)).Select(g => g.Name).Reverse());
+        Assert.Equal(["Savings box", "Banks"], (await alice.ListGroupsAsync(false, AccessWorld.Alice)).Select(g => g.Name).Reverse(), StringComparer.Ordinal);
 
         // A category dropped on an account is ignored.
         await alice.MoveToAsync(StructureItemKind.Category, AccessWorld.SharedLeaf, StructureItemKind.Account, AccessWorld.AccountWp, into: false);
