@@ -220,6 +220,35 @@ public sealed class McpApiService
         return new McpBudgetList(year, result);
     }
 
+    /// <summary>
+    /// The category groups and categories the user sees (their own and their sharers'; the set the transactions
+    /// <c>category</c> filter resolves against), each in display order (sort, then name). A category's
+    /// <c>isTransfer</c> includes the flag of an ancestor group (<see cref="CategoryHierarchyService.TransferCategoryIds"/>);
+    /// its type is the base type, without per-project overrides.
+    /// </summary>
+    public async Task<McpCategoryList> GetCategoriesAsync(CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var groups = await db.CategoryGroups.AsNoTracking()
+            .Select(g => new { g.Id, g.Name, g.ParentGroupId, g.Sort, g.IsTransfer }).ToListAsync(ct);
+        var categories = await db.Categories.AsNoTracking()
+            .Select(c => new { c.Id, c.Name, c.GroupId, c.Type, c.Sort, c.IsTransfer }).ToListAsync(ct);
+        var transfers = CategoryHierarchyService.TransferCategoryIds(
+            groups.Select(g => (g.Id, g.ParentGroupId, g.IsTransfer)), categories.Select(c => (c.Id, c.GroupId, c.IsTransfer)));
+        return new McpCategoryList(
+            groups.OrderBy(g => g.Sort ?? long.MaxValue).ThenBy(g => g.Name ?? "", StringComparer.CurrentCultureIgnoreCase).ThenBy(g => g.Id)
+                .Select(g => new McpCategoryGroup(g.Id, g.Name ?? "", g.ParentGroupId, g.IsTransfer)).ToList(),
+            categories.OrderBy(c => c.Sort ?? long.MaxValue).ThenBy(c => c.Name ?? "", StringComparer.CurrentCultureIgnoreCase).ThenBy(c => c.Id)
+                .Select(c => new McpCategory(c.Id, c.Name ?? "", c.GroupId, CategoryTypeName(c.Type), transfers.Contains(c.Id))).ToList());
+    }
+
+    private static string? CategoryTypeName(long? type) => type switch
+    {
+        CategoryTypes.Expense => "expense",
+        CategoryTypes.Income => "income",
+        _ => null,
+    };
+
     private static async Task<List<Account>> VisibleAccountsAsync(BudgetDbContext db, CancellationToken ct) =>
         (await db.Accounts.AsNoTracking().Where(a => a.Type == null || a.Type != (long)AccountType.Group).ToListAsync(ct))
             .OrderBy(a => a.Closed).ThenBy(a => a.Sort ?? long.MaxValue).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
@@ -290,3 +319,6 @@ public sealed record McpProjectBudget(
     int ProjectId, string ProjectName, string Role, int BudgetId, string BudgetName, int Year, int FromMonth, int ToMonth,
     string Currency, decimal TotalBudget, decimal TotalActual, decimal TotalRemaining, IReadOnlyList<McpBudgetLine> Lines);
 public sealed record McpBudgetList(int Year, IReadOnlyList<McpProjectBudget> Projects);
+public sealed record McpCategoryGroup(long Id, string Name, long? ParentGroupId, bool IsTransfer);
+public sealed record McpCategory(long Id, string Name, long? GroupId, string? Type, bool IsTransfer);
+public sealed record McpCategoryList(IReadOnlyList<McpCategoryGroup> Groups, IReadOnlyList<McpCategory> Categories);

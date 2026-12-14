@@ -121,7 +121,7 @@ Newest first. Parameters, all optional:
 | `query` | Text in payee, purpose, comment, note or order items (umlaut-insensitive), or an amount (`42,50`, `-12`) — the app's search box. Max 200 characters. |
 | `from`, `to` | Booking date range, inclusive. |
 | `accountId` | One account (an id from `/accounts`; an account the user cannot see yields no rows). |
-| `category` | A category id, or the name of a category or category group (case-insensitive; a group covers everything below it). An unknown name yields no rows. |
+| `category` | A category id, or the name of a category or category group (case-insensitive; a group covers everything below it), as `/categories` lists them. An unknown name yields no rows. |
 | `limit` | Rows returned, default 50, at most 500 (larger values are capped). |
 
 Split bookings appear as their parts (`splitPart: true`); `pending` marks bookings not yet booked. `totalCount` is the
@@ -191,6 +191,26 @@ user's role in the project (`owner`, `editor`, `viewer`). Each line is a tracked
         { "id": 8589934700, "kind": "group", "name": "Food", "isIncome": false, "budget": 6600.00, "actual": 6012.10, "remaining": 587.90 }
       ]
     }
+  ]
+}
+```
+
+### `GET /api/mcp/v1/categories`
+
+The category groups and categories the user sees (their own and those of users sharing a project with them) — the
+names and ids the transactions `category` filter accepts. No parameters. Groups nest through `parentGroupId` (null at
+the top); a category's `groupId` is null when it has no group. `type` is the category's own type, `expense`,
+`income` or null (unset); per-project type overrides are not applied. A group's `isTransfer` is its own flag; a
+category's `isTransfer` is also true when a group above it is flagged — bookings in transfer categories don't count
+as spending. Both lists are in display order (sort, then name).
+
+```json
+{
+  "groups": [
+    { "id": 8589934700, "name": "Food", "parentGroupId": null, "isTransfer": false }
+  ],
+  "categories": [
+    { "id": 8589934792, "name": "Groceries", "groupId": 8589934700, "type": "expense", "isTransfer": false }
   ]
 }
 ```

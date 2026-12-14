@@ -109,6 +109,8 @@ public static class McpApiEndpoints
             return Results.Ok(await s.GetBudgetsAsync(year, ct));
         });
 
+        api.MapGet("/categories", (McpApiService s, CancellationToken ct) => s.GetCategoriesAsync(ct));
+
         // Anything else under the API answers in the API's own error format rather than the app's pages.
         api.Map("/{**rest}", () => Error(StatusCodes.Status404NotFound, "not_found", "No such endpoint."));
     }

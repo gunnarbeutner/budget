@@ -264,6 +264,62 @@ public sealed class McpApiHttpTests : IDisposable
     }
 
     [Fact]
+    public async Task Categories_list_the_visible_groups_and_categories_in_order_with_inherited_transfers()
+    {
+        await _host.SeedWorldAsync();
+        static long A(int row) => AccessWorld.Id(AccessWorld.SourceAlice, row);
+        var aliceId = await UserIdAsync("alice");
+        await using (var db = await _host.System.CreateDbContextAsync())
+        {
+            // A flagged transfer group with an unflagged sub-group: its category inherits the flag.
+            db.CategoryGroups.Add(new CategoryGroup { Id = A(300), OwnerUserId = aliceId, Name = "Transfers", Sort = 1, IsTransfer = true });
+            db.CategoryGroups.Add(new CategoryGroup { Id = A(301), OwnerUserId = aliceId, Name = "Savings moves", ParentGroupId = A(300), Sort = 1 });
+            db.Categories.Add(new Category { Id = A(310), OwnerUserId = aliceId, Name = "To savings", GroupId = A(301), Sort = 2 });
+            db.Categories.Add(new Category { Id = A(311), OwnerUserId = aliceId, Name = "Card payoff", Sort = 2, IsTransfer = true });
+            db.Categories.Add(new Category { Id = A(312), OwnerUserId = aliceId, Name = "Salary", Sort = 1, Type = CategoryTypes.Income });
+            await db.SaveChangesAsync();
+        }
+        using var alice = BearerClient((await CreateTokenAsync("alice")).Token);
+        using var bob = BearerClient((await CreateTokenAsync("bob")).Token);
+
+        var (status, json) = await GetJsonAsync(alice, "/api/mcp/v1/categories");
+        Assert.Equal(HttpStatusCode.OK, status);
+        // Sort first (unsorted last), then name; bob's categories stay hidden from alice.
+        Assert.Equal(["Savings moves", "Transfers", $"Group{AccessWorld.SharedGroup}"], Names(json.GetProperty("groups")));
+        Assert.Equal(["Salary", "Card payoff", "To savings", $"Leaf{AccessWorld.SharedLeaf}"], Names(json.GetProperty("categories")));
+
+        JsonElement Find(string list, string name) => json.GetProperty(list).EnumerateArray().Single(e => e.GetProperty("name").GetString() == name);
+        var transfers = Find("groups", "Transfers");
+        Assert.Equal(A(300), transfers.GetProperty("id").GetInt64());
+        Assert.Equal(JsonValueKind.Null, transfers.GetProperty("parentGroupId").ValueKind);
+        Assert.True(transfers.GetProperty("isTransfer").GetBoolean());
+        var savings = Find("groups", "Savings moves");
+        Assert.Equal(A(300), savings.GetProperty("parentGroupId").GetInt64());
+        Assert.False(savings.GetProperty("isTransfer").GetBoolean());   // a group's own flag only
+
+        var toSavings = Find("categories", "To savings");
+        Assert.Equal(A(301), toSavings.GetProperty("groupId").GetInt64());
+        Assert.True(toSavings.GetProperty("isTransfer").GetBoolean());   // inherited from Transfers
+        Assert.Equal(JsonValueKind.Null, toSavings.GetProperty("type").ValueKind);
+        var payoff = Find("categories", "Card payoff");
+        Assert.True(payoff.GetProperty("isTransfer").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, payoff.GetProperty("groupId").ValueKind);
+        Assert.Equal("income", Find("categories", "Salary").GetProperty("type").GetString());
+        var leaf = Find("categories", $"Leaf{AccessWorld.SharedLeaf}");
+        Assert.Equal(AccessWorld.SharedLeaf, leaf.GetProperty("id").GetInt64());
+        Assert.Equal(AccessWorld.SharedGroup, leaf.GetProperty("groupId").GetInt64());
+        Assert.Equal("expense", leaf.GetProperty("type").GetString());
+        Assert.False(leaf.GetProperty("isTransfer").GetBoolean());
+
+        // Bob shares a project with alice: he sees his own and hers.
+        var bobJson = (await GetJsonAsync(bob, "/api/mcp/v1/categories")).Json;
+        var bobCategories = Names(bobJson.GetProperty("categories"));
+        Assert.Contains($"Leaf{AccessWorld.Id(AccessWorld.SourceBob, 200)}", bobCategories, StringComparer.Ordinal);
+        Assert.Contains($"Leaf{AccessWorld.SharedLeaf}", bobCategories, StringComparer.Ordinal);
+        Assert.Contains($"Group{AccessWorld.Id(AccessWorld.SourceBob, 100)}", Names(bobJson.GetProperty("groups")), StringComparer.Ordinal);
+    }
+
+    [Fact]
     public async Task The_settings_page_lists_the_users_tokens_by_prefix_only()
     {
         await _host.SeedWorldAsync();
