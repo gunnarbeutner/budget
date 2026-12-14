@@ -201,6 +201,29 @@ public sealed class AmazonReceiptStoreTests
     }
 
     [Fact]
+    public async Task A_charge_listed_again_on_another_day_keeps_its_orders_items()
+    {
+        var (t, login) = await WorldAsync();
+        await using var _ = t;
+        const string order = "304-0000000-0000003";
+        var first = new OrderSourceResult([Charge(order, 0, -27.18m)],
+            [new RemoteOrder(order, Day, 27.18m, "EUR", [new RemoteOrderItem("Wool socks", 2, 9.59m, null, 0), new RemoteOrderItem("Scarf", 1, 8.00m, null, 0)])],
+            [], Day.AddDays(-30));
+        await SyncAsync(t, login, first);
+
+        // Amazon now lists the charge two days later; the order counts as read, so its details are not read again.
+        await SyncAsync(t, login, first with { Charges = [Charge(order, 2, -27.18m)], Orders = [] });
+
+        await using var db = await t.System.CreateDbContextAsync();
+        var receipt = await db.ReceiptInvoices.AsNoTracking().Include(r => r.Items).SingleAsync(r => r.OrderNumber == order);
+        Assert.Equal(Day.AddDays(2), DateOnly.FromDateTime(receipt.DeliveryDate!.Value));
+        Assert.NotNull(receipt.DetailsReadAt);
+        Assert.Equal(Day, DateOnly.FromDateTime(receipt.OrderDate!.Value));
+        Assert.Equal("Scarf|Wool socks", string.Join('|', receipt.Items.Where(i => i.Kind == ReceiptItemKind.Product).Select(i => i.Name).Order(StringComparer.Ordinal)));
+        Assert.DoesNotContain(order, await AmazonReceiptStore.UnreadOrdersAsync(db, login.Id, default), StringComparer.Ordinal);
+    }
+
+    [Fact]
     public async Task Points_become_a_credit_line_of_the_card_receipt_and_go_when_the_wallet_drops_them()
     {
         var (t, login) = await WorldAsync();

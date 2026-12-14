@@ -172,7 +172,7 @@ public static class AmazonReceiptStore
                 Assign(ofOrder, items, d.Date, d.Total is { } t ? Cents(t) : null, nowUtc, orderId);
             }
             else
-                Reassign(ofOrder, orderId);
+                Reassign(ofOrder, orderId, gone.Where(g => g.OrderNumbers.Contains(orderId, StringComparer.Ordinal)).ToList());
         }
         // A receipt of several orders is read once each of its orders was (in this sync or before).
         foreach (var s in stored.Where(s => s.OtherOrderNumbers != null && s.OrderNumbers.Any(touched.Contains)))
@@ -346,10 +346,14 @@ public static class AmazonReceiptStore
             .ThenBy(r => r.SourceKey, StringComparer.Ordinal).First();
     }
 
-    /// <summary>Gives an order's receipts their items again from what they carry (once its details were read), or just their totals.</summary>
-    private static void Reassign(List<ReceiptInvoice> ofOrder, string? orderId = null)
+    /// <summary>
+    /// Gives an order's receipts their items again from what they carry (once its details were read), or just their
+    /// totals. <paramref name="gone"/>: the order's receipts this sync removed (a charge Amazon now lists with another
+    /// day or amount); the details they carried still count, as the order is not read again.
+    /// </summary>
+    private static void Reassign(List<ReceiptInvoice> ofOrder, string? orderId = null, IReadOnlyList<ReceiptInvoice>? gone = null)
     {
-        var known = ofOrder.Where(o => o.DetailsReadAt != null).ToList();
+        var known = ofOrder.Concat(gone ?? []).Where(o => o.DetailsReadAt != null).ToList();
         // The order's day and total are on the receipts it comes first on.
         var own = known.FirstOrDefault(r => OrderIndex(r, orderId) == 0);
         if (known.Count > 0) Assign(ofOrder, ItemsOf(known, orderId), Day(own?.OrderDate), own?.OrderTotalCents, known.Max(o => o.DetailsReadAt)!.Value, orderId);
