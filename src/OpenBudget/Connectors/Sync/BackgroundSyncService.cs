@@ -104,7 +104,7 @@ public sealed class BackgroundSyncService : BackgroundService
             // Bookings and statements each follow their own schedule: a login whose bookings are not due (or never
             // run automatically) still fetches its statements when they are.
             var transactions = IsDue(login, now.UtcDateTime, _options);
-            var statements = login.Accounts.Where(a => RefreshPolicy.StatementsDue(a, now.UtcDateTime)).Select(a => a.Id).ToList();
+            var statements = DueStatements(login, registration, now.UtcDateTime);
             if (!transactions && statements.Count == 0) continue;
             if (_coordinator.IsBusy(login.Id)) continue;
             var request = new SyncRequest(login.Id, transactions, statements.Count > 0, statements, Background: true);
@@ -167,7 +167,7 @@ public sealed class BackgroundSyncService : BackgroundService
             {
                 if (login.NextBackgroundAttemptAt is { } next && now < next) continue;
                 if (_coordinator.IsBusy(login.Id)) continue;
-                var statements = login.Accounts.Where(a => RefreshPolicy.StatementsDue(a, now)).Select(a => a.Id).ToList();
+                var statements = DueStatements(login, registration, now);
                 var request = new SyncRequest(login.Id, true, statements.Count > 0, statements, Background: true);
                 if (_coordinator.LaunchBackground(userId, request, registration.FinTsBlz) == StartResult.Started)
                 {
@@ -200,6 +200,13 @@ public sealed class BackgroundSyncService : BackgroundService
         _logger.LogInformation("Background sync of bank login {LoginId} started after a payment.", loginId);
         return true;
     }
+
+    /// <summary>
+    /// The accounts whose statements are due, or none when the connector fetches statements only in syncs the owner starts:
+    /// the runner skips them in background runs, so counting them would start a run at every tick.
+    /// </summary>
+    private static List<int> DueStatements(BankLogin login, ConnectorRegistration registration, DateTime nowUtc) =>
+        registration.Background.Statements ? login.Accounts.Where(a => RefreshPolicy.StatementsDue(a, nowUtc)).Select(a => a.Id).ToList() : [];
 
     private static DateTime? Latest(DateTime? a, DateTime? b) => a is { } x && b is { } y ? (x > y ? x : y) : a ?? b;
 

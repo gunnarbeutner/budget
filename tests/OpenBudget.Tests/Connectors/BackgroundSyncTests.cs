@@ -230,6 +230,24 @@ public sealed class BackgroundSyncTests
     }
 
     [Fact]
+    public async Task Statements_a_connector_fetches_only_in_the_owners_syncs_start_no_background_run()
+    {
+        var registration = FakeBankConnector.Registration with
+        {
+            ConnectorType = "fake-foreground-statements",
+            Background = new BackgroundCapabilities(Statements: false),
+        };
+        await using var w = await BankWorld.CreateAsync(extras: new BankWorldExtras { Registrations = [registration] });
+        var id = (await w.For(BankWorld.Alice).CreateLoginAsync(registration.ConnectorType, "Fake", "demo", "1234", RefreshInterval.Never)).Id;
+        await w.SyncAsync(BankWorld.Alice, id, new SyncRequest(id, true, false));
+        await w.LinkAllAsync(BankWorld.Alice, id);
+        var giro = await w.RemoteAsync(BankWorld.Alice, id, FakeBankConnector.GiroId);
+        await w.For(BankWorld.Alice).SetStatementsAsync(giro.Id, true, StatementsInterval.Monthly);
+
+        Assert.Equal(0, await Scheduler(w).TickAsync(default));
+    }
+
+    [Fact]
     public async Task No_runs_in_quiet_hours()
     {
         await using var w = await BankWorld.CreateAsync();
