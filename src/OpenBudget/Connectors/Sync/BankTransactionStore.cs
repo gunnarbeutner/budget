@@ -212,7 +212,8 @@ public sealed class BankTransactionStore
         List<Transaction> existing, Func<long> nextId, DateTime nowUtc)
     {
         static CarryCandidate Candidate(Transaction t) => new(t.Amount, t.Timestamp, t.Name, t.BankReference, t.EndToEndReference);
-        var match = PendingCarryOver.Match(edits, added.Select(Candidate).ToList());
+        var today = ToTimestamp(DateOnly.FromDateTime(nowUtc));
+        var match = PendingCarryOver.Match(edits, added.Select(Candidate).ToList(), today);
         var targets = new Transaction?[edits.Count];
         for (var i = 0; i < edits.Count; i++) targets[i] = match[i] is { } c ? added[c] : null;
 
@@ -221,7 +222,7 @@ public sealed class BankTransactionStore
         {
             var earlier = existing.Where(t => t.Splitted == SplitState.Normal && t.CategorySetBy != TransactionCategorySource.Manual
                 && string.IsNullOrEmpty(t.Note) && !t.Checked && !receipts.Any(r => r.TransactionId == t.Id)).ToList();
-            var late = PendingCarryOver.Match(open.Select(i => edits[i]).ToList(), earlier.Select(Candidate).ToList());
+            var late = PendingCarryOver.Match(open.Select(i => edits[i]).ToList(), earlier.Select(Candidate).ToList(), today);
             for (var k = 0; k < open.Count; k++)
                 if (late[k] is { } c) targets[open[k]] = earlier[c];
         }

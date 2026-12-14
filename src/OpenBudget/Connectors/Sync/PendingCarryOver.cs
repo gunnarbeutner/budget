@@ -37,6 +37,8 @@ public sealed record CarryCandidate(long Cents, long Timestamp, string? Name, st
 /// Keeps the user's edits of pending bookings across syncs. A sync replaces all pending rows; before that the edits are
 /// taken (<see cref="Snapshot"/>) and afterwards each is moved to the new booking that is most likely the same one
 /// (<see cref="Match"/>): same sign, amount within max(1.00, 15 %), payee alike, date from 3 days before to 7 days after.
+/// A pending booking dated after the sync day carries the bank's expected booking date (ING dates card reservations a
+/// week or more ahead), so its window opens 3 days before the sync day instead.
 /// A shared bank reference or end-to-end id matches first; the rest pair up closest amount first, then closest date,
 /// each booking once. A split whose booking amount changed is scaled to the new amount (<see cref="Scale"/>) and flagged.
 /// The receipts linked to a pending booking move with it; a split such a receipt wrote moves too but stays the receipt's:
@@ -73,8 +75,11 @@ public static class PendingCarryOver
         return edits;
     }
 
-    /// <summary>For each edit, the index of the candidate it moves to, or null when none fits.</summary>
-    public static int?[] Match(IReadOnlyList<PendingEdit> edits, IReadOnlyList<CarryCandidate> candidates)
+    /// <summary>
+    /// For each edit, the index of the candidate it moves to, or null when none fits. <paramref name="today"/>: the sync
+    /// day (a timestamp), which opens the window of edits dated after it.
+    /// </summary>
+    public static int?[] Match(IReadOnlyList<PendingEdit> edits, IReadOnlyList<CarryCandidate> candidates, long? today = null)
     {
         var result = new int?[edits.Count];
         var taken = new bool[candidates.Count];
@@ -88,7 +93,7 @@ public static class PendingCarryOver
         {
             for (var c = 0; c < candidates.Count; c++)
             {
-                if (taken[c] || !SameReference(edits[e], candidates[c], shared) || !Fits(edits[e], candidates[c])) continue;
+                if (taken[c] || !SameReference(edits[e], candidates[c], shared) || !Fits(edits[e], candidates[c], today)) continue;
                 result[e] = c;
                 taken[c] = true;
                 break;
@@ -101,7 +106,7 @@ public static class PendingCarryOver
             if (result[e] != null) continue;
             for (var c = 0; c < candidates.Count; c++)
             {
-                if (taken[c] || !Fits(edits[e], candidates[c]) || !SimilarPayee(edits[e].Name, candidates[c].Name)) continue;
+                if (taken[c] || !Fits(edits[e], candidates[c], today) || !SimilarPayee(edits[e].Name, candidates[c].Name)) continue;
                 pairs.Add((e, c, Math.Abs(candidates[c].Cents - edits[e].Cents), Math.Abs(candidates[c].Timestamp - edits[e].Timestamp)));
             }
         }
@@ -128,13 +133,13 @@ public static class PendingCarryOver
     private static bool Usable(string? reference) =>
         !string.IsNullOrWhiteSpace(reference) && !string.Equals(reference, "NOTPROVIDED", StringComparison.OrdinalIgnoreCase);
 
-    private static bool Fits(PendingEdit e, CarryCandidate c)
+    private static bool Fits(PendingEdit e, CarryCandidate c, long? today)
     {
         if (Math.Sign(e.Cents) != Math.Sign(c.Cents)) return false;
         var tolerance = Math.Max(100, Math.Abs(e.Cents) * 15 / 100);
         if (Math.Abs(c.Cents - e.Cents) > tolerance) return false;
-        var shift = c.Timestamp - e.Timestamp;
-        return shift >= -3 * DaySeconds && shift <= 7 * DaySeconds;
+        var opens = today is { } d && d < e.Timestamp ? d : e.Timestamp;
+        return c.Timestamp - opens >= -3 * DaySeconds && c.Timestamp - e.Timestamp <= 7 * DaySeconds;
     }
 
     /// <summary>Legal forms and filler words that say nothing about who the payee is.</summary>

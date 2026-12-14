@@ -46,6 +46,19 @@ public sealed class PendingCarryOverTests
     }
 
     [Fact]
+    public void A_reservation_dated_ahead_matches_from_three_days_before_the_sync_day()
+    {
+        // The bank dates the reservation at its expected booking, a week after the sync; the booking arrives earlier.
+        var edit = Edit(-3500, "Example Salon City", T0 + (7 * Day));
+        Assert.Equal(0, PendingCarryOver.Match([edit], [Cand(-3500, "VISA EXAMPLE SALON", T0 - (2 * Day))], today: T0)[0]);
+        Assert.Equal(0, PendingCarryOver.Match([edit], [Cand(-3500, "VISA EXAMPLE SALON", T0 - (3 * Day))], today: T0)[0]);
+        Assert.Null(PendingCarryOver.Match([edit], [Cand(-3500, "VISA EXAMPLE SALON", T0 - (4 * Day))], today: T0)[0]);
+        Assert.Null(PendingCarryOver.Match([edit], [Cand(-3500, "VISA EXAMPLE SALON", T0 + (15 * Day))], today: T0)[0]);
+        // Without the sync day the reservation's own date bounds the window.
+        Assert.Null(PendingCarryOver.Match([edit], [Cand(-3500, "VISA EXAMPLE SALON", T0 - (2 * Day))])[0]);
+    }
+
+    [Fact]
     public void Two_similar_candidates_pair_up_closest_first_and_once_each()
     {
         var edits = new[] { Edit(-1000, "Example Kiosk", T0), Edit(-1200, "Example Kiosk", T0) };
