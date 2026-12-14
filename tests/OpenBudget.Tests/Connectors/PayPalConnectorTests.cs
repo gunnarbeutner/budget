@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenBudget.Connectors;
 using OpenBudget.Connectors.PayPal;
@@ -240,7 +241,8 @@ public sealed class PayPalConnectorTests
     [Fact]
     public async Task Nothing_new_on_the_activity_page_ends_the_sync_without_a_download()
     {
-        var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = ActivityHtml };
+        // The rows are read once PayPal's scripts filled them in.
+        var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = ActivityHtml, PlaceholderReads = 2 };
         var connector = await SignedInAsync(browser);
         connector.UseSyncHistory(History(0, "1AB23456CD7890123", "98765432EF1234567"));
         var account = Assert.Single(await connector.ListAccountsAsync(CancellationToken.None));
@@ -267,6 +269,17 @@ public sealed class PayPalConnectorTests
     }
 
     [Fact]
+    public async Task An_activity_page_that_ends_on_a_sign_in_page_is_unreadable_not_empty()
+    {
+        var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = ActivityHtml, ActivityRedirect = "/signin" };
+        var connector = await SignedInAsync(browser);
+        connector.UseSyncHistory(History(0, "1AB23456CD7890123", "98765432EF1234567"));
+        var account = Assert.Single(await connector.ListAccountsAsync(CancellationToken.None));
+        await connector.RefreshAsync(account, new DateOnly(2026, 10, 1), null, CancellationToken.None);
+        Assert.Equal(1, browser.Created);
+    }
+
+    [Fact]
     public async Task A_last_sync_older_than_the_limit_skips_the_quick_check()
     {
         var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = ActivityHtml };
@@ -288,7 +301,7 @@ public sealed class PayPalConnectorTests
 
     private static PayPalConnector Connector(PayPalOptions? options = null, Action<string>? progress = null) => new(
         new ConnectorContext(new BankHttpClient(), new FixedClock(new DateTimeOffset(2026, 11, 11, 12, 0, 0, TimeSpan.Zero)), NullLogger.Instance) { Progress = progress },
-        options ?? new PayPalOptions { BaseUri = new Uri("https://paypal.test/"), PollDelay = TimeSpan.Zero });
+        options ?? new PayPalOptions { BaseUri = new Uri("https://paypal.test/"), PollDelay = TimeSpan.Zero, QuickCheckRenderDelay = TimeSpan.Zero });
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
@@ -312,9 +325,39 @@ public sealed class PayPalConnectorTests
         public int ReleaseAfterCreated { get; set; } = 1;
         public string? ActivityPage { get; init; }
         public string? ActivityQuery { get; private set; }
+
+        /// <summary>How many reads of the loaded activity page still show the server's placeholders.</summary>
+        public int PlaceholderReads { get; init; }
+
+        /// <summary>Where loading the activity page ends up (a sign-in page when the session ended).</summary>
+        public string? ActivityRedirect { get; init; }
+
+        private Uri? _loaded;
+        private int _reads;
         private readonly Dictionary<(DateTime Start, DateTime End), int> _reports = [];
         public bool IsOpen => true;
-        public Task NavigateAsync(Uri url, CancellationToken ct) => Task.CompletedTask;
+        public Task NavigateAsync(Uri url, CancellationToken ct)
+        {
+            _loaded = url;
+            _reads = 0;
+            if (url.AbsolutePath == "/myaccount/activities") ActivityQuery = url.Query;
+            return Task.CompletedTask;
+        }
+
+        /// <summary>The loaded page as PayPal's scripts leave it: the activity list's rows are placeholders at first.</summary>
+        public Task<BrowserPage> PageAsync(CancellationToken ct)
+        {
+            if (_loaded?.AbsolutePath != "/myaccount/activities") return Task.FromResult(new BrowserPage(_loaded ?? new Uri("https://paypal.test/"), ""));
+            if (ActivityRedirect != null) return Task.FromResult(new BrowserPage(new Uri(_loaded, ActivityRedirect), "<html><body>Log in</body></html>"));
+            var html = ActivityPage ?? "";
+            if (_reads++ < PlaceholderReads) html = Placeholders(html);
+            return Task.FromResult(new BrowserPage(_loaded, html));
+        }
+
+        /// <summary>The rows as the server sends them: the ids, but none of the amounts and descriptions yet.</summary>
+        private static string Placeholders(string html) =>
+            Regex.Replace(html, "data-testid=\"(trans_overview_root_container|transaction_amount|transaction_description)\"", "class=\"shimmer\"");
+
         public Task<(bool Ok, string Reason)> RunAsync(string function, string argument, CancellationToken ct) => throw new NotSupportedException();
         public Task<Uri?> ResolveRedirectAsync(Uri url, CancellationToken ct) => Task.FromResult<Uri?>(null);
 
@@ -323,11 +366,6 @@ public sealed class PayPalConnectorTests
             var path = request.Url.AbsolutePath;
             if (path == "/reports/dlog" && request.Method == "GET")
                 return await Answer(200, "text/html", """<script id="server-data" type="application/json">{"_csrf":"csrf-1","locality":{"timezone":"Europe/Berlin"}}</script>""");
-            if (path == "/myaccount/activities" && request.Method == "GET")
-            {
-                ActivityQuery = request.Url.Query;
-                return await Answer(ActivityPage == null ? 404 : 200, "text/html", ActivityPage ?? "");
-            }
             Assert.Equal("POST", request.Method);
             Assert.Equal("csrf-1", request.Headers["X-CSRF-Token"]);
             Assert.Equal("XMLHttpRequest", request.Headers["X-Requested-With"]);

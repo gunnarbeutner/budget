@@ -36,8 +36,13 @@ public sealed class PayPalOptions
     /// <summary>How far back the account listing looks to find the balance currencies.</summary>
     public int ListingDays { get; init; } = 90;
 
-    /// <summary>The activity list, rendered by the server; the quick check reads it.</summary>
+    /// <summary>The activity list; the quick check loads it in the signed-in page and reads it once PayPal's scripts filled in its rows.</summary>
     public string ActivitiesPage { get; init; } = "myaccount/activities";
+
+    /// <summary>How often the loaded activity page is read until its rows are filled in, and the wait in between.</summary>
+    public int QuickCheckRenderAttempts { get; init; } = 15;
+
+    public TimeSpan QuickCheckRenderDelay { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>The quick check runs when the oldest last refresh of the linked accounts is at most this old.</summary>
     public int QuickCheckMaxAgeDays { get; init; } = 30;
@@ -66,7 +71,8 @@ public sealed class PayPalOptions
 /// <see cref="PayPalCsv.Map"/>.
 ///
 /// Quick check: when every linked account was refreshed within <see cref="PayPalOptions.QuickCheckMaxAgeDays"/>, the
-/// activity page is read for the days since shortly before that refresh, and its transaction ids are compared with the
+/// activity page is loaded in the signed-in page for the days since shortly before that refresh (the server sends its
+/// rows as placeholders that PayPal's scripts fill in, so the rendered page is read), and its transaction ids are compared with the
 /// ids the app already stores (<see cref="SyncHistory"/>). With nothing new and nothing pending (neither on the page
 /// nor stored), the sync ends without a download and the balances stay as they were. Otherwise, or when the page cannot
 /// be read, the download covers only the days since that point.
@@ -237,10 +243,26 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
             $"{_options.ActivitiesPage}?free_text_search=&start_date={from:yyyy-MM-dd}&end_date={Today:yyyy-MM-dd}&type=&status=&currency=&filter_id=&issuance_product_name=&asset_names=&asset_symbols="));
         _context.Progress?.Invoke("Checking PayPal activity");
         PayPalActivityList? page = null;
-        var response = await browser.GetAsync(url, "text/html", ct);
-        if (response.IsSuccess) page = PayPalActivityPage.Parse(response.Text);
+        BrowserPage? rendered = null;
+        try
+        {
+            await browser.NavigateAsync(url, ct);
+            for (var attempt = 0; attempt < _options.QuickCheckRenderAttempts && page == null; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(_options.QuickCheckRenderDelay, _context.Clock, ct);
+                rendered = await browser.PageAsync(ct);
+                // Anywhere but the activity list (a sign-in page, say) nothing is listed, which would read as nothing new.
+                if (!rendered.Url.AbsolutePath.StartsWith(url.AbsolutePath, StringComparison.OrdinalIgnoreCase)) break;
+                page = PayPalActivityPage.Parse(rendered.Html);
+            }
+        }
+        catch (ConnectorException ex)
+        {
+            Log.LogWarning(ex, "PayPal activity page could not be read.");
+        }
         var outcome = Decide(page, history, _options.QuickCheckMaxRows);
-        if (page == null) Log.LogWarning("PayPal activity page: HTTP {Status}, {Length} bytes, not readable.", response.Status, response.Body.Length);
+        if (page == null)
+            Log.LogWarning("PayPal activity page: {Length} bytes at {Path}, not readable.", rendered?.Html.Length ?? 0, rendered?.Url.AbsolutePath ?? "-");
         Log.LogInformation("PayPal quick check since {From}: {Rows} listed, {New} not stored, {Pending} pending on the page, {StoredPending} stored pending; {Outcome}.",
             from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), page?.Ids.Count ?? 0,
             page?.Ids.Count(id => !history.KnownTransactionIds.Contains(id)) ?? 0, page?.PendingIds.Count ?? 0, history.PendingCount, outcome);
