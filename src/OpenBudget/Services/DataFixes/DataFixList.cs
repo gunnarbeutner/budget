@@ -81,6 +81,14 @@ public static class DataFixList
                 c.Logger.LogInformation("Transfers: {Pairs} pairs of bookings between own accounts found.", paired);
             }),
 
+        new("2026-12-unsure-applied-suggestions",
+            "Bookings given a suggestion too unsure to show in the row go back to uncategorized",
+            async c =>
+            {
+                var cleared = await OpenBudget.Assist.CategorySuggestionService.UnapplyUnsureAsync(c.Db, c.CancellationToken);
+                c.Logger.LogInformation("Suggestions: {Cleared} bookings with an unsure applied suggestion are uncategorized again.", cleared);
+            }),
+
         // Last: these wait for configured secrets, and hold back the fixes after them until then.
         new("2026-11-background-defaults",
             "Logins added before background syncs defaulted on get that default once",

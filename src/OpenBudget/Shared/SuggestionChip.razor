@@ -68,7 +68,7 @@
 
 @code {
     /// <summary>Suggestions below this confidence stay out of the row and appear only in the category picker.</summary>
-    public const double InlineConfidence = 0.5;
+    public const double InlineConfidence = AssistTuning.InlineConfidence;
 
     [Parameter, EditorRequired] public TxCategorySuggestion Suggestion { get; set; } = null!;
     [Parameter] public EventCallback OnAccept { get; set; }

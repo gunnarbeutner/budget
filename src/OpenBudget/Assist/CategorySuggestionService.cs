@@ -185,7 +185,7 @@ public sealed partial class CategorySuggestionService
     /// <summary>
     /// Gives the project's uncategorized bookings their suggestion (<see cref="SuggestAsync"/>, the AI included) as
     /// <see cref="TransactionCategorySource.Suggested"/>: only for the project's owner, when they opted in to AI
-    /// suggestions. Bookings whose category the owner removed by hand, split suggestions and bookings the owner may not
+    /// suggestions, and only suggestions of at least <see cref="AssistTuning.InlineConfidence"/>. Bookings whose category the owner removed by hand, split suggestions and bookings the owner may not
     /// edit are left alone. Returns how many got a category.
     /// </summary>
     public async Task<int> ApplySuggestionsAsync(int projectId, CancellationToken ct = default)
@@ -196,7 +196,7 @@ public sealed partial class CategorySuggestionService
         if (owner == null || owner != db.Scope?.UserId) return 0;
 
         var result = await SuggestAsync(projectId, null, useAi: true, ct: ct);
-        var chosen = result.Suggestions.Where(s => s.CategoryId != null && s.Split == null).ToDictionary(s => s.TransactionId, s => s.CategoryId!.Value);
+        var chosen = result.Suggestions.Where(s => s.CategoryId != null && s.Split == null && s.Confidence >= AssistTuning.InlineConfidence).ToDictionary(s => s.TransactionId, s => s.CategoryId!.Value);
         if (chosen.Count == 0) return 0;
         var rows = new List<Transaction>();
         foreach (var chunk in chosen.Keys.Chunk(500))
@@ -212,6 +212,26 @@ public sealed partial class CategorySuggestionService
         }
         await db.SaveChangesAsync(ct);
         return applied;
+    }
+
+    /// <summary>
+    /// Bookings that carry a suggestion below <see cref="AssistTuning.InlineConfidence"/> as their category go back to
+    /// uncategorized (the suggestion stays offered in the category picker). Returns how many.
+    /// </summary>
+    public static async Task<int> UnapplyUnsureAsync(BudgetDbContext db, CancellationToken ct)
+    {
+        var unsure = db.CategorySuggestions.IgnoreQueryFilters().Where(s => s.Confidence < AssistTuning.InlineConfidence);
+        var rows = await db.Transactions.IgnoreQueryFilters()
+            .Where(t => t.CategorySetBy == TransactionCategorySource.Suggested && t.CategoryId != null
+                && unsure.Any(s => s.TransactionId == t.Id && s.CategoryId == t.CategoryId))
+            .ToListAsync(ct);
+        foreach (var t in rows)
+        {
+            t.CategoryId = null;
+            t.CategorySetBy = TransactionCategorySource.Import;
+        }
+        await db.SaveChangesAsync(ct);
+        return rows.Count;
     }
 
     /// <summary>Where a booking's suggestion came from (source and rationale), when the current user sees the booking.</summary>

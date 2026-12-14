@@ -25,6 +25,12 @@ public static class AssistTuning
     public const double SureEnough = 0.75;
 
     /// <summary>
+    /// Category suggestions: shown in the booking rows and applied to uncategorized bookings after a sync only when at
+    /// least this sure; weaker ones are offered in the category picker only.
+    /// </summary>
+    public const double InlineConfidence = 0.5;
+
+    /// <summary>
     /// Category suggestions: a proposed rule may contradict at most this share of the categorized bookings it matches
     /// (rounded down, so a rule with fewer than 20 matches may contradict none).
     /// </summary>

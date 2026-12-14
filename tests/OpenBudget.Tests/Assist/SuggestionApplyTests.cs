@@ -145,6 +145,45 @@ public sealed partial class CategorySuggestionTests
     }
 
     [Fact]
+    public async Task A_suggestion_too_unsure_to_show_in_the_row_is_not_applied()
+    {
+        await using var t = await WorldAsync();
+        await OptInAsync(t, AccessWorld.Alice);
+        var s = For(t, AccessWorld.Alice, new FakeAssistClient(AnswerAllWith("Dining", confidence: 0.3)));
+
+        Assert.Equal(4, await s.Service.ApplySuggestionsAsync(AccessWorld.Shared));
+
+        Assert.Equal((null, TransactionCategorySource.Import), (await CategoriesAsync(t, 44))[44]);
+        // Still offered in the category picker.
+        var offered = await s.Service.SuggestAsync(AccessWorld.Shared, null, useAi: true);
+        Assert.Contains(offered.Suggestions, x => x.TransactionId == 44 && x.CategoryId == Dining);
+    }
+
+    [Fact]
+    public async Task Unsure_suggestions_applied_earlier_are_taken_back_and_the_rest_stays()
+    {
+        await using var t = await WorldAsync();
+        await OptInAsync(t, AccessWorld.Alice);
+        var s = For(t, AccessWorld.Alice, new FakeAssistClient(AnswerAllWith("Dining", confidence: 0.3)));
+        Assert.Equal(4, await s.Service.ApplySuggestionsAsync(AccessWorld.Shared));
+        await using (var db = await t.System.CreateDbContextAsync())
+        {
+            // As the applier did before it checked the confidence.
+            var row = await db.Transactions.SingleAsync(x => x.Id == 44);
+            row.CategoryId = Dining;
+            row.CategorySetBy = TransactionCategorySource.Suggested;
+            await db.SaveChangesAsync();
+        }
+
+        await using (var db = await t.System.CreateDbContextAsync())
+            Assert.Equal(1, await CategorySuggestionService.UnapplyUnsureAsync(db, default));
+
+        var rows = await CategoriesAsync(t, 40, 41, 42, 43, 44);
+        Assert.Equal((null, TransactionCategorySource.Import), rows[44]);
+        Assert.All(new long[] { 40, 41, 42, 43 }, id => Assert.Equal(TransactionCategorySource.Suggested, rows[id].SetBy));
+    }
+
+    [Fact]
     public async Task A_booking_the_ai_placed_nowhere_is_not_asked_about_again()
     {
         await using var t = await WorldAsync();

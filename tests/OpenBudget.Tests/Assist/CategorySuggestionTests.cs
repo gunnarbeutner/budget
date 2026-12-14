@@ -63,12 +63,12 @@ public sealed partial class CategorySuggestionTests
     }
 
     /// <summary>Answers every booking of the request with the category whose path ends in <paramref name="name"/>.</summary>
-    private static Func<AssistRequest, string?> AnswerAllWith(string name) => r =>
+    private static Func<AssistRequest, string?> AnswerAllWith(string name, double confidence = 0.7) => r =>
     {
         var handle = Regex.Match(r.SystemPrompt, @"^(c\d+) \| [^\n]*" + name, RegexOptions.Multiline).Groups[1].Value;
         var txs = Regex.Matches(r.UserContent, "\"tx\":\"(t\\d+)\"").Select(m => m.Groups[1].Value);
         return "{\"suggestions\":[" + string.Join(",", txs.Select(tx =>
-            $"{{\"tx\":\"{tx}\",\"categoryId\":\"{handle}\",\"confidence\":0.7,\"rationale\":\"Restaurant\",\"rule\":{{\"expression\":\"name:\\\"Unknown Shop\\\"\",\"scope\":\"payee\"}}}}")) + "]}";
+            $"{{\"tx\":\"{tx}\",\"categoryId\":\"{handle}\",\"confidence\":{confidence.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"rationale\":\"Restaurant\",\"rule\":{{\"expression\":\"name:\\\"Unknown Shop\\\"\",\"scope\":\"payee\"}}}}")) + "]}";
     };
 
     private static async Task OptInAsync(TestDb t, string user)
