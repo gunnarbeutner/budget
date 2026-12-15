@@ -225,6 +225,8 @@ public sealed class PayPalConnectorTests
     private static SyncHistory History(int pending = 0, params string[] known) =>
         new(new DateTime(2026, 11, 8, 6, 0, 0, DateTimeKind.Utc), known.ToHashSet(StringComparer.Ordinal), pending);
 
+    private static StoredBooking Booking(int day, long amount) => new(new DateOnly(2026, 11, day), amount);
+
     [Fact]
     public void The_decision_skips_only_when_every_listed_id_is_stored_and_nothing_is_pending()
     {
@@ -235,6 +237,9 @@ public sealed class PayPalConnectorTests
         Assert.Equal(PayPalConnector.QuickOutcome.Changed, PayPalConnector.Decide(page, History(1, "1AB23456CD7890123", "98765432EF1234567"), 50));
         Assert.Equal(PayPalConnector.QuickOutcome.Changed, PayPalConnector.Decide(PayPalActivityPage.Parse(PendingHtml), both, 50));
         Assert.Equal(PayPalConnector.QuickOutcome.Unreadable, PayPalConnector.Decide(null, both, 50));
+        // The page's days always hold a stored booking: a list without rows has not loaded.
+        Assert.Equal(PayPalConnector.QuickOutcome.Unreadable,
+            PayPalConnector.Decide(PayPalActivityPage.Parse("<html><body>No activity</body></html>"), both, 50));
         Assert.Equal(PayPalConnector.QuickOutcome.Unreadable, PayPalConnector.Decide(page, both, 2)); // possibly cut off
     }
 
@@ -256,7 +261,7 @@ public sealed class PayPalConnectorTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_new_id_or_an_unreadable_page_downloads_only_the_days_since_the_last_sync(bool readable)
+    public async Task A_new_id_or_an_unreadable_page_downloads_the_days_the_sync_asks_for(bool readable)
     {
         var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = readable ? ActivityHtml : "<html>changed layout</html><div data-testid=\"trans_overview_root_container\">" };
         var connector = await SignedInAsync(browser);
@@ -265,7 +270,57 @@ public sealed class PayPalConnectorTests
         var refresh = await connector.RefreshAsync(account, new DateOnly(2026, 10, 1), null, CancellationToken.None);
         Assert.Equal(StepStatus.Done, refresh.Status);
         Assert.Equal(1, browser.Created);
-        Assert.Equal("20261104230000", browser.StartUtc); // 2026-11-05, account midnight
+        Assert.Equal("20260930220000", browser.StartUtc); // 2026-10-01, account midnight
+    }
+
+    [Fact]
+    public void A_payment_without_a_funding_row_of_the_same_amount_is_unfunded()
+    {
+        var since = new DateOnly(2026, 11, 4);
+        Assert.Null(PayPalConnector.UnfundedPayment([Booking(5, -1234), Booking(5, 1234)], since, 2));
+        Assert.Null(PayPalConnector.UnfundedPayment([Booking(5, -1234), Booking(7, 1234)], since, 2));
+        Assert.Null(PayPalConnector.UnfundedPayment([Booking(1, -599)], since, 2)); // older than the funding days
+        Assert.Equal(Booking(5, -599), PayPalConnector.UnfundedPayment([Booking(5, -599), Booking(5, 1234)], since, 2));
+        Assert.Equal(Booking(5, -599), PayPalConnector.UnfundedPayment([Booking(5, -599), Booking(8, 599)], since, 2));
+        // One funding row funds one payment.
+        Assert.Equal(Booking(6, -599), PayPalConnector.UnfundedPayment([Booking(5, -599), Booking(6, -599), Booking(5, 599)], since, 2));
+    }
+
+    [Fact]
+    public async Task A_recent_payment_without_its_funding_row_downloads_without_the_quick_check()
+    {
+        var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = ActivityHtml };
+        var connector = await SignedInAsync(browser);
+        connector.UseSyncHistory(History(0, "1AB23456CD7890123", "98765432EF1234567") with { RecentBookings = [Booking(9, -599)] });
+        var account = Assert.Single(await connector.ListAccountsAsync(CancellationToken.None));
+        await connector.RefreshAsync(account, new DateOnly(2026, 11, 2), null, CancellationToken.None);
+        Assert.Null(browser.ActivityQuery);
+        Assert.Equal(1, browser.Created);
+        Assert.Equal("20261101230000", browser.StartUtc);
+    }
+
+    [Fact]
+    public async Task The_quick_check_reaches_back_to_the_newest_stored_booking_and_waits_for_its_rows()
+    {
+        var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = ActivityHtml, EmptyReads = 3 };
+        var connector = await SignedInAsync(browser);
+        connector.UseSyncHistory(History(0, "1AB23456CD7890123", "98765432EF1234567") with { RecentBookings = [Booking(1, -1234), Booking(1, 1234)] });
+        var account = Assert.Single(await connector.ListAccountsAsync(CancellationToken.None));
+        var refresh = await connector.RefreshAsync(account, new DateOnly(2026, 10, 25), null, CancellationToken.None);
+        Assert.Empty(refresh.Value!.Transactions);
+        Assert.Equal(0, browser.Created);
+        Assert.Contains("start_date=2026-11-01&end_date=2026-11-11", browser.ActivityQuery, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_activity_page_that_stays_empty_is_unreadable()
+    {
+        var browser = new ScriptedPayPal(EnglishCsv) { ActivityPage = ActivityHtml, EmptyReads = 100 };
+        var connector = await SignedInAsync(browser);
+        connector.UseSyncHistory(History(0, "1AB23456CD7890123", "98765432EF1234567"));
+        var account = Assert.Single(await connector.ListAccountsAsync(CancellationToken.None));
+        await connector.RefreshAsync(account, new DateOnly(2026, 11, 2), null, CancellationToken.None);
+        Assert.Equal(1, browser.Created);
     }
 
     [Fact]
@@ -329,6 +384,9 @@ public sealed class PayPalConnectorTests
         /// <summary>How many reads of the loaded activity page still show the server's placeholders.</summary>
         public int PlaceholderReads { get; init; }
 
+        /// <summary>How many reads of the loaded activity page show no list at all yet.</summary>
+        public int EmptyReads { get; init; }
+
         /// <summary>Where loading the activity page ends up (a sign-in page when the session ended).</summary>
         public string? ActivityRedirect { get; init; }
 
@@ -350,7 +408,9 @@ public sealed class PayPalConnectorTests
             if (_loaded?.AbsolutePath != "/myaccount/activities") return Task.FromResult(new BrowserPage(_loaded ?? new Uri("https://paypal.test/"), ""));
             if (ActivityRedirect != null) return Task.FromResult(new BrowserPage(new Uri(_loaded, ActivityRedirect), "<html><body>Log in</body></html>"));
             var html = ActivityPage ?? "";
-            if (_reads++ < PlaceholderReads) html = Placeholders(html);
+            var read = _reads++;
+            if (read < EmptyReads) html = "<html><body></body></html>";
+            else if (read - EmptyReads < PlaceholderReads) html = Placeholders(html);
             return Task.FromResult(new BrowserPage(_loaded, html));
         }
 

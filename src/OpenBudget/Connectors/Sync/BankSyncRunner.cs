@@ -828,11 +828,17 @@ public sealed class BankSyncRunner
         if (accounts.Count != ids.Count || accounts.Any(p => !string.Equals(p, connectorType, StringComparison.Ordinal))) return empty;
         var last = links.Min(l => l.LastSuccessAt!.Value);
         var from = new DateTimeOffset(DateTime.SpecifyKind(last, DateTimeKind.Utc)).AddDays(-overlapDays - 2).ToUnixTimeSeconds();
-        var external = await db.Transactions
-            .Where(t => t.AccountId != null && ids.Contains(t.AccountId.Value) && t.Booked && t.Timestamp >= from && t.ExternalId != null && t.ExternalId.StartsWith("id:"))
-            .Select(t => t.ExternalId!).ToListAsync(ct);
+        var booked = db.Transactions.Where(t => t.AccountId != null && ids.Contains(t.AccountId.Value) && t.Booked);
+        if (await booked.MaxAsync(t => (long?)t.Timestamp, ct) is { } newest && newest < from)
+            from = newest - newest % 86400;
+        var rows = await booked.Where(t => t.Timestamp >= from)
+            .Select(t => new { t.ExternalId, t.Timestamp, Amount = t.SplitOriginalAmount ?? t.Amount, t.Splitted }).ToListAsync(ct);
+        var known = rows.Where(r => r.ExternalId != null && r.ExternalId.StartsWith("id:", StringComparison.Ordinal))
+            .Select(r => r.ExternalId![3..]).ToHashSet(StringComparer.Ordinal);
+        var bookings = rows.Where(r => r.Amount != 0 && r.Splitted != SplitState.Child)
+            .Select(r => new StoredBooking(DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(r.Timestamp).UtcDateTime), r.Amount)).ToList();
         var pending = await db.Transactions.CountAsync(t => t.AccountId != null && ids.Contains(t.AccountId.Value) && !t.Booked, ct);
-        return new SyncHistory(last, external.Select(e => e[3..]).ToHashSet(StringComparer.Ordinal), pending);
+        return new SyncHistory(last, known, pending, bookings);
     }
 
     private static async Task RecordAccountErrorAsync(BudgetDbContext db, BankLoginAccount link, string message, List<string> errors, CancellationToken ct)

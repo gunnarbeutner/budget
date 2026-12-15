@@ -51,10 +51,18 @@ public interface IBatchedStatements
 /// What the app already holds for a login's linked accounts, handed to a connector after the login and before the account
 /// listing, so it can tell whether anything new happened. <see cref="LastSuccessUtc"/> is the oldest last successful
 /// refresh among the linked accounts; null when one of them was never refreshed, is not the connector's, or none is
-/// linked. <see cref="KnownTransactionIds"/> are the bank transaction ids stored for those
-/// accounts from a few days before that point on; <see cref="PendingCount"/> counts their stored pending rows.
+/// linked. <see cref="KnownTransactionIds"/> are the bank transaction ids stored for those accounts, and
+/// <see cref="RecentBookings"/> their booked rows, from a few days before that point on, or from the newest booked row
+/// when that is older; <see cref="PendingCount"/> counts their stored pending rows.
 /// </summary>
-public sealed record SyncHistory(DateTime? LastSuccessUtc, IReadOnlySet<string> KnownTransactionIds, int PendingCount);
+public sealed record SyncHistory(
+    DateTime? LastSuccessUtc, IReadOnlySet<string> KnownTransactionIds, int PendingCount, IReadOnlyList<StoredBooking>? RecentBookings = null)
+{
+    public IReadOnlyList<StoredBooking> RecentBookings { get; init; } = RecentBookings ?? [];
+}
+
+/// <summary>A booked row the app stores: its day and its amount in the account's currency (cents).</summary>
+public sealed record StoredBooking(DateOnly Date, long Amount);
 
 /// <summary>A connector that uses the <see cref="SyncHistory"/> of its login (to skip a slow download when nothing changed).</summary>
 public interface ISyncHistoryConsumer

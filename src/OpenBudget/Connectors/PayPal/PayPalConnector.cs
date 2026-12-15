@@ -47,8 +47,17 @@ public sealed class PayPalOptions
     /// <summary>The quick check runs when the oldest last refresh of the linked accounts is at most this old.</summary>
     public int QuickCheckMaxAgeDays { get; init; } = 30;
 
-    /// <summary>The quick check and its short download start this many days before that last refresh.</summary>
+    /// <summary>The quick check starts this many days before that last refresh.</summary>
     public int QuickCheckOverlapDays { get; init; } = 3;
+
+    /// <summary>
+    /// How long a payment may wait for its funding row (a bank or card deposit of the same amount). The activity page
+    /// does not list funding rows, so while a payment of these days has none, every sync downloads.
+    /// </summary>
+    public int FundingDays { get; init; } = 7;
+
+    /// <summary>How many days a funding row may lie apart from its payment.</summary>
+    public int FundingMatchDays { get; init; } = 2;
 
     /// <summary>An activity page with at least this many rows may be cut off and counts as unreadable.</summary>
     public int QuickCheckMaxRows { get; init; } = 50;
@@ -71,11 +80,14 @@ public sealed class PayPalOptions
 /// <see cref="PayPalCsv.Map"/>.
 ///
 /// Quick check: when every linked account was refreshed within <see cref="PayPalOptions.QuickCheckMaxAgeDays"/>, the
-/// activity page is loaded in the signed-in page for the days since shortly before that refresh (the server sends its
-/// rows as placeholders that PayPal's scripts fill in, so the rendered page is read), and its transaction ids are compared with the
-/// ids the app already stores (<see cref="SyncHistory"/>). With nothing new and nothing pending (neither on the page
-/// nor stored), the sync ends without a download and the balances stay as they were. Otherwise, or when the page cannot
-/// be read, the download covers only the days since that point.
+/// activity page is loaded in the signed-in page for the days since shortly before that refresh, or since the newest
+/// stored booking when that is older (the server sends its rows as placeholders that PayPal's scripts fill in, so the
+/// rendered page is read), and its transaction ids are compared with the ids the app already stores
+/// (<see cref="SyncHistory"/>). Its days always hold a stored booking, so a page that lists nothing has not loaded and
+/// counts as unreadable. With nothing new and nothing pending (neither on the page nor stored), the sync ends without a
+/// download and the balances stay as they were. The page does not list funding rows, though: while a payment of the
+/// last <see cref="PayPalOptions.FundingDays"/> has no stored funding row, the sync downloads without loading the page.
+/// A download covers the days the sync asks for.
 /// </summary>
 public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
 {
@@ -119,7 +131,7 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
     private DateOnly? _coveredFrom;
     private ReportingSession? _reporting;
     private SyncHistory? _history;
-    private QuickPlan? _quick;
+    private QuickOutcome? _quick;
 
     public PayPalConnector(ConnectorContext context, PayPalOptions options)
     {
@@ -211,7 +223,9 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
 
     // ---- quick check ----
 
-    public int HistoryOverlapDays => _options.QuickCheckOverlapDays;
+    // The stored rows reach back far enough to hold the quick check's days and every payment that may still wait for its
+    // funding row, together with that row.
+    public int HistoryOverlapDays => Math.Max(_options.QuickCheckOverlapDays, _options.FundingDays + _options.FundingMatchDays);
 
     public void UseSyncHistory(SyncHistory history) => _history = history;
 
@@ -222,23 +236,46 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
         Unreadable,
     }
 
-    /// <summary>The quick check's result: <see cref="From"/> is the first day it covered.</summary>
-    private sealed record QuickPlan(QuickOutcome Outcome, DateOnly From);
-
     /// <summary>Whether the listed activity holds anything the app does not have yet (see the class remarks).</summary>
     internal static QuickOutcome Decide(PayPalActivityList? page, SyncHistory history, int maxRows)
     {
-        if (page == null || page.Ids.Count >= maxRows) return QuickOutcome.Unreadable;
+        if (page == null || page.Ids.Count == 0 || page.Ids.Count >= maxRows) return QuickOutcome.Unreadable;
         if (page.PendingIds.Count > 0 || history.PendingCount > 0) return QuickOutcome.Changed;
         return page.Ids.All(history.KnownTransactionIds.Contains) ? QuickOutcome.NothingNew : QuickOutcome.Changed;
     }
 
-    private async Task<QuickPlan?> QuickCheckAsync(IBrowserFetcher browser, CancellationToken ct)
+    /// <summary>
+    /// The newest outgoing booking since <paramref name="since"/> without a funding row: an incoming booking of the same
+    /// amount at most <paramref name="matchDays"/> days apart. Null when every one has its funding row.
+    /// </summary>
+    internal static StoredBooking? UnfundedPayment(IReadOnlyList<StoredBooking> bookings, DateOnly since, int matchDays)
+    {
+        var incoming = bookings.Where(b => b.Amount > 0).ToList();
+        var used = new bool[incoming.Count];
+        StoredBooking? unfunded = null;
+        foreach (var payment in bookings.Where(b => b.Amount < 0 && b.Date >= since).OrderBy(b => b.Date))
+        {
+            var match = Enumerable.Range(0, incoming.Count).FirstOrDefault(i => !used[i] && incoming[i].Amount == -payment.Amount
+                && Math.Abs(incoming[i].Date.DayNumber - payment.Date.DayNumber) <= matchDays, -1);
+            if (match >= 0) used[match] = true;
+            else unfunded = payment;
+        }
+        return unfunded;
+    }
+
+    private async Task<QuickOutcome?> QuickCheckAsync(IBrowserFetcher browser, CancellationToken ct)
     {
         if (_history is not { LastSuccessUtc: { } last } history) return null;
         var lastDay = DateOnly.FromDateTime(last);
         if (lastDay < Today.AddDays(-_options.QuickCheckMaxAgeDays)) return null;
         var from = lastDay.AddDays(-_options.QuickCheckOverlapDays);
+        if (UnfundedPayment(history.RecentBookings, Today.AddDays(-_options.FundingDays), _options.FundingMatchDays) is { } payment)
+        {
+            Log.LogInformation("PayPal quick check: the payment of {Amount} cents on {Date} has no funding row yet; downloading.",
+                -payment.Amount, payment.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            return QuickOutcome.Changed;
+        }
+        if (history.RecentBookings.Count > 0 && history.RecentBookings.Max(b => b.Date) is var newest && newest < from) from = newest;
         var url = Url(FormattableString.Invariant(
             $"{_options.ActivitiesPage}?free_text_search=&start_date={from:yyyy-MM-dd}&end_date={Today:yyyy-MM-dd}&type=&status=&currency=&filter_id=&issuance_product_name=&asset_names=&asset_symbols="));
         _context.Progress?.Invoke("Checking PayPal activity");
@@ -247,7 +284,8 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
         try
         {
             await browser.NavigateAsync(url, ct);
-            for (var attempt = 0; attempt < _options.QuickCheckRenderAttempts && page == null; attempt++)
+            // The days hold a stored booking, so a list without rows is still loading.
+            for (var attempt = 0; attempt < _options.QuickCheckRenderAttempts && page is not { Ids.Count: > 0 }; attempt++)
             {
                 if (attempt > 0) await Task.Delay(_options.QuickCheckRenderDelay, _context.Clock, ct);
                 rendered = await browser.PageAsync(ct);
@@ -261,12 +299,12 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
             Log.LogWarning(ex, "PayPal activity page could not be read.");
         }
         var outcome = Decide(page, history, _options.QuickCheckMaxRows);
-        if (page == null)
+        if (page is not { Ids.Count: > 0 })
             Log.LogWarning("PayPal activity page: {Length} bytes at {Path}, not readable.", rendered?.Html.Length ?? 0, rendered?.Url.AbsolutePath ?? "-");
         Log.LogInformation("PayPal quick check since {From}: {Rows} listed, {New} not stored, {Pending} pending on the page, {StoredPending} stored pending; {Outcome}.",
             from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), page?.Ids.Count ?? 0,
             page?.Ids.Count(id => !history.KnownTransactionIds.Contains(id)) ?? 0, page?.PendingIds.Count ?? 0, history.PendingCount, outcome);
-        return new QuickPlan(outcome, from);
+        return outcome;
     }
 
     // ---- accounts ----
@@ -275,8 +313,17 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
     {
         var browser = _browser is { IsOpen: true } b ? b : throw new ConnectorException("The PayPal session has ended; please sync again.");
         _quick = await QuickCheckAsync(browser, ct);
-        if (_quick?.Outcome != QuickOutcome.NothingNew)
-            await EnsureRowsAsync(browser, _quick?.From ?? Today.AddDays(-_options.ListingDays), ct);
+        // After a quick check the refresh downloads the days the sync asks for, and its rows name any new currency for
+        // the next listing; without one, the listing downloads a longer span to find the currencies.
+        if (_quick == null) await EnsureRowsAsync(browser, Today.AddDays(-_options.ListingDays), ct);
+        var currencies = RememberCurrencies();
+        Log.LogInformation("PayPal: balance currencies {Currencies}.", string.Join(", ", currencies));
+        return currencies.Select(c => new RemoteAccount("paypal-" + c, "PayPal " + c, RemoteAccountType.Other, null, c)).ToList();
+    }
+
+    /// <summary>The primary currency, the ones listed before and those of the downloaded rows; stored in the session.</summary>
+    private SortedSet<string> RememberCurrencies()
+    {
         var currencies = new SortedSet<string>(StringComparer.Ordinal) { _options.PrimaryCurrency };
         if (_session.Values.TryGetValue(CurrenciesKey, out var known))
             currencies.UnionWith(known.Split(',', StringSplitOptions.RemoveEmptyEntries));
@@ -286,8 +333,7 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
             if (PayPalCsv.Map(_rows, c, null).Count > 0 || PayPalCsv.LatestBalance(_rows, c) is { } bal && bal != 0) currencies.Add(c);
         }
         _session.Values[CurrenciesKey] = string.Join(',', currencies);
-        Log.LogInformation("PayPal: balance currencies {Currencies}.", string.Join(", ", currencies));
-        return currencies.Select(c => new RemoteAccount("paypal-" + c, "PayPal " + c, RemoteAccountType.Other, null, c)).ToList();
+        return currencies;
     }
 
     // ---- balance and transactions ----
@@ -305,15 +351,14 @@ public sealed class PayPalConnector : IBankConnector, ISyncHistoryConsumer
             Log.LogInformation("PayPal: the browser session has ended; asking for a sign-in.");
             return ConnectorStep.Ask<AccountRefresh>(AskSignIn());
         }
-        if (_quick?.Outcome == QuickOutcome.NothingNew)
+        if (_quick == QuickOutcome.NothingNew)
         {
             Log.LogInformation("PayPal {Currency}: nothing new since the last sync; no download, the balance stays as it was.", account.Currency);
             return ConnectorStep.Done(new AccountRefresh(null, [], []));
         }
         var from = since ?? Today.AddYears(-_options.HistoryYears);
-        // After a quick check the stored rows are complete up to its first day; the download starts there.
-        if (_quick is { } quick && from < quick.From) from = quick.From;
         await EnsureRowsAsync(browser, from, ct);
+        RememberCurrencies();
         var transactions = PayPalCsv.Map(_rows, account.Currency, from);
         var balance = PayPalCsv.LatestBalance(_rows, account.Currency);
         Log.LogInformation("PayPal {Currency}: {Count} transactions since {Since}; balance {Known}.",
