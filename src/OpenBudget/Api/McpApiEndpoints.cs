@@ -66,24 +66,31 @@ public static class McpApiEndpoints
             if (!TryDate(q["from"], out var from)) return InvalidParameter("from");
             if (!TryDate(q["to"], out var to)) return InvalidParameter("to");
             if (from is { } f && to is { } t && t < f) return InvalidParameter("to", "'to' must not be before 'from'.");
-            long? accountId = null;
-            if (q["accountId"] is { Count: > 0 } rawAccount && !string.IsNullOrWhiteSpace(rawAccount))
-            {
-                if (!long.TryParse(rawAccount, NumberStyles.None, CultureInfo.InvariantCulture, out var a)) return InvalidParameter("accountId");
-                accountId = a;
-            }
-            var limit = McpApiService.DefaultLimit;
-            if (q["limit"] is { Count: > 0 } rawLimit && !string.IsNullOrWhiteSpace(rawLimit))
-            {
-                if (!int.TryParse(rawLimit, NumberStyles.None, CultureInfo.InvariantCulture, out limit) || limit < 1)
-                    return InvalidParameter("limit", $"'limit' must be between 1 and {McpApiService.MaxLimit}.");
-                limit = Math.Min(limit, McpApiService.MaxLimit);
-            }
+            if (!TryAccountId(q["accountId"], out var accountId)) return InvalidParameter("accountId");
+            if (!TryLimit(q["limit"], out var limit)) return InvalidParameter("limit", $"'limit' must be between 1 and {McpApiService.MaxLimit}.");
             var text = Trimmed(q["query"]);
             if (text is { Length: > 200 }) return InvalidParameter("query", "'query' is too long.");
             var filter = new McpTransactionFilter(text, from, to?.AddDays(1), accountId, Trimmed(q["category"]), limit);
             return Results.Ok(await s.SearchTransactionsAsync(filter, ct));
         });
+
+        api.MapGet("/documents", async (HttpRequest req, McpApiService s, CancellationToken ct) =>
+        {
+            var q = req.Query;
+            if (!TryDate(q["from"], out var from)) return InvalidParameter("from");
+            if (!TryDate(q["to"], out var to)) return InvalidParameter("to");
+            if (from is { } f && to is { } t && t < f) return InvalidParameter("to", "'to' must not be before 'from'.");
+            if (!TryAccountId(q["accountId"], out var accountId)) return InvalidParameter("accountId");
+            if (!TryLimit(q["limit"], out var limit)) return InvalidParameter("limit", $"'limit' must be between 1 and {McpApiService.MaxLimit}.");
+            var text = Trimmed(q["query"]);
+            if (text is { Length: > 200 }) return InvalidParameter("query", "'query' is too long.");
+            return Results.Ok(await s.ListDocumentsAsync(new McpDocumentFilter(text, from, to?.AddDays(1), accountId, limit), ct));
+        });
+
+        api.MapGet("/documents/{id:long}/file", async (long id, McpApiService s, CancellationToken ct) =>
+            await s.OpenDocumentAsync(id, ct) is { } file
+                ? Results.File(file.Path, "application/pdf", file.DownloadName)
+                : Error(StatusCodes.Status404NotFound, "not_found", "No such document."));
 
         api.MapGet("/spending/summary", async (HttpRequest req, McpApiService s, TimeProvider time, CancellationToken ct) =>
         {
@@ -117,6 +124,26 @@ public static class McpApiEndpoints
 
     private static string? Trimmed(Microsoft.Extensions.Primitives.StringValues value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.ToString().Trim();
+
+    /// <summary>An account id; missing → null.</summary>
+    private static bool TryAccountId(Microsoft.Extensions.Primitives.StringValues raw, out long? accountId)
+    {
+        accountId = null;
+        if (Trimmed(raw) is not { } text) return true;
+        if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return false;
+        accountId = id;
+        return true;
+    }
+
+    /// <summary>A row limit, default <see cref="McpApiService.DefaultLimit"/>; larger than the maximum is capped.</summary>
+    private static bool TryLimit(Microsoft.Extensions.Primitives.StringValues raw, out int limit)
+    {
+        limit = McpApiService.DefaultLimit;
+        if (Trimmed(raw) is not { } text) return true;
+        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out limit) || limit < 1) return false;
+        limit = Math.Min(limit, McpApiService.MaxLimit);
+        return true;
+    }
 
     /// <summary>An ISO-8601 date (<c>2026-03-01</c>); a full timestamp counts by its UTC date. Missing → null.</summary>
     internal static bool TryDate(Microsoft.Extensions.Primitives.StringValues raw, out DateTime? date)

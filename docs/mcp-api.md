@@ -5,7 +5,8 @@ connector. Each user creates a personal API token in OpenBudget and pastes it in
 gateway sends it as `Authorization: Bearer <token>`. A token reads exactly what its user sees in the app — their own
 accounts plus the accounts of projects shared with them — and cannot change anything.
 
-There are no bank connections, web logins, receipts, mail or statement downloads in this API, and no writes.
+There are no bank connections, web logins, receipts or mail in this API, and no writes. The bank's documents
+(statements, trade confirmations, tax certificates) can be listed and read.
 
 ## Configuration
 
@@ -214,3 +215,40 @@ as spending. Both lists are in display order (sort, then name).
   ]
 }
 ```
+
+### `GET /api/mcp/v1/documents`
+
+The documents the user sees in the app's Documents view: what the banks' postboxes delivered (account statements,
+trade confirmations, tax certificates, notices) and documents imported from MoneyMoney. Documents of an account are
+visible to everyone who sees the account; documents without an account only to their owner. Newest first.
+Parameters, all optional:
+
+| Parameter | Meaning |
+| --- | --- |
+| `accountId` | One account. Also lists the user's own documents without an account from the bank logins linked to it (a broker's tax certificates, say), as the account's page does. |
+| `query` | Text in the document's name (case-insensitive). Max 200 characters. |
+| `from`, `to` | Document date range, inclusive. |
+| `limit` | Rows returned, default 50, at most 500. |
+
+`account` is null for a document without an account; `source` then names the bank login (or the bank it was imported
+from). `addedAt` is when OpenBudget stored it. Documents are not linked to single bookings. `totalCount` is the number
+of matches before the limit.
+
+```json
+{
+  "documents": [
+    {
+      "id": 4711, "date": "2026-12-15", "name": "Wertpapierabrechnung Kauf",
+      "account": { "id": 85, "name": "Scalable-Capital-Depot" }, "source": "Scalable Capital",
+      "sizeBytes": 48213, "addedAt": "2026-12-16T05:10:02+00:00"
+    }
+  ],
+  "totalCount": 1,
+  "limit": 50
+}
+```
+
+### `GET /api/mcp/v1/documents/{id}/file`
+
+The document's PDF (`application/pdf`), for a document `/documents` lists; any other id answers `404 not_found`.
+The gateway extracts the text for the model.

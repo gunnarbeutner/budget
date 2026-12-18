@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using OpenBudget.Connectors.Sync;
 using OpenBudget.Models;
 using OpenBudget.Services;
 
@@ -23,6 +24,7 @@ public sealed class McpApiService
     private readonly ProjectService _projects;
     private readonly BudgetEntryService _budgetEntries;
     private readonly BudgetService _budgets;
+    private readonly BankStatementStore _statements;
     private readonly TimeProvider _time;
 
     public McpApiService(
@@ -32,6 +34,7 @@ public sealed class McpApiService
         ProjectService projects,
         BudgetEntryService budgetEntries,
         BudgetService budgets,
+        BankStatementStore statements,
         TimeProvider time)
     {
         _dbFactory = dbFactory;
@@ -40,6 +43,7 @@ public sealed class McpApiService
         _projects = projects;
         _budgetEntries = budgetEntries;
         _budgets = budgets;
+        _statements = statements;
         _time = time;
     }
 
@@ -242,6 +246,61 @@ public sealed class McpApiService
                 .Select(c => new McpCategory(c.Id, c.Name ?? "", c.GroupId, CategoryTypeName(c.Type), transfers.Contains(c.Id))).ToList());
     }
 
+    /// <summary>
+    /// The documents the user sees in the app (the bank's postbox documents: statements, trade confirmations, tax
+    /// certificates), newest first, through the user-scoped context, so <see cref="BankStatement"/>'s access rule applies:
+    /// documents of visible accounts plus the user's own account-less ones. With an account, also the account-less
+    /// documents of the user's bank logins linked to it, as the account's page lists them
+    /// (<see cref="BankLoginService.GetAccountLoginDocumentsAsync"/>).
+    /// </summary>
+    public async Task<McpDocumentList> ListDocumentsAsync(McpDocumentFilter filter, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var query = db.BankStatements.AsNoTracking();
+        if (filter.AccountId is { } accountId)
+        {
+            var loginIds = await db.BankLoginAccounts.AsNoTracking()
+                .Where(a => a.LinkedAccountId == accountId)
+                .Select(a => a.BankLoginId)
+                .Distinct()
+                .ToListAsync(ct);
+            query = query.Where(s => s.AccountId == accountId
+                || (s.AccountId == null && s.BankLoginId != null && loginIds.Contains(s.BankLoginId.Value)));
+        }
+        if (filter.FromUtc is { } from) query = query.Where(s => s.Date >= from);
+        if (filter.ToUtcExclusive is { } to) query = query.Where(s => s.Date < to);
+        var rows = await query
+            .Select(s => new { s.Id, s.Date, s.Name, s.AccountId, s.BankLoginId, s.Institution, s.SizeBytes, s.CreatedAt })
+            .ToListAsync(ct);
+        if (filter.Query is { Length: > 0 } text)
+            rows = rows.Where(r => r.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        var page = rows.OrderByDescending(r => r.Date).ThenByDescending(r => r.Id).Take(filter.Limit).ToList();
+
+        var accountIds = page.Where(r => r.AccountId != null).Select(r => r.AccountId!.Value).Distinct().ToList();
+        var accountNames = await db.Accounts.AsNoTracking().Where(a => accountIds.Contains(a.Id))
+            .ToDictionaryAsync(a => a.Id, a => a.Name ?? "", ct);
+        var pageLoginIds = page.Where(r => r.BankLoginId != null).Select(r => r.BankLoginId!.Value).Distinct().ToList();
+        var loginNames = await db.BankLogins.AsNoTracking().Where(l => pageLoginIds.Contains(l.Id))
+            .ToDictionaryAsync(l => l.Id, l => l.DisplayName, ct);
+        var items = page.Select(r => new McpDocument(
+                r.Id,
+                DateOnly.FromDateTime(r.Date),
+                r.Name,
+                r.AccountId is { } a ? new McpRef(a, accountNames.GetValueOrDefault(a, "")) : null,
+                r.BankLoginId is { } l && loginNames.TryGetValue(l, out var login) ? login : r.Institution,
+                r.SizeBytes,
+                new DateTimeOffset(DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc))))
+            .ToList();
+        return new McpDocumentList(items, rows.Count, filter.Limit);
+    }
+
+    /// <summary>The PDF of a document the user sees (as <see cref="ListDocumentsAsync"/> lists it), or null.</summary>
+    public async Task<(string Path, string DownloadName)?> OpenDocumentAsync(long id, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await BankLoginService.OpenStatementAsync(db, _statements, id, ct);
+    }
+
     private static string? CategoryTypeName(long? type) => type switch
     {
         CategoryTypes.Expense => "expense",
@@ -301,6 +360,8 @@ public sealed class McpApiService
 
 public sealed record McpTransactionFilter(string? Query, DateTime? FromUtc, DateTime? ToUtcExclusive, long? AccountId, string? Category, int Limit);
 
+public sealed record McpDocumentFilter(string? Query, DateTime? FromUtc, DateTime? ToUtcExclusive, long? AccountId, int Limit);
+
 public sealed record McpMoney(decimal Amount, string Currency);
 public sealed record McpRef(long Id, string Name);
 public sealed record McpAccount(long Id, string Name, string Type, string Currency, bool Closed, string Ownership);
@@ -322,3 +383,5 @@ public sealed record McpBudgetList(int Year, IReadOnlyList<McpProjectBudget> Pro
 public sealed record McpCategoryGroup(long Id, string Name, long? ParentGroupId, bool IsTransfer);
 public sealed record McpCategory(long Id, string Name, long? GroupId, string? Type, bool IsTransfer);
 public sealed record McpCategoryList(IReadOnlyList<McpCategoryGroup> Groups, IReadOnlyList<McpCategory> Categories);
+public sealed record McpDocument(long Id, DateOnly Date, string Name, McpRef? Account, string? Source, long SizeBytes, DateTimeOffset AddedAt);
+public sealed record McpDocumentList(IReadOnlyList<McpDocument> Documents, int TotalCount, int Limit);
