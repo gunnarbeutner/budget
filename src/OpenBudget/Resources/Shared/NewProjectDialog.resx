@@ -73,4 +73,6 @@
   <data name="Button_Create" xml:space="preserve">
     <value>Create</value>
   </data>
+  <data name="Group_Expenses" xml:space="preserve"><value>Expenses</value></data>
+  <data name="Group_Income" xml:space="preserve"><value>Income</value></data>
 </root>

@@ -1,11 +1,12 @@
 @using OpenBudget.Models
 @using OpenBudget.Services
 @inject ProjectService ProjectService
+@inject StructureService Structure
 @inject NavigationManager Navigation
 @inject IStringLocalizer<NewProjectDialog> L
 
 @* "New project" (project switcher, first-run welcome): name and optional description; the project belongs to its
-   creator. Creating opens the new project's Transactions. *@
+   creator and starts with an account group and expense and income category groups. Creating opens the new project's Transactions. *@
 
 <Modal Show="@Show" Title="@L["Title"]" OnClose="Close">
     <ChildContent>
@@ -52,6 +53,7 @@
         if (string.IsNullOrWhiteSpace(name)) return;
         busy = true;
         var created = await ProjectService.CreateProjectAsync(name.Trim(), description);
+        await Structure.CreateProjectGroupsAsync(created.Id, L["Group_Expenses"], L["Group_Income"]);
         await OnClose.InvokeAsync();
         Navigation.NavigateTo($"/projects/{created.Id}/browse");
     }

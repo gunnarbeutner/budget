@@ -60,8 +60,9 @@ public static class DefaultProjectAssigner
 
     /// <summary>
     /// Assigns every account and every top-level category group (directly under the hidden root) of
-    /// <paramref name="ownerId"/> to that user's default project, skipping what is already assigned there. Used when a
-    /// MoneyMoney import finishes; running it again adds nothing. Returns the number of assignments added.
+    /// <paramref name="ownerId"/> to that user's default project, skipping accounts already assigned there and
+    /// groups any project already has. Used when a MoneyMoney import finishes; running it again adds nothing. Returns
+    /// the number of assignments added.
     /// </summary>
     public static async Task<int> AssignImportedAsync(BudgetDbContext db, string ownerId, CancellationToken ct = default)
     {
@@ -79,7 +80,7 @@ public static class DefaultProjectAssigner
         var topLevel = await db.CategoryGroups
             .Where(g => g.OwnerUserId == ownerId && g.Id != root && (g.ParentGroupId == null || g.ParentGroupId == root))
             .Select(g => g.Id).ToListAsync(ct);
-        var assigned = await db.ProjectCategoryAssignments.Where(a => a.ProjectId == id).Select(a => a.CategoryId).ToListAsync(ct);
+        var assigned = await db.ProjectCategoryAssignments.Where(a => topLevel.Contains(a.CategoryId)).Select(a => a.CategoryId).ToListAsync(ct);
         foreach (var groupId in topLevel.Except(assigned))
         {
             db.ProjectCategoryAssignments.Add(new ProjectCategoryAssignment { ProjectId = id, CategoryId = groupId });

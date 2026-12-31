@@ -82,6 +82,7 @@
                             OnRename="@(n => structure?.RenameAsync(n) ?? Task.CompletedTask)"
                             CanDrag="@(n => structure?.CanDrag(n) ?? false)"
                             OnDrop="@(d => structure?.DropAsync(d) ?? Task.CompletedTask)"
+                            OnAddGroup="@(c => structure?.AddTopLevelGroupAsync(c) ?? Task.CompletedTask)"
                             @ref="rail" />
             <SidebarStructure @ref="structure" ProjectId="ProjectId" Tree="ownTree"
                               MenuPosition="() => rail?.MenuPosition ?? (200, 200)" OnChanged="ReloadOwnTreeAsync" />

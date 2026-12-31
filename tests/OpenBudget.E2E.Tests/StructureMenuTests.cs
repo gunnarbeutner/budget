@@ -73,6 +73,22 @@ public sealed class StructureMenuTests : EndToEndTestBase
     }
 
     [Test]
+    public async Task The_section_headings_add_top_level_groups()
+    {
+        await GoToAsync(BrowseUrl);
+        foreach (var (button, name) in new[] { ("tree-add-account-group", "Club accounts"), ("tree-add-category-group", "Club costs") })
+        {
+            await Sidebar.GetByTestId(button).ClickAsync();
+            var field = Sidebar.GetByTestId("tree-rename");
+            await Expect(field).ToBeFocusedAsync();
+            await field.FillAsync(name);
+            await field.PressAsync("Enter");
+            await Expect(Sidebar.GetByTestId("tree-rename")).ToHaveCountAsync(0);
+            await Expect(Sidebar.GetByText(name, new() { Exact = true })).ToBeVisibleAsync();
+        }
+    }
+
+    [Test]
     public async Task A_category_is_renamed_inline_and_recoloured_from_its_menu()
     {
         await GoToAsync(BrowseUrl);

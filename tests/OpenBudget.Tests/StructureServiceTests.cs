@@ -317,6 +317,95 @@ public sealed class StructureServiceTests
     }
 
     [Fact]
+    public async Task A_new_project_starts_with_an_account_group_and_expense_and_income_groups()
+    {
+        await using var t = await WorldAsync();
+        var view = t.ForUser(AccessWorld.Bob);
+        var project = await view.Projects.CreateProjectAsync("Club");
+        await For(t, AccessWorld.Bob).CreateProjectGroupsAsync(project.Id, "Expenses", "Income");
+
+        await using (var db = await t.System.CreateDbContextAsync())
+        {
+            var account = await db.AccountGroups.SingleAsync(g => g.OwnerUserId == AccessWorld.Bob && g.Name == "Club");
+            Assert.Null(account.ParentGroupId);
+            var assigned = (await db.ProjectCategoryAssignments.SingleAsync(a => a.ProjectId == project.Id)).CategoryId;
+            Assert.Equal("Club", (await db.CategoryGroups.SingleAsync(g => g.Id == assigned)).Name);
+            var children = await db.CategoryGroups.Where(g => g.ParentGroupId == assigned).OrderBy(g => g.Sort).ToListAsync();
+            Assert.Equal(["Expenses", "Income"], children.Select(g => g.Name), StringComparer.Ordinal);
+            var types = await db.CategoryTypeAssignments.Where(a => a.ProjectId == project.Id).ToDictionaryAsync(a => a.CategoryId, a => (a.ItemType, a.IsIncome));
+            Assert.Equal((CategoryItemType.Group, false), types[children[0].Id]);
+            Assert.Equal((CategoryItemType.Group, true), types[children[1].Id]);
+        }
+
+        // Without any account the groups are in the project's tree all the same.
+        var tree = (await t.ForUser(AccessWorld.Bob).Browse.GetTreeAsync(project.Id, 2026, 1, 12))!;
+        Assert.True(tree.CanAddGroups);
+        Assert.Contains(tree.AccountGroups, g => g is { Name: "Club", KeepEmpty: true });
+        Assert.Equal(["Expenses", "Income"], Assert.Single(tree.Categories).Children.Select(c => c.Name), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_groups_of_a_new_project_stay_out_of_the_default_project()
+    {
+        await using var t = await WorldAsync();
+        var projects = t.ForUser(AccessWorld.Bob).Projects;
+        var main = await projects.CreateProjectAsync("Main");
+        var club = await projects.CreateProjectAsync("Club");
+        await For(t, AccessWorld.Bob).CreateProjectGroupsAsync(club.Id, "Expenses", "Income");
+        await using var db = await t.System.CreateDbContextAsync();
+        foreach (var p in await db.Projects.Where(p => p.OwnerUserId == AccessWorld.Bob).ToListAsync()) p.IsDefaultForNewAccounts = p.Id == main.Id;
+        await db.SaveChangesAsync();
+
+        await DefaultProjectAssigner.AssignImportedAsync(db, AccessWorld.Bob);
+
+        var clubGroup = (await db.ProjectCategoryAssignments.SingleAsync(a => a.ProjectId == club.Id)).CategoryId;
+        Assert.False(await db.ProjectCategoryAssignments.AnyAsync(a => a.ProjectId == main.Id && a.CategoryId == clubGroup));
+    }
+
+    [Fact]
+    public async Task Top_level_groups_are_added_by_the_owner_only()
+    {
+        await using var t = await WorldAsync();
+        var alice = For(t, AccessWorld.Alice);
+        var accounts = await alice.CreateTopLevelAccountGroupAsync(AccessWorld.Shared, "Banks");
+        var categories = await alice.CreateTopLevelCategoryGroupAsync(AccessWorld.Shared, "Household");
+        await using (var db = await t.System.CreateDbContextAsync())
+        {
+            Assert.Null((await db.AccountGroups.SingleAsync(g => g.Id == accounts)).ParentGroupId);
+            Assert.True(await db.ProjectCategoryAssignments.AnyAsync(a => a.ProjectId == AccessWorld.Shared && a.CategoryId == categories));
+        }
+        // Bob edits the shared project but does not own its accounts and categories.
+        var bob = For(t, AccessWorld.Bob);
+        await Assert.ThrowsAsync<AccessDeniedException>(() => bob.CreateTopLevelAccountGroupAsync(AccessWorld.Shared, "Mine"));
+        await Assert.ThrowsAsync<AccessDeniedException>(() => bob.CreateTopLevelCategoryGroupAsync(AccessWorld.Shared, "Mine"));
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("Transfers", false)]
+    public async Task Only_a_nameless_first_row_is_the_hidden_root(string name, bool hidden)
+    {
+        await using var t = await WorldAsync();
+        var first = Id(1);
+        await using (var db = await t.System.CreateDbContextAsync())
+        {
+            var row = await db.CategoryGroups.SingleOrDefaultAsync(g => g.Id == first);
+            if (row == null)
+            {
+                row = new CategoryGroup { Id = first, OwnerUserId = AccessWorld.Alice };
+                db.CategoryGroups.Add(row);
+            }
+            (row.Name, row.ParentGroupId, row.IsTransfer) = (name, null, !hidden);
+            await db.SaveChangesAsync();
+        }
+        var alice = For(t, AccessWorld.Alice);
+        var id = await alice.CreateTopLevelCategoryGroupAsync(AccessWorld.Shared, "Household");
+        await using (var db = await t.System.CreateDbContextAsync())
+            Assert.Equal(hidden ? first : null, (await db.CategoryGroups.SingleAsync(g => g.Id == id)).ParentGroupId);
+        Assert.Equal(!hidden, (await alice.ListGroupsAsync(true, AccessWorld.Alice)).Exists(g => g.Id == first));
+    }
+
+    [Fact]
     public async Task New_groups_and_categories_get_a_colour_and_the_backfill_colours_the_rest_once()
     {
         await using var t = await WorldAsync();

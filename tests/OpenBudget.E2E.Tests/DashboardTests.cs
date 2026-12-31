@@ -59,6 +59,12 @@ public sealed class DashboardTests : EndToEndTestBase
         await Expect(Page.Locator("[data-testid=project-selector] .project-selector-name")).ToHaveTextAsync("Vacation Fund");
         await Page.Locator("[data-testid=project-selector] > summary").ClickAsync();
         await Expect(Page.GetByTestId("switcher-project").Filter(new() { HasText = "Vacation Fund" })).ToBeVisibleAsync();
+
+        // It starts with an account group of its name and category groups for expenses and income.
+        var sidebar = Page.GetByTestId("project-sidebar");
+        await Expect(sidebar.GetByTestId("tree-group").Filter(new() { HasText = "Vacation Fund" })).ToBeVisibleAsync();
+        await Expect(sidebar.GetByText("Expenses", new() { Exact = true })).ToBeVisibleAsync();
+        await Expect(sidebar.GetByText("Income", new() { Exact = true })).ToBeVisibleAsync();
     }
 
     [Test]

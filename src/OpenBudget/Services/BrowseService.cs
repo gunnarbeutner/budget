@@ -393,21 +393,17 @@ public class BrowseService
             }
         }
 
-        var groupSources = accountNodes.Count == 0
-            ? []
-            : await db.Accounts.AsNoTracking().Where(a => accountIds.Contains(a.Id)).Select(a => a.OwnerUserId).Distinct().ToListAsync(ct);
-        var accountGroups = new List<AccountGroupInfo>();
-        if (groupSources.Count > 0)
-        {
-            var rows = await db.AccountGroups.AsNoTracking().Where(g => groupSources.Contains(g.OwnerUserId)).ToListAsync(ct);
-            // Groups without any account (e.g. just created in the sidebar) still show, so they can be filled.
-            var filled = (await db.Accounts.AsNoTracking().Where(a => groupSources.Contains(a.OwnerUserId) && a.GroupId != null).Select(a => a.GroupId!.Value).Distinct().ToListAsync(ct))
-                .Concat(rows.Where(g => g.ParentGroupId != null).Select(g => g.ParentGroupId!.Value)).ToHashSet();
-            // Only the owner sees every account of a source, so only for them "no accounts visible" means empty.
-            var scope = _access == null ? null : await _access.GetAsync();
-            accountGroups.AddRange(rows.Select(g => new AccountGroupInfo(g.Id, g.ParentGroupId, g.Name ?? "", g.Sort,
-                !filled.Contains(g.Id) && (scope == null || scope.Owns(g.OwnerUserId)), g.Icon, g.Color)));
-        }
+        // The project owner's groups count without an account too: empty ones wait to be filled.
+        var groupSources = (await db.Accounts.AsNoTracking().Where(a => accountIds.Contains(a.Id)).Select(a => a.OwnerUserId).Distinct().ToListAsync(ct))
+            .Append(project.OwnerUserId).Distinct(StringComparer.Ordinal).ToList();
+        var scope = _access == null ? null : await _access.GetAsync();
+        var rows = await db.AccountGroups.AsNoTracking().Where(g => groupSources.Contains(g.OwnerUserId)).ToListAsync(ct);
+        // Groups without any account (e.g. just created in the sidebar) still show, so they can be filled.
+        var filled = (await db.Accounts.AsNoTracking().Where(a => groupSources.Contains(a.OwnerUserId) && a.GroupId != null).Select(a => a.GroupId!.Value).Distinct().ToListAsync(ct))
+            .Concat(rows.Where(g => g.ParentGroupId != null).Select(g => g.ParentGroupId!.Value)).ToHashSet();
+        // Only the owner sees every account of a source, so only for them "no accounts visible" means empty.
+        var accountGroups = rows.Select(g => new AccountGroupInfo(g.Id, g.ParentGroupId, g.Name ?? "", g.Sort,
+            !filled.Contains(g.Id) && (scope == null || scope.Owns(g.OwnerUserId)), g.Icon, g.Color)).ToList();
 
         // only the project's own accounts (another project's account of the same owner is that project's to-do);
         // a project without assigned accounts covers all of its owner's
@@ -427,6 +423,7 @@ public class BrowseService
             ToMonth = toMonth,
             Accounts = accountNodes,
             AccountGroups = accountGroups,
+            CanAddGroups = scope == null || scope.Owns(project.OwnerUserId),
             Categories = categoryNodes,
             UncategorizedCount = uncategorizedCount
         };

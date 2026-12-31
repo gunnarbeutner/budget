@@ -315,18 +315,103 @@ public sealed class StructureService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var sibling = await db.AccountGroups.FirstOrDefaultAsync(g => g.Id == siblingGroupId, ct) ?? throw NotFound();
         await RequireEditableAsync(db, sibling.OwnerUserId, ct);
-        var maxId = await db.AccountGroups.IgnoreQueryFilters().Where(g => g.OwnerUserId == sibling.OwnerUserId).MaxAsync(g => (long?)g.Id, ct);
-        var floor = RowIds.Namespace(await RowIds.IdSpaceAsync(db, sibling.OwnerUserId, ct), OwnRowBase);
-        var id = maxId is { } m && m >= floor ? m + 1 : floor;
-        var group = new AccountGroup { Id = id, OwnerUserId = sibling.OwnerUserId, Name = clean, ParentGroupId = sibling.ParentGroupId };
-        db.AccountGroups.Add(group);
-        var siblings = await AccountSiblingsAsync(db, sibling.OwnerUserId, sibling.ParentGroupId, ct);
-        var at = siblings.FindIndex(s => s.Kind == StructureItemKind.AccountGroup && s.Id == siblingGroupId) + 1;
-        siblings.Insert(at <= 0 ? siblings.Count : at, new Sibling(StructureItemKind.AccountGroup, id, null, clean, v => group.Sort = v));
-        Renumber(siblings);
+        var id = await AddAccountGroupAsync(db, sibling.OwnerUserId, sibling.ParentGroupId, siblingGroupId, clean, ct);
         await db.SaveChangesAsync(ct);
         Changed(sibling.OwnerUserId);
         return id;
+    }
+
+    // Adds a group under the parent, right after the given one or at the end; the caller saves.
+    private static async Task<long> AddAccountGroupAsync(BudgetDbContext db, string ownerId, long? parent, long? afterGroupId, string name, CancellationToken ct)
+    {
+        var maxId = await db.AccountGroups.IgnoreQueryFilters().Where(g => g.OwnerUserId == ownerId).MaxAsync(g => (long?)g.Id, ct);
+        var floor = RowIds.Namespace(await RowIds.IdSpaceAsync(db, ownerId, ct), OwnRowBase);
+        var id = maxId is { } m && m >= floor ? m + 1 : floor;
+        var group = new AccountGroup { Id = id, OwnerUserId = ownerId, Name = name, ParentGroupId = parent };
+        var siblings = await AccountSiblingsAsync(db, ownerId, parent, ct);
+        db.AccountGroups.Add(group);
+        var at = siblings.FindIndex(s => s.Kind == StructureItemKind.AccountGroup && s.Id == afterGroupId) + 1;
+        siblings.Insert(at <= 0 ? siblings.Count : at, new Sibling(StructureItemKind.AccountGroup, id, null, name, v => group.Sort = v));
+        Renumber(siblings);
+        return id;
+    }
+
+    /// <summary>A new top-level account group of the project's owner, at the end.</summary>
+    public async Task<long> CreateTopLevelAccountGroupAsync(int projectId, string name, CancellationToken ct = default)
+    {
+        var clean = CleanName(name);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var ownerId = await EditableProjectOwnerAsync(db, projectId, ct);
+        var id = await AddAccountGroupAsync(db, ownerId, null, null, clean, ct);
+        await db.SaveChangesAsync(ct);
+        Changed(ownerId);
+        return id;
+    }
+
+    /// <summary>A new top-level category group of the project's owner, at the end and assigned to the project.</summary>
+    public async Task<long> CreateTopLevelCategoryGroupAsync(int projectId, string name, CancellationToken ct = default)
+    {
+        var clean = CleanName(name);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var ownerId = await EditableProjectOwnerAsync(db, projectId, ct);
+        var group = await AddTopLevelCategoryGroupAsync(db, ownerId, projectId, clean, ct);
+        await db.SaveChangesAsync(ct);
+        Changed(ownerId, projects: true);
+        return group.Id;
+    }
+
+    /// <summary>
+    /// The groups a new project starts with: a top-level account group of the project's name (unless there is one), and a
+    /// category group of that name holding an expense and an income group, typed as such in the project.
+    /// </summary>
+    public async Task CreateProjectGroupsAsync(int projectId, string expensesName, string incomeName, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var ownerId = await EditableProjectOwnerAsync(db, projectId, ct);
+        var name = CleanName(await db.Projects.Where(p => p.Id == projectId).Select(p => p.Name).FirstAsync(ct));
+
+        var accountGroups = await AccountSiblingsAsync(db, ownerId, null, ct);
+        if (!accountGroups.Exists(s => s.Kind == StructureItemKind.AccountGroup && string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)))
+            await AddAccountGroupAsync(db, ownerId, null, null, name, ct);
+
+        var top = await AddTopLevelCategoryGroupAsync(db, ownerId, projectId, name, ct);
+        (string Name, bool Income)[] parts = [(CleanName(expensesName), false), (CleanName(incomeName), true)];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var id = top.Id + 1 + i;
+            db.CategoryGroups.Add(new CategoryGroup { Id = id, OwnerUserId = ownerId, Name = parts[i].Name, ParentGroupId = top.Id, Sort = i, Color = top.Color });
+            db.CategoryTypeAssignments.Add(new CategoryTypeAssignment { ProjectId = projectId, CategoryId = id, ItemType = CategoryItemType.Group, IsIncome = parts[i].Income });
+        }
+        await db.SaveChangesAsync(ct);
+        Changed(ownerId, projects: true);
+    }
+
+    private static async Task<string> EditableProjectOwnerAsync(BudgetDbContext db, int projectId, CancellationToken ct)
+    {
+        var ownerId = await db.Projects.Where(p => p.Id == projectId).Select(p => p.OwnerUserId).FirstOrDefaultAsync(ct) ?? throw NotFound();
+        await RequireEditableAsync(db, ownerId, ct);
+        return ownerId;
+    }
+
+    // Adds a category group at the end of the top level, assigned to the project; the caller saves.
+    private static async Task<CategoryGroup> AddTopLevelCategoryGroupAsync(BudgetDbContext db, string ownerId, int projectId, string name, CancellationToken ct)
+    {
+        var parent = await CategoryRootAsync(db, ownerId, ct);
+        var siblings = await CategorySiblingsAsync(db, ownerId, parent, ct);
+        var groupCount = await db.CategoryGroups.CountAsync(g => g.OwnerUserId == ownerId, ct);
+        var group = new CategoryGroup
+        {
+            Id = await NextOwnIdAsync(db, ownerId, ct),
+            OwnerUserId = ownerId,
+            Name = name,
+            ParentGroupId = parent,
+            Color = CategoryColors.Palette[groupCount % CategoryColors.Palette.Count].Key,
+        };
+        db.CategoryGroups.Add(group);
+        db.ProjectCategoryAssignments.Add(new ProjectCategoryAssignment { ProjectId = projectId, CategoryId = group.Id });
+        siblings.Add(new Sibling(StructureItemKind.CategoryGroup, group.Id, null, name, v => group.Sort = v));
+        Renumber(siblings);
+        return group;
     }
 
     // Categories and category groups share one id range per owner (the trees mix them under a parent).
@@ -420,6 +505,10 @@ public sealed class StructureService
                 if (kind == StructureItemKind.CategoryGroup && await IsSelfOrBelowAsync(db.CategoryGroups.Where(g => g.OwnerUserId == ownerId).Select(g => new { g.Id, g.ParentGroupId }).ToDictionaryAsync(g => g.Id, g => g.ParentGroupId, ct), id, cp))
                     throw new ArgumentException("A group cannot move into itself.", nameof(parentGroupId));
             }
+            else if (kind == StructureItemKind.Category)
+            {
+                throw new ArgumentException("A category needs a group.", nameof(parentGroupId));
+            }
         }
         else if (parentGroupId is { } pg)
         {
@@ -483,11 +572,12 @@ public sealed class StructureService
         return (found.OwnerUserId, found.Parent);
     }
 
-    // MoneyMoney's hidden root group (rowid 1) parents the top level of the category tree.
+    // MoneyMoney's hidden root group (rowid 1, without a name) parents the top level of the category tree. In some
+    // databases that row is an ordinary group with a name; the top level then has no parent.
     private static async Task<long?> CategoryRootAsync(BudgetDbContext db, string ownerId, CancellationToken ct)
     {
         var root = await RowIds.SentinelRootAsync(db, ownerId, ct);
-        return await db.CategoryGroups.AnyAsync(g => g.Id == root, ct) ? root : null;
+        return await db.CategoryGroups.AnyAsync(g => g.Id == root && (g.Name == null || g.Name == ""), ct) ? root : null;
     }
 
     private sealed record Sibling(StructureItemKind Kind, long Id, long? Sort, string Name, Action<long> SetSort);
@@ -511,7 +601,7 @@ public sealed class StructureService
     private static async Task<List<Sibling>> CategorySiblingsAsync(BudgetDbContext db, string ownerId, long? parent, CancellationToken ct)
     {
         var sentinels = (await RowIds.SentinelIdsAsync(db, ownerId, ct)).ToList();
-        var groups = await db.CategoryGroups.Where(g => g.OwnerUserId == ownerId && g.ParentGroupId == parent && !sentinels.Contains(g.Id)).ToListAsync(ct);
+        var groups = await db.CategoryGroups.Where(g => g.OwnerUserId == ownerId && g.ParentGroupId == parent && (!sentinels.Contains(g.Id) || (g.Name != null && g.Name != ""))).ToListAsync(ct);
         var categories = await db.Categories.Where(c => c.OwnerUserId == ownerId && c.GroupId == parent && !sentinels.Contains(c.Id)).ToListAsync(ct);
         return Ordered(groups.Select(g => new Sibling(StructureItemKind.CategoryGroup, g.Id, g.Sort, g.Name ?? "", v => g.Sort = v))
             .Concat(categories.Select(c => new Sibling(StructureItemKind.Category, c.Id, c.Sort, c.Name ?? "", v => c.Sort = v))));

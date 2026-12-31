@@ -531,6 +531,15 @@
         }
     }
 
+    /// <summary>Adds a top-level group of categories or accounts and starts naming it.</summary>
+    public Task AddTopLevelGroupAsync(bool categories) => RunAsync(async () =>
+    {
+        var name = L["New_Group"].Value;
+        RenamingNode = categories
+            ? new SidebarNode(SidebarNodeKind.CategoryGroup, await Structure.CreateTopLevelCategoryGroupAsync(ProjectId, name), name)
+            : new SidebarNode(SidebarNodeKind.AccountGroup, await Structure.CreateTopLevelAccountGroupAsync(ProjectId, name), name);
+    });
+
     private static BrowseCategoryNode? FindCategory(IEnumerable<BrowseCategoryNode>? nodes, long id)
     {
         foreach (var n in nodes ?? [])

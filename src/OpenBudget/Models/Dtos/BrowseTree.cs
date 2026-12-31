@@ -16,6 +16,8 @@ public class BrowseTree
     public List<BrowseAccountNode> Accounts { get; init; } = new();
     /// <summary>Account groups of the owners of <see cref="Accounts"/> (visible ones only); the rail prunes the empty ones.</summary>
     public List<AccountGroupInfo> AccountGroups { get; init; } = new();
+    /// <summary>Whether the viewer owns the project's accounts and categories and so may add top-level groups.</summary>
+    public bool CanAddGroups { get; init; }
     public List<BrowseCategoryNode> Categories { get; init; } = new();
     /// <summary>All-time count of the owner's uncategorized transactions (split parents excluded).</summary>
     public int UncategorizedCount { get; init; }

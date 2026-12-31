@@ -73,6 +73,7 @@
                             OnRename="OnRenameNodeAsync"
                             CanDrag="CanDragNode"
                             OnDrop="OnDropNodeAsync"
+                            OnAddGroup="@(c => _structure?.AddTopLevelGroupAsync(c) ?? Task.CompletedTask)"
                             @ref="_rail" />
         }
     </Rail>

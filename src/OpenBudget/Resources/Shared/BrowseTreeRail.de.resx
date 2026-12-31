@@ -106,4 +106,6 @@
   <data name="Ctx_Block_Syncing" xml:space="preserve"><value>Diese Verbindung wird bereits synchronisiert</value></data>
   <data name="Ctx_Block_NotListed" xml:space="preserve"><value>Die Bank führt dieses Konto nicht mehr</value></data>
   <data name="Ctx_Block_NoLinked" xml:space="preserve"><value>Kein Konto dieser Gruppe ist mit einer deiner Verbindungen verknüpft</value></data>
+  <data name="Tree_NewAccountGroup" xml:space="preserve"><value>Neue Kontogruppe</value></data>
+  <data name="Tree_NewCategoryGroup" xml:space="preserve"><value>Neue Kategoriengruppe</value></data>
 </root>
