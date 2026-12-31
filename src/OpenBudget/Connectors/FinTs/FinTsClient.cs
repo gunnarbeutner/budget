@@ -15,6 +15,10 @@ internal sealed partial class FinTsClient
 {
     public const string SystemIdKey = "fints.sysid";
     public const string TanMethodKey = "fints.tan";
+
+    /// <summary>The name of the user's TAN device, for methods that demand one; empty when the bank lists none.</summary>
+    public const string TanMediumKey = "fints.tanMedium";
+
     public const string BpdKey = "fints.bpd";
     public const string UpdKey = "fints.upd";
     public const string InventoryKeyPrefix = "fints.inv.";
@@ -32,6 +36,10 @@ internal sealed partial class FinTsClient
     private static readonly int[] ScaCodes = [3076, 30, 3955, 3956];
 
     private const string OneStep = "999";
+
+    /// <summary>The job a dialog opens for by default, and the one that lists the TAN devices (exempt from strong authentication).</summary>
+    private const string LoginJob = "HKIDN";
+    private const string MediaJob = "HKTAB";
     private const string CamtV2 = "urn:iso:std:iso:20022:tech:xsd:camt.052.001.02";
     private const int MaxPages = 50;
     private static readonly int[] BalanceVersions = [5, 6, 7];
@@ -40,6 +48,7 @@ internal sealed partial class FinTsClient
     private static readonly int[] CamtVersions = [1];
     private static readonly int[] DepotVersions = [5, 6];
     private static readonly int[] StatementVersions = [3, 4, 5];
+    private static readonly int[] MediaVersions = [4, 5];
 
     private static readonly HashSet<int> CredentialCodes = [9930, 9931, 9942, 3938];
 
@@ -55,6 +64,7 @@ internal sealed partial class FinTsClient
     private FinTsBankData _data = FinTsBankData.Empty;
     private string _systemId = "0";
     private string? _tanId;
+    private string? _tanMedium;
     private string _dialogId = "0";
     private int _messageNumber;
     private bool _dialogOpen;
@@ -119,6 +129,7 @@ internal sealed partial class FinTsClient
         var values = _session.Values;
         if (values.TryGetValue(SystemIdKey, out var sys) && sys.Length > 0) _systemId = sys;
         if (values.TryGetValue(TanMethodKey, out var tan) && tan.Length > 0) _tanId = tan;
+        if (values.TryGetValue(TanMediumKey, out var medium)) _tanMedium = medium;
         try
         {
             var bpd = values.TryGetValue(BpdKey, out var b) ? FinTsWire.Parse(b) : [];
@@ -136,6 +147,8 @@ internal sealed partial class FinTsClient
         var values = _session.Values;
         values[SystemIdKey] = _systemId;
         if (_tanId != null) values[TanMethodKey] = _tanId;
+        if (_tanMedium != null) values[TanMediumKey] = _tanMedium;
+        else values.Remove(TanMediumKey);
         values[BpdKey] = FinTsWire.Write(_data.BpdSegments);
         values[UpdKey] = FinTsWire.Write(_data.UpdSegments);
     }
@@ -189,6 +202,15 @@ internal sealed partial class FinTsClient
         if (FinTsBankData.ExtractUpd(response.Segments) is { } upd) _data = _data.WithUpd(upd);
     }
 
+    /// <summary>HKTAN process 4 for <paramref name="job"/>, naming the TAN device (element 11) where the method demands it.</summary>
+    private FinTsSegmentBuilder TanFor(string job, FinTsTanMethod method)
+    {
+        var segment = Tan(method.HktanVersion, "4", jobName: job);
+        if (!method.MediumRequired || string.IsNullOrEmpty(_tanMedium) || string.Equals(job, MediaJob, StringComparison.Ordinal)) return segment;
+        for (var i = segment.ElementCount; i < 10; i++) segment.Add(string.Empty);
+        return segment.Add(_tanMedium);
+    }
+
     private static FinTsSegmentBuilder Tan(int version, string process, string? reference = null, string? jobName = null) =>
         process switch
         {
@@ -200,8 +222,11 @@ internal sealed partial class FinTsClient
 
     // ---------------------------------------------------------------- dialogs
 
-    /// <summary>Opens a dialog (init, plus synchronization when asked) and, where the bank wants it, takes the TAN step.</summary>
-    private async Task<FinTsResponse> InitAsync(bool synchronize, IChallengeAsker ask, CancellationToken ct)
+    /// <summary>
+    /// Opens a dialog for <paramref name="job"/> (init, plus synchronization when asked) and, where the bank wants it,
+    /// takes the TAN step.
+    /// </summary>
+    private async Task<FinTsResponse> InitAsync(bool synchronize, string job, IChallengeAsker ask, CancellationToken ct)
     {
         _dialogId = "0";
         _messageNumber = 0;
@@ -219,7 +244,7 @@ internal sealed partial class FinTsClient
                 .Add(_options.ProductVersion.Length > 5 ? _options.ProductVersion[..5] : _options.ProductVersion),
         };
         if (_tanId != null && !string.Equals(_tanId, OneStep, StringComparison.Ordinal) && Method is { Supported: true } m)
-            segments.Add(Tan(m.HktanVersion, "4", jobName: "HKIDN"));
+            segments.Add(TanFor(job, m));
         if (synchronize) segments.Add(new FinTsSegmentBuilder("HKSYN", 3).Add("0"));
 
         var response = await SendAsync(segments, null, ct);
@@ -238,7 +263,8 @@ internal sealed partial class FinTsClient
 
     /// <summary>
     /// Logs in: discovers the allowed TAN methods when none is chosen yet (asking the user among several),
-    /// synchronizes the customer system id on the first login, and leaves a dialog open for the business transactions.
+    /// synchronizes the customer system id on the first login, looks up the user's TAN device where the method demands
+    /// its name, and leaves a dialog open for the business transactions.
     /// </summary>
     public async Task LoginAsync(IChallengeAsker ask, CancellationToken ct)
     {
@@ -247,11 +273,14 @@ internal sealed partial class FinTsClient
         var needSync = string.Equals(_systemId, "0", StringComparison.Ordinal);
         if (_silent && (needSync || _tanId == null))
             throw new SilentAbortException("The bank connection is not set up completely yet; sync it once yourself.");
-        for (var attempt = 0; attempt < 5; attempt++)
+        // A settled login without a device name works without one, so the devices are only looked up while setting up.
+        var settingUp = needSync || _tanId == null;
+        for (var attempt = 0; attempt < 6; attempt++)
         {
+            var findMedium = settingUp && _tanMedium == null && Method is { Supported: true, MediumRequired: true };
             // The system id is requested only once the TAN method is settled: a dialog under the one-step placeholder is just a probe.
             var syncing = needSync && _tanId != null;
-            var response = await InitAsync(syncing, ask, ct);
+            var response = await InitAsync(syncing, findMedium ? MediaJob : LoginJob, ask, ct);
             if (response.Returns.FirstOrDefault(r => CredentialCodes.Contains(r.Code)) is { } rejected)
                 throw new FinTsException($"The bank rejected the login: {rejected.Text} ({rejected.Code})", credentialsRejected: true);
 
@@ -260,6 +289,14 @@ internal sealed partial class FinTsClient
             if (response.HasError && !wrongMethod)
             {
                 _logger.LogInformation("FinTS dialog init refused ({Error}); sent {Structure}", response.FirstError(), _lastSent);
+                if (!settingUp && !_silent && !string.IsNullOrEmpty(_tanMedium))
+                {
+                    // The stored device may have been renamed or replaced: look the devices up again, once.
+                    await EndAsync(ct);
+                    _tanMedium = null;
+                    settingUp = true;
+                    continue;
+                }
                 throw new FinTsException($"The bank refused the login: {response.FirstError()}");
             }
             if (wrongMethod)
@@ -267,6 +304,8 @@ internal sealed partial class FinTsClient
                 await EndAsync(ct);
                 if (_silent) throw new SilentAbortException("The bank changed the TAN methods; sync it once yourself.");
                 _tanId = await ChooseMethodAsync(allowed!, ask);
+                _tanMedium = null;
+                settingUp = true;
                 continue;
             }
 
@@ -282,6 +321,12 @@ internal sealed partial class FinTsClient
                 if (string.IsNullOrEmpty(synced)) throw new FinTsException("The bank did not assign a customer system id.");
                 _systemId = synced;
                 needSync = false;
+                await EndAsync(ct);
+                continue;
+            }
+            if (findMedium)
+            {
+                _tanMedium = await ChooseMediumAsync(ask, ct);
                 await EndAsync(ct);
                 continue;
             }
@@ -306,6 +351,29 @@ internal sealed partial class FinTsClient
         var answer = await ask.AskAsync(ConnectorChallenge.Choice("Choose a TAN method.", options, "fints-tan-method"));
         if (answer.Value == null || !candidates.Contains(answer.Value, StringComparer.Ordinal))
             throw new FinTsException("Unknown TAN method.");
+        return answer.Value;
+    }
+
+    /// <summary>The name of the user's TAN device: the only active one, or the user's choice; empty when the bank names none.</summary>
+    private async Task<string> ChooseMediumAsync(IChallengeAsker ask, CancellationToken ct)
+    {
+        if (_data.BestVersion(MediaJob, MediaVersions) is not { } version) return string.Empty;
+        // All kinds, all classes: Sparkassen refuse a request for the active devices only.
+        var pages = await ExecuteAsync(MediaJob, _ => new FinTsSegmentBuilder(MediaJob, version).Add("0").Add("A"), ask, ct);
+        // Version 5 has the security function as an additional component before the name.
+        var nameAt = version >= 5 ? 13 : 12;
+        var names = pages.SelectMany(p => p.Of("HITAB"))
+            .SelectMany(s => s.Elements.Skip(1))
+            .Where(medium => medium.Count > nameAt && string.Equals(medium[1], "1", StringComparison.Ordinal) && medium[nameAt].Length > 0)
+            .Select(medium => medium[nameAt])
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (names.Count <= 1) return names.FirstOrDefault() ?? string.Empty;
+
+        var options = names.Select(name => new ChallengeOption(name, name)).ToList();
+        var answer = await ask.AskAsync(ConnectorChallenge.Choice("Choose the device that approves TAN requests.", options, "fints-tan-medium"));
+        if (answer.Value == null || !names.Contains(answer.Value, StringComparer.Ordinal))
+            throw new FinTsException("Unknown TAN device.");
         return answer.Value;
     }
 
@@ -422,7 +490,7 @@ internal sealed partial class FinTsClient
         for (var page = 0; page < MaxPages; page++)
         {
             var segments = new List<FinTsSegmentBuilder> { build(touchdown) };
-            if (Method is { Supported: true } m && _data.NeedsTan(job)) segments.Add(Tan(m.HktanVersion, "4", jobName: job));
+            if (Method is { Supported: true } m && _data.NeedsTan(job)) segments.Add(TanFor(job, m));
 
             var response = await SendAsync(segments, null, ct);
             response = await ResolveTanAsync(response, ask, ct);

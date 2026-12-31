@@ -19,7 +19,17 @@ public static class FinTsBanks
         FallbackBic: "GENODEF1P17",
         UpdInventory: true);
 
-    public static IReadOnlyList<FinTsBankConfig> All { get; } = [PsdNuernberg];
+    /// <summary>Sparkasse Nürnberg (Finanz Informatik). It offers HKEKA without PDF, so there are no statements.</summary>
+    public static FinTsBankConfig SparkasseNuernberg { get; } = new(
+        "sparkasse-nuernberg",
+        "Sparkasse Nürnberg",
+        "Sparkasse Nürnberg over FinTS: accounts (balance, transactions) and depots (positions).",
+        "76050101",
+        new Uri("https://banking-by1.s-fints-pt-by.de/fints30"),
+        FallbackBic: "SSKNDE77XXX",
+        Statements: false);
+
+    public static IReadOnlyList<FinTsBankConfig> All { get; } = [PsdNuernberg, SparkasseNuernberg];
 
     /// <summary>One registration per bank in <see cref="All"/>.</summary>
     public static IEnumerable<ConnectorRegistration> Registrations(FinTsOptions options, Func<ConnectorContext, IFinTsTransport>? transportFactory = null) =>

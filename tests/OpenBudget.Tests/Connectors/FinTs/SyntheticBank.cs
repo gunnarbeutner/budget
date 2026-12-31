@@ -66,6 +66,12 @@ internal sealed class SyntheticBank
     /// <summary>Atruvia's (PSD) rule: the BIC is a mandatory field of the international account group (9160 otherwise).</summary>
     public bool RequireBic { get; set; }
 
+    /// <summary>
+    /// The Sparkassen's rule: HKTAN must name one of these TAN devices, except in a dialog opened to list them (HKTAB),
+    /// which needs no TAN. Null: device names are not checked.
+    /// </summary>
+    public List<string>? Media { get; private set; }
+
     public int SyncCount { get; private set; }
 
     public int InitCount { get; private set; }
@@ -88,8 +94,8 @@ internal sealed class SyntheticBank
         + $"HIUPD:14:6:4+{Account}::280:{Blz}+{Iban}+testuser+1+EUR+TEST OWNER++Girokonto++HKSAL:1+HKKAZ:1+HKCAZ:1+HKEKA:1'"
         + $"HIUPD:15:6:4+{DepotAccount}::280:{Blz}++testuser+30+EUR+TEST OWNER++Depot++HKWPD:1'";
 
-    public static string MethodV7(string id, string name, bool decoupled, int maxPolls = 999) =>
-        $"{id}:2:{name}:{(decoupled ? "Decoupled" : "HHD")}::{name}:::{name}:999:N:1:N:0:2:N:J:00:0:N::{maxPolls}:0:0";
+    public static string MethodV7(string id, string name, bool decoupled, int maxPolls = 999, bool medium = false) =>
+        $"{id}:2:{name}:{(decoupled ? "Decoupled" : "HHD")}::{name}:::{name}:999:N:1:N:0:2:N:J:00:{(medium ? 2 : 0)}:N::{maxPolls}:0:0";
 
     public static string MethodV6(string id, string name) =>
         $"{id}:2:{name}:mobileTAN::{name}:6:1:mobileTAN:999:N:1:N:0:2:N:J:00:0:N:";
@@ -127,6 +133,10 @@ internal sealed class SyntheticBank
             return rb.Global("0100::Dialog beendet.").Wrap(dialog.Id, request.MessageNumber);
         }
 
+        var forMedia = tan != null && tan.Element(1) == "HKTAB";
+        if (tan != null && !forMedia && Media != null && !Media.Contains(tan.Element(10)))
+            return rb.Global("9050::Teilweise fehlerhaft.").Codes(tan.Number, "9210::TAN-Medium ungültig.").Wrap("0", request.MessageNumber);
+
         void Fill(ReplyBuilder target)
         {
             target.Global("0010::Nachricht entgegengenommen.");
@@ -135,7 +145,7 @@ internal sealed class SyntheticBank
         }
 
         var mode = init != null ? InitTan : JobTan;
-        if (tan != null && mode != TanMode.None)
+        if (tan != null && !forMedia && mode != TanMode.None)
         {
             dialog.Pending = Fill;
             dialog.Polls = 0;
@@ -260,6 +270,19 @@ internal sealed class SyntheticBank
     /// <summary>Serves a booked balance of <paramref name="amount"/> (HISAL v7).</summary>
     public void UseBalance(string amount = "1234,56") =>
         Handlers["HKSAL"] = (s, rb, _) => rb.Segment("HISAL", 7, s.Number, $"{Iban}::{Account}::280:{Blz}", "Girokonto", "EUR", $"C:{amount}:EUR:20261109");
+
+    /// <summary>A Sparkasse-like bank: the app method 940 demands a device name, HKTAB lists <paramref name="names"/> and an inactive one.</summary>
+    public void UseMedia(params string[] names)
+    {
+        Media = [.. names];
+        BpdText = DefaultBpd.Replace(MethodV7("940", "Test App", decoupled: true), MethodV7("940", "Test App", decoupled: true, medium: true), StringComparison.Ordinal)
+            + "HITABS:13:4:4+1+1+0'";
+        Handlers["HKTAB"] = (s, rb, _) =>
+        {
+            if (s.Element(0) != "0") rb.Codes(s.Number, "9210::TAN-Medium-Art ungültig.");
+            else rb.Segment("HITAB", 4, s.Number, ["0", "M:2:::::::::::Old phone", .. Media.Select(n => "M:1:::::::::::" + FinTsWire.Escape(n))]);
+        };
+    }
 
     /// <summary>Serves one booked and one pending camt entry for HKCAZ.</summary>
     public void UseCamt() =>

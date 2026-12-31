@@ -114,6 +114,74 @@ public sealed class FinTsScenarioTests
         await again.LogoutAsync(default);
     }
 
+    // ---------------------------------------------------------------- TAN devices
+
+    [Fact]
+    public void Sparkasse_push_tan_is_decoupled_and_demands_a_device_name()
+    {
+        var bpd = FinTsWire.Parse("HITANS:142:7:3+1+1+1+N:N:0:923:2:pushTAN-cas:Decoupled::pushTAN 2.0:::Aufforderung:2048:J:2:N:0:0:N:N:00:2:N:5:180:1:1:J:J'");
+        var method = Assert.Single(FinTsBankData.Create(bpd, []).Methods);
+        Assert.Equal(("923", "pushTAN 2.0", true, true, 180), (method.Id, method.Name, method.Decoupled, method.MediumRequired, method.MaxPolls));
+    }
+
+    [Fact]
+    public async Task The_only_active_device_is_named_in_every_TAN_request_and_kept()
+    {
+        using var rig = new Rig(b => { b.UseMedia("Jo's phone: ü"); b.InitTan = TanMode.Decoupled; b.UseCamt(); b.UseBalance(); }, fallbackBic: "TESTDEFFXXX");
+        var (connector, step, challenges) = await rig.LoginAsync(null);
+
+        Assert.Equal(StepStatus.Done, step.Status);
+        // Only the real login asks for an approval, not the synchronization or the device list.
+        Assert.All(challenges, c => Assert.Equal("ORDER1", c.Reference));
+        Assert.Equal(rig.Bank.PollCount, challenges.Count);
+        Assert.Equal(1, rig.Bank.SyncCount);
+        var account = (await connector.ListAccountsAsync(default)).Single(a => a.Type == RemoteAccountType.Giro);
+        var (refresh, _) = await FinTsHarness.DriveAsync(a => connector.RefreshAsync(account, null, a, default));
+        Assert.Equal(StepStatus.Done, refresh.Status);
+        var session = (await connector.LogoutAsync(default))!;
+        Assert.Equal("Jo's phone: ü", session.Values[FinTsClient.TanMediumKey]);
+
+        var before = rig.Server.Requests.Count;
+        var (again, step2, _) = await rig.LoginAsync(session);
+        Assert.Equal(StepStatus.Done, step2.Status);
+        Assert.DoesNotContain(rig.Server.Requests.Skip(before), r => r.Segments.Any(s => s.Name == "HKTAB"));
+        await again.LogoutAsync(default);
+    }
+
+    [Fact]
+    public async Task Among_several_devices_the_user_chooses()
+    {
+        using var rig = new Rig(b => b.UseMedia("Phone", "Tablet"));
+        var (connector, step, challenges) = await rig.LoginAsync(null, _ => "Tablet");
+
+        Assert.Equal(StepStatus.Done, step.Status);
+        Assert.Equal(["Phone", "Tablet"], Assert.Single(challenges).Options.Select(o => o.Id), StringComparer.Ordinal);
+        Assert.Equal("Tablet", (await connector.LogoutAsync(default))!.Values[FinTsClient.TanMediumKey]);
+    }
+
+    [Fact]
+    public async Task A_replaced_device_is_looked_up_again()
+    {
+        using var rig = new Rig(b => b.UseMedia("New phone"));
+        var session = rig.Seed("940");
+        session.Values[FinTsClient.TanMediumKey] = "Old phone";
+        var (connector, step, _) = await rig.LoginAsync(session);
+
+        Assert.Equal(StepStatus.Done, step.Status);
+        Assert.Equal("New phone", (await connector.LogoutAsync(default))!.Values[FinTsClient.TanMediumKey]);
+    }
+
+    [Fact]
+    public async Task A_settled_login_without_a_device_name_stays_as_it_is()
+    {
+        using var rig = new Rig(b => b.BpdText = SyntheticBank.DefaultBpd.Replace(":00:0:N::999", ":00:2:N::999", StringComparison.Ordinal));
+        var (connector, step, _) = await rig.LoginAsync(rig.Seed("940"));
+
+        Assert.Equal(StepStatus.Done, step.Status);
+        Assert.Equal(["4", "HKIDN"], Assert.Single(rig.Server.Requests).Segments.Single(s => s.Name == "HKTAN").Elements.Select(e => e[0]), StringComparer.Ordinal);
+        await connector.LogoutAsync(default);
+    }
+
     /// <summary>An ING-like bank: only HITANS version 1 (method 900, PIN only) and 999 refused with 9010.</summary>
     private static void IngLike(SyntheticBank b)
     {

@@ -14,7 +14,8 @@ public sealed record FinTsTanMethod(
     int MaxPolls,
     TimeSpan WaitFirst,
     TimeSpan WaitNext,
-    string TechnicalId)
+    string TechnicalId,
+    bool MediumRequired)
 {
     /// <summary>Whether this client can drive the method (HKTAN version 6 or 7).</summary>
     public bool Supported => HktanVersion is 6 or 7;
@@ -181,7 +182,8 @@ public sealed class FinTsBankData
                     segment.Version == 7 ? Number(21, 999) : 0,
                     TimeSpan.FromSeconds(segment.Version == 7 ? Number(22, 0) : 0),
                     TimeSpan.FromSeconds(segment.Version == 7 ? Number(23, 0) : 0),
-                    Part(2)));
+                    Part(2),
+                    MediumRequired: string.Equals(Part(18), "2", StringComparison.Ordinal))); // 0 = not allowed, 1 = optional, 2 = mandatory
             }
         }
         return methods;
