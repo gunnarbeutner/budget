@@ -119,7 +119,7 @@ the bank connection, which then becomes the account's source of truth.
 - **ING** — FinTS for current and savings accounts; web banking for VL savings and the postbox.
 - **Baader Bank** — FinTS: cash account and depot positions.
 - **PSD Bank Nürnberg** — FinTS: accounts and account statement PDFs.
-- **Sparkasse Nürnberg** — FinTS: accounts and depot positions.
+- **Sparkasse Nürnberg** — FinTS: accounts, depot positions and account statement PDFs.
 - **Scalable Capital** — web login on Scalable's own page; depots, cash accounts and mailbox documents.
 - **PayPal** — web login; one account per currency from PayPal's activity download.
 - **Openbank** (Germany) — web login; credit cards.

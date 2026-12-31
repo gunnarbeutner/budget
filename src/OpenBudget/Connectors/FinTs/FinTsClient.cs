@@ -48,6 +48,7 @@ internal sealed partial class FinTsClient
     private static readonly int[] CamtVersions = [1];
     private static readonly int[] DepotVersions = [5, 6];
     private static readonly int[] StatementVersions = [3, 4, 5];
+    private static readonly int[] PdfStatementVersions = [1, 2];
     private static readonly int[] MediaVersions = [4, 5];
 
     private static readonly HashSet<int> CredentialCodes = [9930, 9931, 9942, 3938];
@@ -772,11 +773,11 @@ internal sealed partial class FinTsClient
     public async Task<List<RemoteStatement>> FetchStatementsAsync(
         IReadOnlyList<RemoteAccount> accounts, IReadOnlySet<string> known, IChallengeAsker ask, CancellationToken ct)
     {
-        var result = new List<RemoteStatement>();
-        if (_data.BestVersion("HKEKA", StatementVersions) is not { } version) return result;
-        var formats = _data.ParameterSegment("HKEKA", version)?.Deg(3).Skip(3) ?? [];
-        if (!formats.Contains("3", StringComparer.Ordinal)) return result;
+        if (_data.BestVersion("HKEKA", StatementVersions) is not { } version
+            || _data.ParameterSegment("HKEKA", version)?.Deg(3).Skip(3).Contains("3", StringComparer.Ordinal) != true)
+            return await FetchPdfStatementsAsync(accounts, known, ask, ct);
 
+        var result = new List<RemoteStatement>();
         var thisYear = _clock.GetUtcNow().Year;
         var years = known.Count == 0 ? new[] { thisYear, thisYear - 1 } : [thisYear];
         foreach (var account in accounts)
@@ -803,6 +804,90 @@ internal sealed partial class FinTsClient
             }
         }
         return result;
+    }
+
+    // ---------------------------------------------------------------- statements as PDF only (HKEKP)
+
+    /// <summary>How many numbers are tried for the first statement of an account (electronic statements may start mid-year).</summary>
+    private const int FirstStatementTries = 12;
+    private const int MaxStatementsPerYear = 400;
+
+    /// <summary>
+    /// Statements over HKEKP. Its version 1 answers with the bare PDF, so each statement is asked for by year and number,
+    /// which identify it: from the one after the last known until the bank has none.
+    /// </summary>
+    private async Task<List<RemoteStatement>> FetchPdfStatementsAsync(
+        IReadOnlyList<RemoteAccount> accounts, IReadOnlySet<string> known, IChallengeAsker ask, CancellationToken ct)
+    {
+        var result = new List<RemoteStatement>();
+        if (_data.BestVersion("HKEKP", PdfStatementVersions) is not { } version
+            || !string.Equals(_data.ParameterSegment("HKEKP", version)?.Component(3, 0), "J", StringComparison.Ordinal))
+            return result; // the bank cannot be asked for a particular statement
+
+        var today = DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime);
+        FinTsException? refused = null;
+        var anyKnown = false;
+        foreach (var account in accounts)
+        {
+            var info = InfoFor(account);
+            if (!info.Allows("HKEKP")) continue;
+            var prefix = $"ekp:{account.RemoteId}:";
+            var started = known.Any(k => k.StartsWith(prefix, StringComparison.Ordinal));
+            anyKnown |= started;
+            foreach (var year in new[] { today.Year - 1, today.Year })
+            {
+                var last = LastKnownNumber(known, $"{prefix}{year.ToString(CultureInfo.InvariantCulture)}-");
+                for (var number = last + 1; number <= MaxStatementsPerYear; number++)
+                {
+                    RemoteStatement? statement = null;
+                    try
+                    {
+                        statement = await FetchPdfStatementAsync(info, account, version, year, number, today, ask, ct);
+                    }
+                    catch (FinTsException ex)
+                    {
+                        // Banks may refuse a number that does not exist instead of answering "no entries".
+                        refused ??= ex;
+                    }
+                    if (statement != null)
+                    {
+                        started = true;
+                        result.Add(statement);
+                    }
+                    else if (started || number >= FirstStatementTries)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        if (result.Count == 0 && !anyKnown && refused != null) throw refused;
+        return result;
+    }
+
+    private static int LastKnownNumber(IReadOnlySet<string> known, string prefix) =>
+        known.Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(k => int.TryParse(k.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0)
+            .DefaultIfEmpty(0)
+            .Max();
+
+    private async Task<RemoteStatement?> FetchPdfStatementAsync(
+        FinTsAccountInfo info, RemoteAccount account, int version, int year, int number, DateOnly today, IChallengeAsker ask, CancellationToken ct)
+    {
+        var yearText = year.ToString(CultureInfo.InvariantCulture);
+        var numberText = number.ToString(CultureInfo.InvariantCulture);
+        var pages = await ExecuteAsync("HKEKP", touchdown =>
+        {
+            var seg = new FinTsSegmentBuilder("HKEKP", version).Add(AccountDeg(info, true)).Add(numberText).Add(yearText);
+            return touchdown == null ? seg : seg.Add(string.Empty).Add(touchdown);
+        }, ask, ct);
+        foreach (var segment in pages.SelectMany(p => p.Of("HIEKP")))
+        {
+            if (FinTsPdfStatement.Decode(segment.Element(0)) is not { } pdf) continue;
+            var date = (segment.Version >= 2 ? FinTsFormats.ParseDate(segment.Element(2)) : null) ?? FinTsPdfStatement.DateOf(pdf, year, today);
+            return new RemoteStatement($"ekp:{account.RemoteId}:{yearText}-{numberText}", account.RemoteId, date, $"Statement {date:yyyy-MM-dd}", pdf);
+        }
+        return null;
     }
 
     private static RemoteStatement? ReadStatement(FinTsSegment segment, RemoteAccount account)

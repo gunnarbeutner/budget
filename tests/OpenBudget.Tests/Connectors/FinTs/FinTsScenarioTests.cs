@@ -562,6 +562,54 @@ public sealed class FinTsScenarioTests
         await connector.LogoutAsync(default);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pdf_only_statements_are_asked_for_by_number_until_there_is_none(bool refuseMissing)
+    {
+        var clock = new TestClock();
+        clock.Set(new DateTime(2026, 11, 9, 12, 0, 0, DateTimeKind.Utc));
+        var available = new HashSet<string>(StringComparer.Ordinal) { "2025-11", "2025-12", "2026-1", "2026-2" };
+        using var rig = new Rig(b =>
+        {
+            b.BpdText = b.BpdText.Replace("HIEKAS:12:5:4+1+1+0+N:N:N:3'", "HIEKAS:12:3:4+1+1+0+J:J:N:1'HIEKPS:13:1:4+1+1+0+J:J:N'", StringComparison.Ordinal);
+            b.UpdText = b.UpdText.Replace("+HKEKA:1'", "+HKEKA:1+HKEKP:1'", StringComparison.Ordinal);
+            b.Handlers["HKEKP"] = (s, rb, _) =>
+            {
+                if (available.Contains($"{s.Element(2)}-{s.Element(1)}"))
+                    rb.Segment("HIEKP", 1, s.Number, SyntheticBank.Bin(Convert.ToBase64String("%PDF-1.4\n(synthetic)"u8.ToArray())));
+                else
+                    rb.Codes(s.Number, refuseMissing ? "9010::Auszug nicht vorhanden." : "3010::Keine Einträge.");
+            };
+        }, clock: clock);
+        var (connector, _, _) = await rig.LoginAsync(rig.Seed("940"), _ => null);
+        var accounts = (await connector.ListAccountsAsync(default)).Where(a => a.Type == RemoteAccountType.Giro).ToList();
+        var known = new HashSet<string>(StringComparer.Ordinal);
+
+        var (step, _) = await FinTsHarness.DriveAsync(a => connector.FetchStatementsAsync(accounts, known, a, default), _ => null);
+        Assert.Equal(StepStatus.Done, step.Status);
+        var prefix = $"ekp:{SyntheticBank.Iban}:";
+        Assert.Equal(["2025-11", "2025-12", "2026-1", "2026-2"], step.Value!.Select(s => s.Identifier[prefix.Length..]), StringComparer.Ordinal);
+        Assert.All(step.Value!, s => Assert.StartsWith("%PDF", System.Text.Encoding.Latin1.GetString(s.Content), StringComparison.Ordinal));
+
+        // Next time only the numbers after the last known ones are asked for.
+        known.UnionWith(step.Value!.Select(s => s.Identifier));
+        available.Add("2026-3");
+        var before = rig.Server.Requests.Count;
+        var (again, _) = await FinTsHarness.DriveAsync(a => connector.FetchStatementsAsync(accounts, known, a, default), _ => null);
+        Assert.Equal(prefix + "2026-3", Assert.Single(again.Value!).Identifier);
+        Assert.Equal(["2025-13", "2026-3", "2026-4"],
+            rig.Server.Requests.Skip(before).SelectMany(r => r.Segments).Where(s => s.Name == "HKEKP").Select(s => $"{s.Element(2)}-{s.Element(1)}"), StringComparer.Ordinal);
+        await connector.LogoutAsync(default);
+    }
+
+    [Theory]
+    [InlineData("Kontoauszug 10/2026\nKontostand am 30.09.2026, Auszug Nr. 9\nKontostand am 31.10.2026 um 20:03 Uhr\nab 05.11.2026", "2026-10-31")]
+    [InlineData("Buchung 02.10.2026\nBuchung 28.10.2026\ngültig ab 01.01.2027", "2026-10-28")]
+    [InlineData("kein Datum", "2026-11-09")]
+    public void The_date_of_a_pdf_statement_is_read_from_its_text(string text, string expected) =>
+        Assert.Equal(expected, FinTsPdfStatement.DateIn(text, 2026, new DateOnly(2026, 11, 9)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
     [Fact]
     public async Task A_bank_without_statements_yields_none()
     {

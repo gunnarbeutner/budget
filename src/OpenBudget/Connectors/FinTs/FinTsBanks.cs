@@ -19,15 +19,14 @@ public static class FinTsBanks
         FallbackBic: "GENODEF1P17",
         UpdInventory: true);
 
-    /// <summary>Sparkasse Nürnberg (Finanz Informatik). It offers HKEKA without PDF, so there are no statements.</summary>
+    /// <summary>Sparkasse Nürnberg (Finanz Informatik), FinTS including the electronic statements as PDF (HKEKP).</summary>
     public static FinTsBankConfig SparkasseNuernberg { get; } = new(
         "sparkasse-nuernberg",
         "Sparkasse Nürnberg",
-        "Sparkasse Nürnberg over FinTS: accounts (balance, transactions) and depots (positions).",
+        "Sparkasse Nürnberg over FinTS: accounts (balance, transactions), depots (positions) and electronic account statements as PDF.",
         "76050101",
         new Uri("https://banking-by1.s-fints-pt-by.de/fints30"),
-        FallbackBic: "SSKNDE77XXX",
-        Statements: false);
+        FallbackBic: "SSKNDE77XXX");
 
     public static IReadOnlyList<FinTsBankConfig> All { get; } = [PsdNuernberg, SparkasseNuernberg];
 
