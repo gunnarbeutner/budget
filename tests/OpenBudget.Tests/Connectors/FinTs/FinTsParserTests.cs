@@ -93,6 +93,20 @@ public sealed class FinTsParserTests
         Assert.Throws<FinTsProtocolException>(() => CamtParser.Parse("<!DOCTYPE x [<!ENTITY a \"b\">]><Document/>", true));
     }
 
+    [Theory]
+    [InlineData("RC", "104,27", 427)]
+    [InlineData("RC", "95,73", -427)]
+    [InlineData("RD", "104,27", 427)]
+    [InlineData("RD", "95,73", -427)]
+    [InlineData("RC", "50,00", -427)]   // the balances explain neither sign: the mark's standard meaning
+    [InlineData("RD", "50,00", 427)]
+    public void Mt940_a_reversal_gets_the_sign_the_statements_balances_show(string mark, string closing, long expectedCents)
+    {
+        var mt940 = ":20:A\r\n:60F:C261026EUR90,00\r\n:61:261026C10,00NTRFNONREF\r\n:86:166?20Gift\r\n:62F:C261026EUR100,00\r\n-\r\n"
+            + $":20:B\r\n:60F:C261026EUR100,00\r\n:61:261027{mark}R4,27NCHGNONREF\r\n:86:808?20Card fee refund\r\n:62F:C261027EUR{closing}\r\n-";
+        Assert.Equal([1000L, expectedCents], Mt940Parser.Parse(mt940, "EUR", booked: true).Select(t => (long)(t.Amount * 100m)));
+    }
+
     [Fact]
     public void Mt940_entries_are_read_with_name_purpose_sign_and_reference()
     {

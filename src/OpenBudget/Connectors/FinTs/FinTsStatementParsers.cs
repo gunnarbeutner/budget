@@ -188,12 +188,19 @@ internal static partial class Mt940Parser
         var currency = defaultCurrency;
         string? entryLine = null;
         var infoLines = new List<string>();
+        decimal? opening = null;
+        var first = 0;
+        var reversals = new List<int>();
 
         void Flush()
         {
             if (entryLine == null) return;
             var tx = Build(entryLine, string.Concat(infoLines), currency, booked);
-            if (tx != null) result.Add(tx);
+            if (tx != null)
+            {
+                if (EntryLine().Match(entryLine).Groups["mark"].Value is "RC" or "RD") reversals.Add(result.Count);
+                result.Add(tx);
+            }
             entryLine = null;
             infoLines.Clear();
         }
@@ -207,7 +214,16 @@ internal static partial class Mt940Parser
             switch (tag)
             {
                 case "60F" or "60M":
+                    Flush();
                     if (text.Length >= 10) currency = text.Substring(7, 3);
+                    opening = Balance(text);
+                    first = result.Count;
+                    reversals.Clear();
+                    break;
+                case "62F" or "62M":
+                    Flush();
+                    CorrectReversals(result, first, reversals, opening, Balance(text));
+                    opening = null;
                     break;
                 case "61":
                     Flush();
@@ -243,6 +259,22 @@ internal static partial class Mt940Parser
         EndTag();
         Flush();
         return result;
+    }
+
+    /// <summary>A balance field (:60F:, :62F:): mark, date, currency, amount.</summary>
+    private static decimal? Balance(string text) =>
+        text.Length > 10 && FinTsFormats.ParseAmount(text[10..].Trim()) is { } amount ? (text[0] == 'D' ? -amount : amount) : null;
+
+    /// <summary>
+    /// Banks disagree on whether RC and RD name the reversed booking or the direction of the reversal. When a statement's
+    /// entries only lead from its opening to its closing balance with the reversals turned around, they are.
+    /// </summary>
+    private static void CorrectReversals(List<RemoteTransaction> entries, int first, List<int> reversals, decimal? opening, decimal? closing)
+    {
+        if (reversals.Count == 0 || opening is not { } from || closing is not { } to) return;
+        var missing = to - from - entries.Skip(first).Sum(t => t.Amount);
+        if (missing == 0m || missing != -2m * reversals.Sum(i => entries[i].Amount)) return;
+        foreach (var i in reversals) entries[i] = entries[i] with { Amount = -entries[i].Amount };
     }
 
     private static RemoteTransaction? Build(string entryLine, string info, string currency, bool booked)
